@@ -187,6 +187,11 @@ type queryResolver struct{ *Resolver }
 type artifactResolver struct{ *Resolver }
 type subscriptionResolver struct{ *Resolver }
 
+// notInActiveProduct reports a schema field the demoted server does not run.
+func notInActiveProduct(name string) error {
+	return fmt.Errorf("%s is not in the active product", name)
+}
+
 // ─── Unimplemented query stubs ─────────────────────────────────────────────
 
 // BeadsStatus is the resolver for the beadsStatus field.
@@ -194,7 +199,7 @@ type subscriptionResolver struct{ *Resolver }
 
 // BeadDepTree is the resolver for the beadDepTree field.
 func (r *queryResolver) BeadDepTree(ctx context.Context, beadID string) (string, error) {
-	panic("not implemented")
+	return "", notInActiveProduct("beadDepTree")
 }
 
 // Bead is the resolver for the bead field.
@@ -229,62 +234,62 @@ func (r *queryResolver) DocStale(ctx context.Context) ([]*StaleReason, error) {
 
 // DocDeps is the resolver for the docDeps field.
 func (r *queryResolver) DocDeps(ctx context.Context, documentID string) ([]string, error) {
-	panic("not implemented")
+	return nil, notInActiveProduct("docDeps")
 }
 
 // DocDependents is the resolver for the docDependents field.
 func (r *queryResolver) DocDependents(ctx context.Context, documentID string) ([]string, error) {
-	panic("not implemented")
+	return nil, notInActiveProduct("docDependents")
 }
 
 // DocHistory is the resolver for the docHistory field.
 func (r *queryResolver) DocHistory(ctx context.Context, documentID string, first *int, after *string, last *int, before *string) (*CommitConnection, error) {
-	panic("not implemented")
+	return nil, notInActiveProduct("docHistory")
 }
 
 // DocDiff is the resolver for the docDiff field.
 func (r *queryResolver) DocDiff(ctx context.Context, documentID string, ref *string) (string, error) {
-	panic("not implemented")
+	return "", notInActiveProduct("docDiff")
 }
 
 // Doc is the resolver for the doc field.
 func (r *queryResolver) Doc(ctx context.Context, id string) (*Document, error) {
-	panic("not implemented")
+	return nil, notInActiveProduct("doc")
 }
 
 // Search is the resolver for the search field.
 func (r *queryResolver) Search(ctx context.Context, query string, first *int, after *string, last *int, before *string) (*SearchResultConnection, error) {
-	panic("not implemented")
+	return nil, notInActiveProduct("search")
 }
 
 // Health is the resolver for the health field.
 func (r *queryResolver) Health(ctx context.Context) (*HealthStatus, error) {
-	panic("not implemented")
+	return nil, notInActiveProduct("health")
 }
 
 // Ready is the resolver for the ready field.
 func (r *queryResolver) Ready(ctx context.Context) (*ReadyStatus, error) {
-	panic("not implemented")
+	return nil, notInActiveProduct("ready")
 }
 
 // MetricsSummary is the resolver for the metricsSummary field.
 func (r *queryResolver) MetricsSummary(ctx context.Context, since *string) (*AggregateSummary, error) {
-	panic("not implemented")
+	return nil, notInActiveProduct("metricsSummary")
 }
 
 // MetricsCost is the resolver for the metricsCost field.
 func (r *queryResolver) MetricsCost(ctx context.Context, since *string, bead *string, feature *string) (*CostReport, error) {
-	panic("not implemented")
+	return nil, notInActiveProduct("metricsCost")
 }
 
 // MetricsCycleTime is the resolver for the metricsCycleTime field.
 func (r *queryResolver) MetricsCycleTime(ctx context.Context, since *string) (*CycleTimeReport, error) {
-	panic("not implemented")
+	return nil, notInActiveProduct("metricsCycleTime")
 }
 
 // MetricsRework is the resolver for the metricsRework field.
 func (r *queryResolver) MetricsRework(ctx context.Context, since *string) (*ReworkReport, error) {
-	panic("not implemented")
+	return nil, notInActiveProduct("metricsRework")
 }
 
 // ProviderStatuses is the resolver for the providerStatuses field.

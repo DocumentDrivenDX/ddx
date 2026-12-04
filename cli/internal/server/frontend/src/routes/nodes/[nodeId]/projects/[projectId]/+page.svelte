@@ -7,11 +7,11 @@
 	import Tooltip from '$lib/components/Tooltip.svelte';
 	import { createClient } from '$lib/gql/client';
 	import { PROJECT_QUEUE_SUMMARY_QUERY, WORKER_DISPATCH_MUTATION } from '$lib/gql/feat008';
-	import { CheckCircle2, Loader2, Play, RefreshCcw, ShieldCheck } from 'lucide-svelte';
+	import { CheckCircle2, Loader2, Play } from 'lucide-svelte';
 	import { onMount } from 'svelte';
 
-	type ActionId = 'drain' | 'align' | 'checks';
-	type WorkerKind = 'work' | 'realign-specs' | 'run-checks';
+	type ActionId = 'drain';
+	type WorkerKind = 'work';
 	type IconComponent = typeof Play;
 
 	interface QueueSummary {
@@ -58,26 +58,6 @@
 			Icon: Play,
 			accentClass:
 				'bg-accent-lever text-white hover:opacity-90 focus-visible:ring-accent-lever dark:bg-dark-accent-lever dark:text-fg-ink'
-		},
-		{
-			id: 'align',
-			kind: 'realign-specs',
-			label: 'Re-align specs',
-			shortLabel: 'Align',
-			description: 'Run the HELIX alignment action against the project spec tree.',
-			Icon: RefreshCcw,
-			accentClass:
-				'bg-accent-fulcrum text-fg-ink hover:opacity-90 focus-visible:ring-accent-fulcrum dark:bg-dark-accent-fulcrum'
-		},
-		{
-			id: 'checks',
-			kind: 'run-checks',
-			label: 'Run checks',
-			shortLabel: 'Checks',
-			description: 'Run the project execution definitions and report their result.',
-			Icon: ShieldCheck,
-			accentClass:
-				'bg-fg-ink text-bg-elevated hover:opacity-90 focus-visible:ring-fg-ink dark:bg-dark-fg-ink dark:text-dark-bg-canvas'
 		}
 	];
 
@@ -183,13 +163,7 @@
 	}
 
 	function actionScope(action: ProjectAction): string {
-		if (action.id === 'drain') {
-			return `${queueSummary?.ready ?? 0} ready ${plural(queueSummary?.ready ?? 0, 'bead')} will be attempted.`;
-		}
-		if (action.id === 'align') {
-			return `The HELIX alignment worker will run with current queue context: ${queueContext()}.`;
-		}
-		return `The project check suite will run with current queue context: ${queueContext()}.`;
+		return `${action.label}: ${queueSummary?.ready ?? 0} ready ${plural(queueSummary?.ready ?? 0, 'bead')} will be attempted.`;
 	}
 
 	function plural(count: number, singular: string): string {

@@ -241,72 +241,14 @@ test('US-096.b: filtering by power class / label / spec-id updates table and enc
 	await expect(page.getByRole('textbox', { name: /spec id/i })).toHaveValue('FEAT-008');
 });
 
-test('US-096.c: selection-driven Compare dispatches pre-seeded arms and records appear under Comparisons', async ({
+test('US-096.c: the efficacy page does not offer a Compare dispatch', async ({
 	page
 }) => {
-	let dispatched: Record<string, unknown> | null = null;
-	await mockEfficacy(page, {
-		compareFn: (req) => {
-			dispatched = req;
-			return { id: 'cmp-777', state: 'queued', armCount: 2 };
-		}
-	});
+	await mockEfficacy(page);
 
 	await page.goto(BASE_URL);
 
-	// No selection: Compare button is disabled.
-	const compareBtn = page.getByRole('button', { name: /compare selected/i });
-	await expect(compareBtn).toBeVisible();
-	await expect(compareBtn).toBeDisabled();
-
-	// One selection: still disabled.
-	await page.getByRole('checkbox', { name: /select codex \/ openai \/ gpt-5/i }).check();
-	await expect(compareBtn).toBeDisabled();
-
-	// Two selections: enabled.
-	await page
-		.getByRole('checkbox', { name: /select claude \/ anthropic \/ claude-sonnet-4-6/i })
-		.check();
-	await expect(compareBtn).toBeEnabled();
-
-	await compareBtn.click();
-
-	const dialog = page.getByRole('dialog', { name: /compare/i });
-	await expect(dialog).toBeVisible();
-
-	// Arms pre-populated; only prompt is empty.
-	const arms = dialog.getByTestId('comparison-arm');
-	await expect(arms).toHaveCount(2);
-	await expect(arms.nth(0)).toContainText(/gpt-5/);
-	await expect(arms.nth(1)).toContainText(/claude-sonnet-4-6/);
-
-	// Start is disabled until prompt is filled.
-	const startBtn = dialog.getByRole('button', { name: /start|submit/i });
-	await expect(startBtn).toBeDisabled();
-
-	await dialog.getByRole('textbox', { name: /prompt/i }).fill('Summarize file X');
-	await expect(startBtn).toBeEnabled();
-	await startBtn.click();
-
-	await expect.poll(() => dispatched).not.toBeNull();
-	expect(dispatched).toMatchObject({
-		arms: expect.arrayContaining([
-			expect.objectContaining({
-				harness: 'codex',
-				provider: 'openai',
-				model: 'gpt-5',
-				prompt: 'Summarize file X'
-			}),
-			expect.objectContaining({
-				harness: 'claude',
-				provider: 'anthropic',
-				model: 'claude-sonnet-4-6',
-				prompt: 'Summarize file X'
-			})
-		])
-	});
-
-	await expect(page.getByRole('link', { name: /cmp-777/ })).toBeVisible();
+	await expect(page.getByRole('button', { name: /compare selected/i })).toHaveCount(0);
 });
 
 test('US-096.c2: Compare button is hidden when the efficacy table is empty', async ({ page }) => {

@@ -70,10 +70,9 @@ func TestArtifactRegenerate_NoGeneratorMetadata(t *testing.T) {
 	}
 }
 
-// TestArtifactRegenerate_SuccessDispatches asserts that when an artifact has a
-// generated_by sidecar block, the mutation returns a runId and a queued status
-// and persists a regeneration record under .ddx/artifact-regenerations/.
-func TestArtifactRegenerate_SuccessDispatches(t *testing.T) {
+// TestArtifactRegenerate_RefusesWithoutWriting asserts that a generated artifact
+// does not get a queued regeneration record. Regeneration is not in the active product.
+func TestArtifactRegenerate_RefusesWithoutWriting(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	workDir, store := setupIntegrationDir(t)
 	workDir = setupArtifactFixtureInDir(t, workDir)
@@ -103,26 +102,21 @@ func TestArtifactRegenerate_SuccessDispatches(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		t.Fatal(err)
 	}
-	if errs, ok := result["errors"]; ok {
-		t.Fatalf("unexpected GraphQL errors: %v", errs)
+	errs, ok := result["errors"].([]any)
+	if !ok || len(errs) == 0 {
+		t.Fatalf("expected an error, got result=%v", result)
 	}
-	out := result["data"].(map[string]any)["artifactRegenerate"].(map[string]any)
-	runID, _ := out["runId"].(string)
-	status, _ := out["status"].(string)
-	if runID == "" {
-		t.Error("expected non-empty runId")
+	first := errs[0].(map[string]any)
+	exts, _ := first["extensions"].(map[string]any)
+	if exts["code"] != "NOT_IN_ACTIVE_PRODUCT" {
+		t.Errorf("expected extensions.code=NOT_IN_ACTIVE_PRODUCT, got %v", exts)
 	}
-	if status != "queued" {
-		t.Errorf("expected status=queued, got %q", status)
-	}
-
-	// The dispatch record should have been persisted.
 	matches, err := filepath.Glob(filepath.Join(workDir, ddxroot.DirName, "artifact-regenerations", "*.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(matches) == 0 {
-		t.Error("expected at least one persisted regeneration record under .ddx/artifact-regenerations/")
+	if len(matches) != 0 {
+		t.Errorf("expected no regeneration record, got %v", matches)
 	}
 	_ = projID
 }

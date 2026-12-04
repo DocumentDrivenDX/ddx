@@ -65,11 +65,7 @@ func (r *mutationResolver) WorkerDispatch(ctx context.Context, kind string, proj
 		}
 		return r.Actions.DispatchWorker(ctx, kind, r.projectRoot(ctx, projectID), args)
 	case "realign-specs", "run-checks":
-		return &WorkerDispatchResult{
-			ID:    "queued-worker-" + slug(kind),
-			State: queuedPlaceholderState,
-			Kind:  kind,
-		}, nil
+		return nil, notInActiveProduct("worker kind " + kind)
 	default:
 		return nil, fmt.Errorf("unsupported worker kind %q", kind)
 	}
@@ -158,48 +154,9 @@ func (r *mutationResolver) PluginDispatch(ctx context.Context, name string, acti
 }
 
 // ComparisonDispatch is the resolver for the comparisonDispatch field.
+// The active product runs comparison through the compare-prompts skill, not this mutation.
 func (r *mutationResolver) ComparisonDispatch(ctx context.Context, arms []*ComparisonArmInput) (*ComparisonDispatchResult, error) {
-	if len(arms) == 0 {
-		return nil, fmt.Errorf("comparison requires at least one arm")
-	}
-	for i, arm := range arms {
-		if arm == nil {
-			return nil, fmt.Errorf("comparison arm %d is required", i)
-		}
-		arm.Model = strings.TrimSpace(arm.Model)
-		arm.Prompt = strings.TrimSpace(arm.Prompt)
-		if arm.Model == "" {
-			return nil, fmt.Errorf("comparison arm %d model is required", i)
-		}
-		if arm.Prompt == "" {
-			return nil, fmt.Errorf("comparison arm %d prompt is required", i)
-		}
-		if arm.Harness != nil {
-			trimmed := strings.TrimSpace(*arm.Harness)
-			arm.Harness = &trimmed
-		}
-		if arm.Provider != nil {
-			trimmed := strings.TrimSpace(*arm.Provider)
-			arm.Provider = &trimmed
-		}
-	}
-
-	id := newDispatchID("comparison")
-	record := comparisonDispatchRecord{
-		ID:        id,
-		State:     queuedPlaceholderState,
-		ArmCount:  len(arms),
-		Arms:      arms,
-		CreatedAt: time.Now().UTC(),
-	}
-	if err := writeJSONRecord(r.workingDir(ctx), "comparisons", id, record); err != nil {
-		return nil, err
-	}
-	return &ComparisonDispatchResult{
-		ID:       id,
-		State:    queuedPlaceholderState,
-		ArmCount: len(arms),
-	}, nil
+	return nil, notInActiveProduct("comparisonDispatch")
 }
 
 // PersonaBind is the resolver for the personaBind field.

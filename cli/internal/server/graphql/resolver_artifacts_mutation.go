@@ -2,18 +2,15 @@ package graphql
 
 import (
 	"context"
-	"time"
 
 	"github.com/vektah/gqlparser/v2/gqlerror"
 )
 
 // ArtifactRegenerate is the resolver for the artifactRegenerate mutation.
 //
-// It looks up the artifact by ID and dispatches a server-side regeneration
-// using the artifact's recorded generator metadata (generatedBy.runId and
-// promptSummary). When the artifact has no generator metadata it returns a
-// typed GraphQL error (extension code NO_GENERATOR_METADATA) so the UI can
-// keep its Regenerate button disabled with an explanatory tooltip.
+// It still checks that the artifact exists and has generator metadata.
+// Regeneration itself is not in the active product, so a matching artifact
+// returns NOT_IN_ACTIVE_PRODUCT and writes no record.
 func (r *mutationResolver) ArtifactRegenerate(ctx context.Context, artifactID string) (*ArtifactRegenerateResult, error) {
 	if r.workingDir(ctx) == "" {
 		return nil, &gqlerror.Error{
@@ -44,34 +41,10 @@ func (r *mutationResolver) ArtifactRegenerate(ctx context.Context, artifactID st
 		}
 	}
 
-	runID := newDispatchID("regen", artifactID)
-	record := artifactRegenerateRecord{
-		ID:            runID,
-		ArtifactID:    artifactID,
-		ArtifactPath:  artifact.Path,
-		SourceRunID:   artifact.GeneratedBy.RunID,
-		PromptSummary: artifact.GeneratedBy.PromptSummary,
-		Status:        queuedPlaceholderState,
-		CreatedAt:     time.Now().UTC(),
+	return nil, &gqlerror.Error{
+		Message:    "artifactRegenerate is not in the active product",
+		Extensions: map[string]any{"code": "NOT_IN_ACTIVE_PRODUCT"},
 	}
-	if err := writeJSONRecord(r.workingDir(ctx), "artifact-regenerations", runID, record); err != nil {
-		return nil, err
-	}
-
-	return &ArtifactRegenerateResult{
-		RunID:  runID,
-		Status: queuedPlaceholderState,
-	}, nil
-}
-
-type artifactRegenerateRecord struct {
-	ID            string    `json:"id"`
-	ArtifactID    string    `json:"artifact_id"`
-	ArtifactPath  string    `json:"artifact_path"`
-	SourceRunID   string    `json:"source_run_id"`
-	PromptSummary string    `json:"prompt_summary"`
-	Status        string    `json:"status"`
-	CreatedAt     time.Time `json:"created_at"`
 }
 
 // findArtifactByID locates an artifact across the resolver's projects by ID.

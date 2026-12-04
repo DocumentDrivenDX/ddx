@@ -5,7 +5,7 @@
 	import { page } from '$app/stores';
 	import { createClient } from '$lib/gql/client';
 	import { gql } from 'graphql-request';
-	import { BarChart3, GitCompareArrows, Link2, X } from 'lucide-svelte';
+	import { BarChart3, Link2 } from 'lucide-svelte';
 
 	const EFFICACY_ATTEMPTS_QUERY = gql`
 		query EfficacyAttempts($rowKey: String!, $projectId: String) {
@@ -22,23 +22,6 @@
 		}
 	`;
 
-	const COMPARISON_DISPATCH_MUTATION = gql`
-		mutation ComparisonDispatch($arms: [ComparisonArmInput!]!) {
-			comparisonDispatch(arms: $arms) {
-				id
-				state
-				armCount
-			}
-		}
-	`;
-
-	interface ComparisonArm {
-		harness: string;
-		provider: string;
-		model: string;
-		prompt: string;
-	}
-
 	interface EfficacyAttempt {
 		beadId: string;
 		outcome: string;
@@ -54,10 +37,6 @@
 		};
 	}
 
-	interface ComparisonDispatchResult {
-		comparisonDispatch: ComparisonRecord;
-	}
-
 	let { data }: { data: PageData } = $props();
 
 	let powerClassFilter = $state('');
@@ -67,11 +46,7 @@
 	let selectedRowLabel = $state('');
 	let attempts = $state<EfficacyAttempt[]>([]);
 	let attemptsLoading = $state(false);
-	let compareOpen = $state(false);
-	let comparisonArms = $state<ComparisonArm[]>([]);
-	let comparisonPrompt = $state('');
 	let comparisonResults = $state<ComparisonRecord[]>([]);
-	let dispatching = $state(false);
 	let selectedRowKeys = $state<Set<string>>(new Set());
 
 	const filteredRows = $derived(
@@ -161,47 +136,6 @@
 		selectedRowKeys = next;
 	}
 
-	function openCompareSelected() {
-		const selectedRows = filteredRows.filter((row) => selectedRowKeys.has(rowKey(row)));
-		if (selectedRows.length < 2) return;
-		comparisonArms = selectedRows.map((row) => ({
-			harness: row.harness,
-			provider: row.provider,
-			model: row.model,
-			prompt: ''
-		}));
-		comparisonPrompt = '';
-		compareOpen = true;
-	}
-
-	function setPromptForAllArms(prompt: string) {
-		comparisonPrompt = prompt;
-	}
-
-	async function submitComparison() {
-		const prompt = comparisonPrompt.trim();
-		if (!prompt) return;
-		const arms = comparisonArms.map((arm) => ({
-			harness: arm.harness,
-			provider: arm.provider,
-			model: arm.model,
-			prompt
-		}));
-		if (arms.length === 0) return;
-
-		dispatching = true;
-		try {
-			const client = createClient();
-			const result = await client.request<ComparisonDispatchResult>(COMPARISON_DISPATCH_MUTATION, {
-				arms
-			});
-			comparisonResults = [result.comparisonDispatch, ...comparisonResults];
-			compareOpen = false;
-		} finally {
-			dispatching = false;
-		}
-	}
-
 	function beadHref(beadId: string): string {
 		const p = $page.params as Record<string, string>;
 		return `/nodes/${p['nodeId']}/projects/${p['projectId']}/beads/${beadId}`;
@@ -254,22 +188,6 @@
 				Efficacy
 			</h1>
 		</div>
-		{#if filteredRows.length > 0}
-			{@const selectionCount = filteredRows.filter((r) => selectedRowKeys.has(rowKey(r))).length}
-			{@const canCompare = selectionCount >= 2}
-			<button
-				type="button"
-				onclick={openCompareSelected}
-				disabled={!canCompare}
-				title={canCompare
-					? `Compare ${selectionCount} selected rows`
-					: 'Select 2 or more rows to compare'}
-				class="inline-flex items-center gap-2 bg-[#3B5B7A] px-3 py-2 text-[11px] font-bold tracking-[0.05em] text-white uppercase hover:opacity-90 focus:ring-2 focus:ring-[#3B5B7A] focus:ring-offset-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#7BA3CC] dark:text-[#1A1815]"
-			>
-				<GitCompareArrows class="h-4 w-4" />
-				Compare selected{selectionCount >= 2 ? ` (${selectionCount})` : ''}
-			</button>
-		{/if}
 	</header>
 
 	<form class="grid gap-3 md:grid-cols-[12rem_1fr_1fr]" aria-label="Efficacy filters">
@@ -648,75 +566,6 @@
 		{/if}
 	</div>
 </div>
-
-{#if compareOpen}
-	<div class="fixed inset-0 z-40 bg-[#1F2125]/40" aria-hidden="true"></div>
-	<div class="fixed inset-0 z-50 grid place-items-center p-4">
-		<dialog
-			open
-			aria-modal="true"
-			aria-labelledby="compare-title"
-			class="max-h-[90vh] w-full max-w-2xl overflow-auto bg-[#FFFFFF] p-5 dark:bg-[#2E2A25]"
-		>
-			<div class="mb-4 flex items-center justify-between gap-3">
-				<h2 id="compare-title" class="text-lg font-semibold text-[#1F2125] dark:text-[#EDE6D6]">
-					Compare
-				</h2>
-				<button
-					type="button"
-					onclick={() => (compareOpen = false)}
-					aria-label="Close compare dialog"
-					class="p-1 text-[#6B6558] hover:bg-[#E4DDD0]/40 hover:text-[#1F2125] dark:hover:bg-[#34302A] dark:hover:text-[#EDE6D6]"
-				>
-					<X class="h-5 w-5" />
-				</button>
-			</div>
-
-			<p class="mb-3 text-sm text-[#6B6558] dark:text-[#8E8674]">
-				Comparing {comparisonArms.length} selected rows. They will all run the same prompt.
-			</p>
-
-			<ul class="mb-4 space-y-2">
-				{#each comparisonArms as arm (`${arm.harness}|${arm.provider}|${arm.model}`)}
-					<li
-						data-testid="comparison-arm"
-						class="flex items-center justify-between gap-3 border border-[#E4DDD0] px-3 py-2 text-sm dark:border-[#34302A]"
-					>
-						<span class="font-mono text-xs text-[#1F2125] dark:text-[#EDE6D6]">
-							{arm.harness} / {arm.provider} / {arm.model}
-						</span>
-					</li>
-				{/each}
-			</ul>
-
-			<label
-				class="block space-y-1 text-[11px] font-bold tracking-[0.05em] text-[#6B6558] uppercase dark:text-[#8E8674]"
-			>
-				<span>Prompt</span>
-				<textarea
-					name="prompt"
-					rows="4"
-					value={comparisonPrompt}
-					oninput={(event) =>
-						setPromptForAllArms((event.currentTarget as HTMLTextAreaElement).value)}
-					placeholder="Prompt run against every selected arm"
-					class="w-full resize-y border border-[#E4DDD0] bg-[#FFFFFF] px-3 py-2 text-sm text-[#1F2125] focus:border-[#3B5B7A] focus:ring-1 focus:ring-[#3B5B7A] focus:outline-none dark:border-[#34302A] dark:bg-[#1A1815] dark:text-[#EDE6D6]"
-				></textarea>
-			</label>
-
-			<div class="mt-4 flex items-center justify-end gap-3">
-				<button
-					type="button"
-					onclick={submitComparison}
-					disabled={dispatching || comparisonArms.length === 0 || !comparisonPrompt.trim()}
-					class="bg-[#3B5B7A] px-3 py-2 text-[11px] font-bold tracking-[0.05em] text-white uppercase hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#7BA3CC] dark:text-[#1A1815]"
-				>
-					{dispatching ? 'Starting...' : 'Start'}
-				</button>
-			</div>
-		</dialog>
-	</div>
-{/if}
 
 <style>
 	.warning-badge:hover + .warning-tooltip,

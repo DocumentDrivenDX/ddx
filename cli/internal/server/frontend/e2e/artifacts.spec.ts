@@ -487,25 +487,9 @@ test.fixme('US-081b end-to-end: list → filter → open → regenerate → run 
 	// 5. Provenance panel visible.
 	await expect(page.getByTestId('provenance-panel')).toBeVisible();
 
-	// 6. Click Regenerate.
-	await page.getByTestId('regenerate-button').click();
-
-	// 7. Verify run id shown + dispatched mutation called.
-	const runLink = page.getByTestId('regenerate-run-link');
-	await expect(runLink).toBeVisible();
-	await expect(runLink).toHaveText(REGENERATE_RUN_ID);
-	expect(state.regenerateCalled).toBe(true);
-	expect(state.lastArtifactId).toBe(ARTIFACT_GENERATED.id);
-
-	// 8. Follow run link.
-	await runLink.click();
-	await expect(page).toHaveURL(
-		new RegExp(`/runs/${encodeURIComponent(REGENERATE_RUN_ID).replace(/-/g, '\\-')}`)
-	);
-
-	// 9. Navigate back to artifact.
-	await page.goBack();
-	await expect(page).toHaveURL(new RegExp(`/artifacts/${ARTIFACT_GENERATED.id}`));
+	// Regeneration is not in the active product.
+	await expect(page.getByTestId('regenerate-button')).toHaveCount(0);
+	expect(state.regenerateCalled).toBe(false);
 	await expect(page.getByTestId('provenance-panel')).toBeVisible();
 });
 

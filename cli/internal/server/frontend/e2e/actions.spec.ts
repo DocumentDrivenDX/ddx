@@ -84,9 +84,9 @@ test('US-095.a: project view exposes an Actions panel with Drain / Align / Check
 	const panel = page.getByRole('region', { name: /actions/i });
 	await expect(panel, 'Actions panel must be visible on the project overview').toBeVisible();
 
-	for (const label of [/drain queue/i, /re-?align specs/i, /run checks/i]) {
-		await expect(panel.getByRole('button', { name: label })).toBeVisible();
-	}
+	await expect(panel.getByRole('button', { name: /drain queue/i })).toBeVisible();
+	await expect(panel.getByRole('button', { name: /re-?align specs/i })).toHaveCount(0);
+	await expect(panel.getByRole('button', { name: /run checks/i })).toHaveCount(0);
 });
 
 test('US-095.b: Drain queue opens a confirmation dialog showing ready bead count', async ({
