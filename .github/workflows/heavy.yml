@@ -181,6 +181,10 @@ jobs:
       if: always()
       run: go run ./tools/test-timing < ../test-output.json > ../test-timing-summary.md
 
+    - name: Check internal/agent headroom
+      if: always()
+      run: go run ./tools/test-timing -timeout 600 -headroom-pct 20 -fail-on-headroom-loss -package internal/agent < ../test-output.json
+
     - name: Upload test timing artifacts
       if: always()
       uses: actions/upload-artifact@v4

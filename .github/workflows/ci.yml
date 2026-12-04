@@ -3,7 +3,9 @@ name: CI
 # PR tier is deliberately light: lint, build, schema/lefthook checks and fast
 # unit tests (no -race/-cover) on one ubuntu runner. Integration, Playwright
 # e2e, the cross-platform build matrix, timing and perf live in heavy.yml and run
-# on release, weekly, dispatch, or a PR labelled `ci:full`.
+# on release, weekly, dispatch, or a PR labelled `ci:full`. The Test Timing job
+# there checks internal/agent headroom with
+# `go run ./tools/test-timing -timeout 600 -headroom-pct 20 -fail-on-headroom-loss`.
 #
 # Merge gate for heavy-suite code: `evidence-gate`. Run scripts/verify-full.sh
 # locally and commit .ci/evidence/full-suite.json (hash of all tracked files),
