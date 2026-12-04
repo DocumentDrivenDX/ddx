@@ -13,3 +13,5 @@ func newExecutionCleanupAttemptProcessScannerImpl() executionCleanupAttemptProce
 func (executionCleanupAttemptProcessUnavailableScanner) Scan(context.Context) ([]executionCleanupAttemptProcess, error) {
 	return nil, errExecutionCleanupAttemptProcessUnavailable
 }
+
+func (executionCleanupAttemptProcessUnavailableScanner) SetAttemptTempRoot(string) {}

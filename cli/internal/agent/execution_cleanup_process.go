@@ -23,6 +23,12 @@ type executionCleanupAttemptProcessScanner interface {
 	Scan(context.Context) ([]executionCleanupAttemptProcess, error)
 }
 
+// attemptTempRootSetter receives the cleanup temp root before a scan so fd
+// fallback attribution can ignore worktrees outside that root.
+type attemptTempRootSetter interface {
+	SetAttemptTempRoot(string)
+}
+
 type executionCleanupAttemptProcessKiller interface {
 	KillGroup(int) error
 }
@@ -110,6 +116,13 @@ func (m *ExecutionCleanupManager) cleanupStaleAttemptProcessGroups(
 	}
 	if scanner == nil {
 		return nil
+	}
+	if setter, ok := scanner.(attemptTempRootSetter); ok {
+		tempRoot := summary.TempRoot
+		if tempRoot == "" {
+			tempRoot = m.tempRoot()
+		}
+		setter.SetAttemptTempRoot(tempRoot)
 	}
 	// Host-wide /proc census can stall for tens of seconds on busy machines
 	// (slow/missing cwd readlinks under virtiofs test trees). Cap the scan so

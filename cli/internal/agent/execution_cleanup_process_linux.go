@@ -14,7 +14,15 @@ import (
 )
 
 type procExecutionCleanupAttemptProcessScanner struct {
-	now func() time.Time
+	now      func() time.Time
+	tempRoot string
+}
+
+func (s *procExecutionCleanupAttemptProcessScanner) SetAttemptTempRoot(root string) {
+	if s == nil {
+		return
+	}
+	s.tempRoot = root
 }
 
 func newExecutionCleanupAttemptProcessScannerImpl() executionCleanupAttemptProcessScanner {
@@ -64,9 +72,38 @@ func (s *procExecutionCleanupAttemptProcessScanner) inspect(pid int, bootTime ti
 	cmdline := decodeExecutionCleanupCmdline(cmdlineRaw)
 	proc := executionCleanupAttemptProcessFromWorkerStatus(cmdline, cwd, pid, ppid, pgid, startedAt)
 	if proc.Worktree == "" {
+		proc.Worktree = executionCleanupWorktreeFromProcFDs(pid, s.tempRoot)
+	}
+	if proc.Worktree == "" {
 		return executionCleanupAttemptProcess{}, false
 	}
 	return proc, true
+}
+
+// executionCleanupWorktreeFromProcFDs attributes a process to the first open
+// file whose path truncates to an execute-bead worktree under tempRoot.
+// Unreadable descriptors are skipped. cwd attribution stays preferred.
+func executionCleanupWorktreeFromProcFDs(pid int, tempRoot string) string {
+	if tempRoot == "" || pid <= 0 {
+		return ""
+	}
+	fdDir := filepath.Join("/proc", strconv.Itoa(pid), "fd")
+	entries, err := os.ReadDir(fdDir)
+	if err != nil {
+		return ""
+	}
+	for _, entry := range entries {
+		target, err := os.Readlink(filepath.Join(fdDir, entry.Name()))
+		if err != nil || target == "" {
+			continue
+		}
+		root := executionCleanupAttemptWorktreeRoot(target)
+		if root == "" || !isPathWithin(root, tempRoot) {
+			continue
+		}
+		return root
+	}
+	return ""
 }
 
 func decodeExecutionCleanupCmdline(raw []byte) string {
