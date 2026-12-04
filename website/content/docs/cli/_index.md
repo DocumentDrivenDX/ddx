@@ -84,9 +84,6 @@ ddx templates apply <name>
 ddx persona list
 ddx persona show <name>
 ddx persona bind <role> <persona>
-
-ddx mcp list
-ddx mcp install <name>
 ```
 
 ## Embedded Utilities

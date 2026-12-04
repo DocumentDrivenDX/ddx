@@ -96,9 +96,8 @@ links:
 # Validate YAML syntax
 yamllint servers/myserver.yml
 
-# Test with DDx
-ddx mcp list --search myserver
-ddx mcp install myserver --dry-run
+# Browse the catalog. There is no mcp install command.
+ddx list mcp-servers
 ```
 
 ## Contributing

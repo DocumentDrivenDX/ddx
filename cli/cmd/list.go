@@ -285,7 +285,7 @@ func outputListHuman(cmd *cobra.Command, response *ListResponse, filter, resourc
 
 	// Show usage examples
 	cmd.Println("Usage examples:")
-	cmd.Println("  ddx mcp install github     # Install GitHub MCP server")
+	cmd.Println("  ddx list mcp-servers        # Browse the MCP server catalog")
 	cmd.Println("  ddx list --filter react    # Search for react-related items")
 	cmd.Println("  ddx list --json            # Output as JSON")
 

@@ -196,7 +196,7 @@ The CLI follows a noun-verb command structure for clarity and consistency:
 - `ddx prompts list/show` - AI prompts
 - `ddx templates list/apply` - Project templates
 - `ddx persona list/show/bind` - AI personas
-- `ddx mcp list/install` - MCP servers
+- `ddx list` - browse the library, including the MCP server catalog. There is no `mcp` subcommand.
 
 **Embedded Utilities:**
 - `ddx jq <filter> [file...]` - Embedded jq processor (via gojq), no external jq required

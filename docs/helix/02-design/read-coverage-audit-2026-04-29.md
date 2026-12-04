@@ -109,7 +109,7 @@ Enumerate every CLI-visible read surface → map to HTTP REST and MCP tool cover
 
 | CLI Command | HTTP Route | MCP Tool | Status |
 |---|---|---|---|
-| `ddx mcp list` | `GET /api/mcp-servers` | `ddx_list_mcp_servers` | implemented |
+| MCP server catalog via `ddx list` | `GET /api/mcp-servers` | `ddx_list_mcp_servers` | the CLI has no `mcp` subcommand |
 | `ddx install installed` | `GET /api/plugins` | `ddx_list_plugins` | implemented |
 | `ddx install outdated` | local registry state | n/a | local-only; intentionally out of scope for HTTP/MCP |
 | `ddx install search` | local registry search | n/a | local-only; intentionally out of scope for HTTP/MCP |
@@ -156,7 +156,7 @@ Enumerate every CLI-visible read surface → map to HTTP REST and MCP tool cover
 
 **G8 · Layer-aware run-history HTTP + MCP** is superseded by the current GraphQL run substrate (`runs`, `run`, `runToolCalls`, `runBundleFile`) and the FEAT-008 frontend layer-aware runs views. There is no separate REST/MCP backlog left here.
 
-**G9 · MCP server registry + plugin manifest HTTP + MCP** is partially implemented: `ddx mcp list` and `ddx install installed` are covered by `/api/mcp-servers` and `/api/plugins` plus their MCP mirrors, while `ddx install outdated` and `ddx install search` remain local-only and are intentionally out of scope for this server audit.
+**G9 · MCP server registry + plugin manifest HTTP + MCP** is partially implemented: the catalog is browsed with `ddx list`, and `ddx install installed` is covered by `/api/plugins` plus its MCP mirror. There is no `mcp` subcommand. `ddx install outdated` and `ddx install search` remain local-only and are intentionally out of scope for this server audit.
 
 ### P4 — Completeness
 
