@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -351,11 +352,12 @@ func recoverDanglingSuccess(
 		// green commits stranded; Land() preserves the worker commit parent
 		// (merge-over-rebase) and only preserves on conflict.
 		landRes, landErr := Land(projectRoot, LandRequest{
-			WorktreeDir: projectRoot,
-			BaseRev:     prior.BaseRev,
-			ResultRev:   prior.ResultRev,
-			BeadID:      beadID,
-			AttemptID:   prior.AttemptID,
+			WorktreeDir:     projectRoot,
+			BaseRev:         prior.BaseRev,
+			ResultRev:       prior.ResultRev,
+			BeadID:          beadID,
+			AttemptID:       prior.AttemptID,
+			PostLandCommand: danglingSuccessPostLandCommand(projectRoot, prior.BaseRev, prior.ResultRev),
 		}, RealLandingGitOps{})
 		if landErr == nil && landRes != nil && landRes.Status == "landed" {
 			closeRev := landRes.NewTip
@@ -387,9 +389,15 @@ func recoverDanglingSuccess(
 			}, nil
 		}
 		if landRes != nil && landRes.Status == "preserved" {
-			// Merge conflict against current main: prior green work is stale
-			// relative to HEAD. Park-and-preserve thrashes the OA queue; mark
-			// this result_rev rejected and allow a fresh attempt instead.
+			// Merge conflict or a post-merge build failure: the result_rev is
+			// stale relative to HEAD. Mark it rejected so a fresh attempt can run
+			// instead of closing the bead on a broken tip.
+			reasonCode := "land_conflict"
+			summary := "auto-rejected merge-conflicting dangling success for re-execution"
+			if strings.Contains(landRes.Reason, "post-land gate") {
+				reasonCode = "post_land_build"
+				summary = "auto-rejected dangling success whose merge does not build"
+			}
 			payload["land_status"] = "preserved"
 			payload["land_reason"] = landRes.Reason
 			payload["action"] = "reject_stale_for_reexec"
@@ -398,8 +406,8 @@ func recoverDanglingSuccess(
 			}
 			appendDanglingSuccessEvent(store, beadID, bead.BeadEvent{
 				Kind:      "preserved-result-rejected",
-				Summary:   "auto-rejected merge-conflicting dangling success for re-execution",
-				Body:      fmt.Sprintf("result_rev=%s\nreason=land_conflict\nland_reason=%s\naction=reject_stale_for_reexec", prior.ResultRev, landRes.Reason),
+				Summary:   summary,
+				Body:      fmt.Sprintf("result_rev=%s\nreason=%s\nland_reason=%s\naction=reject_stale_for_reexec", prior.ResultRev, reasonCode, landRes.Reason),
 				Actor:     assignee,
 				Source:    "ddx work",
 				CreatedAt: t,
@@ -492,4 +500,119 @@ func recoverDanglingSuccess(
 		FailureReason: failureReason,
 		SessionID:     prior.SessionID,
 	}, nil
+}
+
+// danglingSuccessPostLandCommand builds the Go packages touched by either side
+// of a merge. An empty command means no Go files changed under a module.
+func danglingSuccessPostLandCommand(wd, baseRev, resultRev string) []string {
+	head := ""
+	out, err := internalgit.Command(context.Background(), wd, "rev-parse", "HEAD").Output()
+	if err == nil {
+		head = strings.TrimSpace(string(out))
+	}
+	return postMergeBuildCommand(wd, baseRev, head, resultRev)
+}
+
+func postMergeBuildCommand(wd, baseRev, headRev, resultRev string) []string {
+	modules := map[string]map[string]struct{}{}
+	add := func(from, to string) {
+		if from == "" || to == "" || from == to {
+			return
+		}
+		for _, rel := range changedGoFiles(wd, from, to) {
+			mod, pkg := goPackageForFile(wd, rel)
+			if mod == "" || pkg == "" {
+				continue
+			}
+			if modules[mod] == nil {
+				modules[mod] = map[string]struct{}{}
+			}
+			modules[mod][pkg] = struct{}{}
+		}
+	}
+	add(baseRev, resultRev)
+	add(baseRev, headRev)
+	if len(modules) == 0 {
+		return nil
+	}
+	modNames := make([]string, 0, len(modules))
+	for mod := range modules {
+		modNames = append(modNames, mod)
+	}
+	sort.Strings(modNames)
+	var script strings.Builder
+	script.WriteString("export GOTOOLCHAIN=local")
+	for _, mod := range modNames {
+		pkgs := make([]string, 0, len(modules[mod]))
+		for pkg := range modules[mod] {
+			pkgs = append(pkgs, pkg)
+		}
+		sort.Strings(pkgs)
+		script.WriteString(" && (cd ")
+		script.WriteString(shellSingleQuote(mod))
+		script.WriteString(" && go build")
+		for _, pkg := range pkgs {
+			script.WriteString(" ")
+			script.WriteString(pkg)
+		}
+		script.WriteString(")")
+	}
+	return []string{"sh", "-c", script.String()}
+}
+
+func changedGoFiles(wd, from, to string) []string {
+	out, err := internalgit.Command(context.Background(), wd, "diff", "--name-only", "--diff-filter=ACMRT", from, to).Output()
+	if err != nil {
+		return nil
+	}
+	var files []string
+	for _, line := range strings.Split(string(out), "\n") {
+		rel := strings.TrimSpace(line)
+		if rel == "" || !strings.HasSuffix(rel, ".go") {
+			continue
+		}
+		files = append(files, rel)
+	}
+	return files
+}
+
+func goPackageForFile(wd, rel string) (string, string) {
+	dir := filepath.Dir(filepath.ToSlash(rel))
+	if dir == "." {
+		dir = ""
+	}
+	cur := dir
+	for {
+		modPath := filepath.Join(wd, cur, "go.mod")
+		if st, err := os.Stat(modPath); err == nil && !st.IsDir() {
+			pkg := "."
+			if cur != dir {
+				sub, err := filepath.Rel(cur, dir)
+				if err != nil || sub == ".." || strings.HasPrefix(sub, ".."+string(filepath.Separator)) {
+					return "", ""
+				}
+				if sub != "." {
+					pkg = "./" + filepath.ToSlash(sub)
+				}
+			}
+			mod := cur
+			if mod == "" {
+				mod = "."
+			}
+			return filepath.ToSlash(mod), pkg
+		}
+		if cur == "" {
+			return "", ""
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur || parent == "." {
+			cur = ""
+			continue
+		}
+		cur = parent
+	}
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
