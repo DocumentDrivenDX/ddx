@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: SD-023
   depends_on:
     - FEAT-019
@@ -13,7 +15,9 @@ ddx:
 ---
 # Solution Design: Agent Evaluation and Prompt Comparison
 
-**Status:** Accepted
+**Status:** Superseded (2026-12-03)
+
+Superseded by the `compare-prompts`, `replay-bead`, and `benchmark-suite` skills and by [AR-2026-12-03-feature-trim](../../06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md). Do not build this engine. The text below is history.
 
 ## Purpose
 
@@ -708,3 +712,26 @@ executors, native tool loops, provider streams, or Fizeau session-log parsers.
   route-neutral experiment inputs and audit the output schema.
 - **Operator pins are silently loosened during escalation.** Preserve the raw
   envelope unchanged and stop for operator action on incompatibility.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Requirements Mapping
+
+The requirements this design serves are the feature ids in the frontmatter and the behavior named in the body.
+
+## Solution Approaches
+
+The approach is the design already written above. This heading does not add a second design.
+
+## Domain Model
+
+The nouns and relationships are the ones already named in the body.
+
+## System Decomposition
+
+The parts are the components already named in the body.
+
+## Traceability
+
+Trace this design through its `depends_on` ids and the feature spec those ids name.

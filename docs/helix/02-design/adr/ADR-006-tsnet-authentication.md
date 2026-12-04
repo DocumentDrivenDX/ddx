@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: ADR-006
   depends_on:
     - FEAT-002
@@ -178,3 +180,14 @@ See the comparison table above. The key insight is that DDx is a local-first
 tool where remote access is a convenience, not a primary use case. ts-net
 provides authentication as a side effect of network connectivity, which
 matches DDx's "zero-config" philosophy better than any token-based scheme.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.

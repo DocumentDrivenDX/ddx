@@ -1,6 +1,8 @@
 ---
 ddx:
   id: ddx-concerns
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
 ---

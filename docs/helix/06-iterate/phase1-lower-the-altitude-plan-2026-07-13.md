@@ -1,15 +1,19 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: IP-2026-07-13-phase1-lower-altitude
   type: implementation-plan
-  status: reviewed
+  status: superseded
   depends_on:
     - IP-2026-07-13-phase0-stop-self-harm
 ---
 # Phase 1 Plan: Lower the Altitude
 
+**Status:** Superseded (2026-12-03) by [AR-2026-12-03-feature-trim](alignment-reviews/AR-2026-12-03-feature-trim.md) and PRD 4.4.0. The Fizeau/DDx boundary in this plan still holds. The work breakdown is not an active schedule and has no exit note. Do not file its work items.
+
 **Date:** 2026-07-13
-**Status:** Revised r4 — execution-readiness and Fizeau runtime-boundary repairs applied 2026-07-13
+**Historical revision:** Revised r4 — execution-readiness and Fizeau runtime-boundary repairs applied 2026-07-13. Superseded by the status above.
 **Source:** AR-2026-07-13-vision-vs-reality.md §7 Phase 1 and §7 "The architectural decision"
 **Mode:** Mixed — spec/contract tasks are operator-driven; mechanical extractions and test-backed code tasks may be drained once Phase 0's exit criteria hold.
 
@@ -284,3 +288,32 @@ The table is a deletion gate, not documentation after the fact: each row must na
 ## Handoff
 
 Spec artifacts (FEAT-030, ADR-024 amendment, WB-5 design note) are operator-reviewed before dependent code lands. WB-1 first lands the upstream Fizeau contract and pins the compatible release; no dependent DDx bead dispatches before boundary conformance is green. Code WBs are cut into P7-rubric beads referencing this plan's corrected anchors; drained execution only while Phase 0 tripwires stay green. Exit note with the five criteria + MET-003 links appended here before Phase 3 activates (Phase 2 runs in parallel; its ledger rows 3/4 wait for this phase's WB-3, per the cross-plan sequencing note).
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+These headings point at the historical plan. They do not reopen it.
+
+## Implementation Slices
+
+The slices are the phases and work items already listed in the body.
+
+## Execution Contract
+
+This plan is a historical record. It is not an open execution contract, and it does not authorize new code.
+
+## Continuation Evidence
+
+Evidence for what this plan accomplished, if anything, is the repository history and the alignment review that superseded it.
+
+## Exit Criteria
+
+The exit criteria are the checks already written in the body. A superseded plan has no open exit.
+
+## Validation Plan
+
+Validation is the test command already named in the body. Where none is named, `cd cli && go test ./...` is the suite this repository uses.
+
+## Risks and Rollbacks
+
+The risks are the ones already named in the body. Rollback for a superseded plan is to leave the historical text in place and not resume it.

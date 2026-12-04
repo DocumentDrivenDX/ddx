@@ -1,15 +1,25 @@
 ---
 ddx:
   id: FEAT-007
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
 ---
-# Feature: Artifact Dependency Graph
+# Feature Specification: Artifact Dependency Graph
 
 **ID:** FEAT-007
 **Status:** In Progress
+
+Active scope (2026-12-03): `ddx doc` (graph, stale, deps, history, diff).
+HTTP and MCP coverage in this spec is deferred with FEAT-002 and is not
+acceptance criteria.
 **Priority:** P0
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Artifact graph
+**Covered PRD Requirements**: FR-5
+**Cross-Subsystem Rationale**: None — single subsystem.
 
 ## Overview
 
@@ -339,3 +349,16 @@ surfaced alongside the existing graph/stale/stamp commands.
 - Branch management, remote operations, merge conflict resolution (see FEAT-012 Out of Scope)
 - **Graph traversal policy** — authority ordering, impact-flow strategy, and search fallback policy are delegated to workflow tools; DDx provides the graph primitives (edges, dependents, staleness), not the traversal strategy
 - **Artifact decomposition policy** — how to break a change across an artifact stack is a plugin concern; DDx indexes the artifacts and their relationships
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Edge Cases and Error Handling
+
+Story-specific cases remain under the user stories in this spec. Failures the operator can hit are named in the requirements above.

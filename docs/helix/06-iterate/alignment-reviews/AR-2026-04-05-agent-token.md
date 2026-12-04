@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: AR-2026-04-05-agent-token
   depends_on:
     - FEAT-006
@@ -13,6 +15,8 @@ ddx:
 
 > **Historical** — describes the pre-2026-04-14 React stack. Current stack: see ADR-002 v2.
 # Alignment Review: Agent Service and Token Awareness
+
+**Historical review.** Written before PRD 4.4.0. It is not the current alignment.
 
 **Review Date**: 2026-04-05
 **Scope**: Agent service (FEAT-006) + Token awareness (FEAT-014)

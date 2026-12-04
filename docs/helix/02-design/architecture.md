@@ -1,36 +1,75 @@
 ---
 ddx:
   id: architecture
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
+    - product-vision
     - FEAT-001
-    - FEAT-002
-    - FEAT-003
     - FEAT-004
     - FEAT-005
     - FEAT-006
     - FEAT-007
-    - FEAT-008
-    - FEAT-009
     - FEAT-010
     - FEAT-011
     - FEAT-012
-    - FEAT-013
-    - FEAT-014
     - FEAT-015
-    - FEAT-016
-    - FEAT-018
-    - FEAT-019
 ---
 # DDx Architecture
 
-DDx is a local-first development platform with three cooperating layers:
+The active product is the `ddx` CLI. It reads and writes files in a git
+checkout and calls Fizeau for an agent session. A server, a website, and a
+multi-machine control plane are not part of this picture. Sections after
+Quality Attributes retain earlier server detail and are historical where
+they conflict with PRD 4.4.0.
 
-1. **Command layer** (`ddx` CLI)
-2. **Execution layer** (agent, execution, registry, tracker, and document engines)
-3. **Service layer** (`ddx server`) with API, MCP, and embedded UI surfaces
+## Level 1 System Context
 
-All data is file-backed with optional local cache and generated artifacts.
+A developer or a coding agent uses the `ddx` CLI in one git repository.
+HELIX, when installed, is a workflow plugin that calls that CLI. Fizeau is
+outside DDx. It runs the agent session and returns a public outcome. DDx
+does not call Claude, Codex, or Gemini itself.
+
+## Level 2 Container Diagram
+
+| Container | Technology | Role |
+|-----------|------------|------|
+| `ddx` CLI | Go binary, Cobra | Operator commands, bead tracker, doc graph, attempt orchestration |
+| Project store | Git working tree, `.ddx/beads.jsonl`, `.ddx/executions/<attempt-id>/` | Durable artifacts, work items, and attempt evidence |
+| Fizeau | External runtime pinned by CONTRACT-003 | One agent session per DDx request |
+
+No database container and no required server container.
+
+## Deployment
+
+Ship one Go binary for macOS, Linux, and Windows. `ddx init` and
+`ddx plugin install` write under the project root. The active product does
+not require a host daemon.
+
+## Data Flow
+
+The operator or the `ddx` skill selects a bead or a prompt. `ddx try` or
+`ddx run` builds a request, Fizeau runs the session, and DDx stores the
+public outcome plus the attempt bundle under `.ddx/executions/<attempt-id>/`.
+Bead status changes append to `.ddx/beads.jsonl`. Managed document and
+tracker edits can be committed with git. `ddx sync` moves only the
+managed-file allowlist.
+
+## Quality Attributes
+
+- Local commands for beads, docs, and doctor finish from the checkout, with no network round trip.
+- A failed attempt leaves the previous evidence bundle and tracker readable.
+- Plugin install does not write DDx state under the home directory.
+- A Fizeau session success does not by itself close a bead.
+
+## Decisions and Tradeoffs
+
+PRD 4.4.0 keeps the CLI and demotes the server, website, and UI. Federation,
+managed nodes, non-local storage, and evaluation-in-Go are deferred. The
+tradeoff is a smaller product that matches what one operator can use. ADR-007,
+ADR-028, and ADR-029 are superseded. The service-plane text below is not the
+active deployment.
 
 ## Design Goals
 

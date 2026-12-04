@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: ADR-001
   depends_on:
     - helix.prd
@@ -226,3 +228,14 @@ Key: `go-version-file: go.mod` keeps CI aligned with the project's Go version.
 - **golint** for linting: deprecated, replaced by revive
 - **go test -v** in CI: too verbose; use `-race -shuffle=on` without `-v` for clean output
 - **100% coverage target**: unrealistic and leads to low-value tests; 70-80% with focus on critical paths is more pragmatic
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.

@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: AC-AGENT-002
   status: complete
   depends_on:

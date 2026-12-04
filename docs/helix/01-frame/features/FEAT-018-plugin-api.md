@@ -1,17 +1,28 @@
 ---
 ddx:
   id: FEAT-018
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-009
     - FEAT-015
 ---
-# Feature: Plugin API Stability
+# Feature Specification: Plugin API Stability
 
 **ID:** FEAT-018
-**Status:** Not Started
-**Priority:** P1
+**Status:** Deferred (2026-12-03)
+
+Project-local plugin install stays on FEAT-015. A compatibility promise is
+not acceptance criteria while that install path is still moving. History is
+below.
+See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
+**Priority:** P2
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: None
+**Covered PRD Requirements**: None. Deferred in PRD 4.4.0.
+**Cross-Subsystem Rationale**: None — not an active subsystem.
 
 ## Overview
 
@@ -277,3 +288,14 @@ do not affect DDx graph semantics.
 - Plugin marketplace or hosting
 - Plugin dependency resolution (plugins don't depend on other plugins)
 - Runtime plugin loading (plugins are installed at setup time)
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

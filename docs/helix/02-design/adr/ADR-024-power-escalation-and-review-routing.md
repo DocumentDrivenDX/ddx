@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: ADR-024
   depends_on:
     - FEAT-006
@@ -327,3 +329,14 @@ The boundary is test-enforced:
 - `docs/helix/01-frame/features/FEAT-022-prompt-evidence-assembly.md`
 - `docs/migrations/routing-config.md`
 - `docs/helix/02-design/technical-designs/TD-033-multi-turn-structured-evidence-assembly.md`
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.

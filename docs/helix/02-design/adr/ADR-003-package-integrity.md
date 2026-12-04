@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: ADR-003
   depends_on:
     - FEAT-009
@@ -165,3 +167,14 @@ For the strongest guarantee that content was published by a specific identity. D
 - **GPG signing:** Requires key management. Every package author needs a GPG key. Too much friction for a small ecosystem.
 - **No integrity checking:** Unacceptable for a developer tool that installs executable code.
 - **Only commit SHA (no tree hash):** Git SHA-1 has known weaknesses. Adding SHA-256 tree hash provides defense in depth.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.

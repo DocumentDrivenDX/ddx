@@ -1,17 +1,28 @@
 ---
 ddx:
   id: FEAT-014
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-006
     - FEAT-010
 ---
-# Feature: Agent Usage, Cost, and Runtime Projections
+# Feature Specification: Agent Usage, Cost, and Runtime Projections
 
 **ID:** FEAT-014
 **Status:** In Progress
+
+Active scope (2026-12-03): store the usage, cost, and duration Fizeau reports
+on an attempt. DDx does not price models, choose a route, or raise power
+from substring matching. `cli/internal/escalation` is cleanup, not this
+feature.
 **Priority:** P1
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Usage record
+**Covered PRD Requirements**: FR-9
+**Cross-Subsystem Rationale**: None — single subsystem.
 
 ## Overview
 
@@ -503,3 +514,14 @@ authority.
 - Provider transcript storage or a DDx-native session schema
 - Provider catalog, health, quota, route-candidate, or dashboard proxy semantics
 - Workflow-specific interpretation of usage or cost beyond FEAT-010 budgets
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

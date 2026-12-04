@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: TD-040
   depends_on:
     - FEAT-006
@@ -230,3 +232,18 @@ wiring is needed at the loop layer — only the attribution logic inside
   (`ddx-a9218e18`). They conflict with the replacement authority above and
   must not execute from this design. Tracker disposition is an operator action
   outside this documentation-only repair.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Technical Approach
+
+The technical approach is the design already written above.
+
+## Component Changes
+
+The components this design changes are the packages and files already named in the body.
+
+## Testing
+
+The checks for this design are the tests and commands already named in the body. Where none are named, the paired test plan is the check.

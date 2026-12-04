@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: RSCH-003
   status: draft
   depends_on:

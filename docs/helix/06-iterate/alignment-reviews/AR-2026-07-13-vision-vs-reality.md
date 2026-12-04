@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: AR-2026-07-13-vision-vs-reality
   status: reviewed
   depends_on:
@@ -17,6 +19,8 @@ ddx:
     - TP-021
 ---
 # AR-2026-07-13: Vision vs Reality — Why DDx Is Foundering, and the Plan Back
+
+**Historical review.** Written before PRD 4.4.0. It is not the current alignment.
 
 ## Review Scope
 

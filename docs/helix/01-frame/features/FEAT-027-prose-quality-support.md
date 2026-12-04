@@ -1,15 +1,21 @@
 ---
 ddx:
   id: FEAT-027
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
 ---
-# Feature: Prose Quality Support
+# Feature Specification: Prose Quality Support
 
 **ID:** FEAT-027
 **Status:** In Progress (downgraded from Implemented for missing WB-1 verification evidence, not a code regression)
 **Priority:** P2
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Prose check
+**Covered PRD Requirements**: FR-14
+**Cross-Subsystem Rationale**: None — single subsystem.
 
 **Restamp rationale (2026-08-24):** `cli/internal/docprose` (checker, vale
 runner, corpus and fixture tests) is real and tested. This document
@@ -210,3 +216,14 @@ Non-Goals, Rule Model, Command and Skill Boundaries, Out of Scope — 17
 anchors) has no per-anchor Verification row. Building that full mapping is
 out of this bead's scope (WB-2 restamp, not WB-1 lint-tool work, and not a
 requirement-body rewrite).
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

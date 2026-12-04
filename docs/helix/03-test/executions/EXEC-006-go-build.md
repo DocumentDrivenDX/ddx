@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: exec.FEAT-006.go-build
   depends_on:
     - FEAT-006

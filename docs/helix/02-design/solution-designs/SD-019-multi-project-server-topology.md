@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: SD-019
   depends_on:
     - FEAT-002
@@ -16,7 +18,9 @@ ddx:
 ---
 # Solution Design: Host+User Multi-Project Server Topology
 
-**Status:** Accepted
+**Status:** Superseded (2026-12-03)
+
+Superseded by [AR-2026-12-03-feature-trim](../../06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md). The server is demoted. This topology is not an active design.
 
 ## Purpose
 
@@ -420,3 +424,26 @@ This design should be covered by tests that verify:
 TP-002 carries the concrete test cases that implement this validation plan.
 
 Project-state paths in this document use `ddxroot.Path()` (shorthand for `ddxroot.Path(ctx, projectRoot)`) per `ddx-06cbaa90` (presence-based DDx root resolution and per-project worktree registry). Project identity (the `<host>/<owner>/<repo>` segment used in convention mode) is derived from `git remote get-url origin` as defined in `ddx-06cbaa90`.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Requirements Mapping
+
+The requirements this design serves are the feature ids in the frontmatter and the behavior named in the body.
+
+## Solution Approaches
+
+The approach is the design already written above. This heading does not add a second design.
+
+## Domain Model
+
+The nouns and relationships are the ones already named in the body.
+
+## System Decomposition
+
+The parts are the components already named in the body.
+
+## Traceability
+
+Trace this design through its `depends_on` ids and the feature spec those ids name.

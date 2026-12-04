@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: ADR-021
   depends_on:
     - FEAT-006
@@ -304,3 +306,14 @@ the bead. Mitigations:
 - Closed epic `ddx-88e91fdb` — chat interface to project home page
   (origin of the broader feature exploration)
 - `ddx-06cbaa90` — presence-based DDx root resolution (`ddxroot.Path()`); defines the project-state directory used by the write path described here
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.

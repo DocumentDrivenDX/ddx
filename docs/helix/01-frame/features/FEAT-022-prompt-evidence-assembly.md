@@ -1,6 +1,8 @@
 ---
 ddx:
   id: FEAT-022
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-002
@@ -8,12 +10,16 @@ ddx:
     - FEAT-006
     - FEAT-014
 ---
-# Feature: Prompt Evidence Assembly and Size Invariants
+# Feature Specification: Prompt Evidence Assembly and Size Invariants
 
 **ID:** FEAT-022
 **Status:** In Progress (downgraded from Implemented for missing WB-1 verification evidence, not a code regression — see AR-2026-07-13-vision-vs-reality.md §"the one fully honored invariant")
 **Priority:** P1
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Evidence limits
+**Covered PRD Requirements**: FR-12
+**Cross-Subsystem Rationale**: None — single subsystem.
 
 **Restamp rationale (2026-08-24):** `cli/internal/evidence` and the
 `cli/tools/lint/evidencelint` structural-sink lint are real and CI-enforced
@@ -560,3 +566,14 @@ context-overflow outcome class.
 - Extending the invariant to non-prompt-adjacent server responses
   (e.g. metadata-only endpoints). The invariant is scoped to text
   content that could plausibly become prompt input.
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

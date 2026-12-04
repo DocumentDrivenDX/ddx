@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: CONCEPT-bounded-context-execution
   depends_on:
     - FEAT-010

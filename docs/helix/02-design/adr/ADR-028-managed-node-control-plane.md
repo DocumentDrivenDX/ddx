@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: ADR-028
   depends_on:
     - FEAT-002
@@ -14,7 +16,9 @@ ddx:
 ---
 # ADR-028: Managed-Node Control Plane
 
-**Status:** Proposed
+**Status:** Superseded (2026-12-03)
+
+Superseded by [AR-2026-12-03-feature-trim](../../06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md) and PRD 4.4.0. Managed nodes are not in the active product. The text below is history.
 **Date:** 2026-06-06
 
 ## Context
@@ -154,3 +158,14 @@ ADR-007 read-federation spokes and ADR-028 managed nodes may coexist:
   command shapes.
 - Tests need a deterministic hub + managed-node fixture, not only
   hub + inbound-spoke federation tests.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.

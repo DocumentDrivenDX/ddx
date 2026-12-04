@@ -1,11 +1,15 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: AR-2026-05-06-failed-attempt-causes
   depends_on:
     - ADR-023
     - FEAT-004
 ---
 # Alignment Review: Recent Failed Attempt Causes and Readiness Checkability
+
+**Historical review.** Written before PRD 4.4.0. It is not the current alignment.
 
 ## Review Metadata
 

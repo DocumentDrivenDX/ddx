@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: AC-AGENT-001
   status: draft
   depends_on:

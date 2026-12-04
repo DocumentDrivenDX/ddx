@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: TD-029
   depends_on:
     - TD-026
@@ -261,3 +263,18 @@ this section rather than silently moving the budget.
 - Benchmark:
   `cli/internal/server/graphql/resolver_artifacts_bench_test.go`
   (`BenchmarkArtifactsSearch_500Fixture`).
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Technical Approach
+
+The technical approach is the design already written above.
+
+## Component Changes
+
+The components this design changes are the packages and files already named in the body.
+
+## Testing
+
+The checks for this design are the tests and commands already named in the body. Where none are named, the paired test plan is the check.

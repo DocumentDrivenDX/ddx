@@ -141,3 +141,26 @@ Microsoft's vision suggests that by 2025 and beyond:
 - Open standards will enable a true "agentic web" ecosystem
 
 This transformation requires updating development workflows like HELIX to embrace multi-agent orchestration, asynchronous operations, and conversational interfaces as core capabilities rather than add-ons.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Source
+
+https://blogs.microsoft.com/blog/2025/05/19/microsoft-build-2025-the-age-of-ai-agents-and-building-the-open-agentic-web/
+
+## Summary
+
+Microsoft Build 2025 announcements framing the 'Open Agentic Web' — agents acting across individual, team, and business contexts with open interoperability standards.
+
+## Relevant Findings
+
+The findings are the body above. Only the points already written there inform DDx.
+
+## HELIX Usage
+
+This reference informs framing. It does not change the PRD.
+
+## Authority Boundary
+
+This reference does not decide product scope, command names, or acceptance criteria.

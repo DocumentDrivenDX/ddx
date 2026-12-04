@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: TD-039
   depends_on:
     - TD-026
@@ -103,3 +105,18 @@ does not introduce a new index backend.
 - No new filter axes.
 - No change to artifact identity or graph schema.
 - No bleve or sqlite-FTS migration in this document.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Technical Approach
+
+The technical approach is the design already written above.
+
+## Component Changes
+
+The components this design changes are the packages and files already named in the body.
+
+## Testing
+
+The checks for this design are the tests and commands already named in the body. Where none are named, the paired test plan is the check.

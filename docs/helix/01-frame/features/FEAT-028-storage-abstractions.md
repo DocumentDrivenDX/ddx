@@ -1,6 +1,8 @@
 ---
 ddx:
   id: FEAT-028
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-002
@@ -9,12 +11,20 @@ ddx:
     - FEAT-006
     - FEAT-009
 ---
-# Feature: Storage Abstractions
+# Feature Specification: Storage Abstractions
 
 **ID:** FEAT-028
-**Status:** In Progress
-**Priority:** P1
+**Status:** Deferred (2026-12-03)
+
+Local files in the git checkout are the store. Do not add `cli/internal/blob`
+to satisfy this spec. The body is history.
+See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
+**Priority:** P2
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: None
+**Covered PRD Requirements**: None. Deferred in PRD 4.4.0.
+**Cross-Subsystem Rationale**: None — not an active subsystem.
 
 ## Overview
 
@@ -240,3 +250,34 @@ After all four ship, the `BlobStore` abstraction is in place and the next storag
 | Axon-on-Lakebase claimed as production-default but not actually viable | Medium | High | `BackendAxon` today is JSONL + optional GraphQL passthrough (`cli/internal/bead/axon_backend.go:37-39,541`), with no JSONL→Postgres migration scripts and no schema-version loader. Production-default requires both, plus identity-passthrough validation against Lakebase. Tracked as a prerequisite in the FEAT-004 update; FEAT-028 does not assume any of this is done. |
 | Orphan blob accumulation on non-FS backends after partial-write crashes | Medium | Medium | v1 ships with the orphan problem present-but-deferred (see "Multi-blob write discipline"); GC sweep is required before the first non-FS backend ships. Documented in the deferred-keys list and called out in scope. |
 | Caller of multi-blob write violates "manifest written last" discipline | Medium | High | Discipline is normative in spec text and verified by an AC #7 test that injects `Put` failures and asserts manifest is not written. Reviewers must check new BlobStore callers for compliance. |
+
+## Requirements
+
+### Functional Requirements by Area
+
+The normative behavior is the body above this heading. Where that body and the PRD disagree, the PRD 4.4.0 status and the covered FR win.
+
+### Non-Functional Requirements
+
+- **Performance**: `ddx bead ready`, `ddx doc stale`, and `ddx doctor` finish using only the local checkout, with no network round trip.
+- **Security**: The feature must not widen who can change project files beyond the existing local operator.
+- **Scalability**: One repository on one machine.
+- **Reliability**: A failed operation must leave the previous tracker and evidence records readable.
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Out of Scope
+
+Work outside the status and the requirements above is out of scope. Deferred and demoted behavior is not an acceptance criterion.

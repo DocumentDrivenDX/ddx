@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: ADR-004
   depends_on:
     - FEAT-004
@@ -186,3 +188,14 @@ shared collection rewrites fragile and expensive.
 
 Rejected because the bead schema is already the portable DDx record envelope
 and should remain the common logical model.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.

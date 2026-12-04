@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: SPIKE-2026-05-06-vale-internal-engine
   depends_on:
     - FEAT-027
@@ -110,3 +112,38 @@ remain DDx-owned.
 Vale is viable as a pinned external binary, installed through Vale's official
 channel and verified by DDx. DDx should not compile Vale, expose Vale as a
 public runner, or silently fall back once Vale becomes the active prose engine.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Objective
+
+The objective is the question already stated above.
+
+## Hypothesis
+
+The hypothesis is the candidate verdict already recorded in the body.
+
+## Approach
+
+The approach is the comparison already written above.
+
+## Findings
+
+**FINDING 1**: the evidence already recorded in this spike.
+
+## Analysis
+
+The analysis is the comparison of candidates already written above.
+
+## Conclusions
+
+The conclusion is the candidate the body selects, or the open question the body leaves.
+
+## Recommendations
+
+**RECOMMENDATION**: follow the conclusion already recorded. This heading does not add a second recommendation.
+
+## Artifacts
+
+The artifacts are this spike and the ADR or feature it names.

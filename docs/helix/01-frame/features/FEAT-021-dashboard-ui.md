@@ -1,18 +1,28 @@
 ---
 ddx:
   id: FEAT-021
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-008
     - FEAT-020
     - SD-019
 ---
-# Feature: Multi-Node Dashboard UI
+# Feature Specification: Multi-Node Dashboard UI
 
 **ID:** FEAT-021
-**Status:** In Progress
-**Priority:** P1
+**Status:** Deferred (2026-12-03)
+
+The `/nodes/:nodeId/...` dashboard is not in the active product. History is
+below.
+See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
+**Priority:** P2
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: None
+**Covered PRD Requirements**: None. Deferred in PRD 4.4.0.
+**Cross-Subsystem Rationale**: None — not an active subsystem.
 
 ## Overview
 
@@ -800,3 +810,14 @@ federation registry, hub endpoints, fan-out, version handshake, and
 - Authentication beyond ts-net (ADR-006).
 - Real-time push (polling is sufficient for v1).
 - Mobile layout.
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

@@ -1,17 +1,23 @@
 ---
 ddx:
   id: FEAT-005
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-007
     - FEAT-018
 ---
-# Feature: Artifact Convention
+# Feature Specification: Artifact Convention
 
 **ID:** FEAT-005
 **Status:** In Progress
 **Priority:** P1
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Artifact identity
+**Covered PRD Requirements**: FR-3
+**Cross-Subsystem Rationale**: None — single subsystem.
 
 ## Overview
 
@@ -396,3 +402,33 @@ file by file.
 - Content structure validation (that's dun/workflow-level)
 - Template application commands (agents do this)
 - A "managed asset" or any other second-class artifact tier
+
+## Problem Statement
+
+- **Current situation**: Files that carry intent need stable identity. The pain is ad-hoc files with no id or relationships. Success is that identity, including a sidecar, is enough to treat a file as an artifact.
+- **Pain points**: The behavior is unclear or broader than the active product.
+- **Desired outcome**: The covered PRD requirement, and nothing outside this feature's status.
+
+## Requirements
+
+### Functional Requirements by Area
+
+The normative behavior is the body above this heading. Where that body and the PRD disagree, the PRD 4.4.0 status and the covered FR win.
+
+### Non-Functional Requirements
+
+- **Performance**: `ddx bead ready`, `ddx doc stale`, and `ddx doctor` finish using only the local checkout, with no network round trip.
+- **Security**: The feature must not widen who can change project files beyond the existing local operator.
+- **Scalability**: One repository on one machine.
+- **Reliability**: A failed operation must leave the previous tracker and evidence records readable.
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

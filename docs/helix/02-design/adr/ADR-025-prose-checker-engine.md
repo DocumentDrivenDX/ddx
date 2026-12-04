@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: ADR-025
   depends_on:
     - FEAT-027
@@ -129,3 +131,14 @@ directories, so DDx cannot import them as a stable public API.
 Rejected for the default path. They may inform rule design, but they do not fit
 DDx's default installation model.
 
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.

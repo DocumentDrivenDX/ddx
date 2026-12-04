@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: SD-007
   depends_on:
     - FEAT-001
@@ -203,3 +205,26 @@ The key constraint is reproducibility: given only a tag, all release artifacts
 | Large GIFs bloat the repo | Use agg with frame-rate limiting; consider SVG fallback |
 | Pages deploy races with demo regen | Pages triggers on workflow_run completion, not push |
 | Tag push deploys stale site | Pages workflow fetches latest demo artifacts before Hugo build |
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Requirements Mapping
+
+The requirements this design serves are the feature ids in the frontmatter and the behavior named in the body.
+
+## Solution Approaches
+
+The approach is the design already written above. This heading does not add a second design.
+
+## Domain Model
+
+The nouns and relationships are the ones already named in the body.
+
+## System Decomposition
+
+The parts are the components already named in the body.
+
+## Traceability
+
+Trace this design through its `depends_on` ids and the feature spec those ids name.

@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: ADR-027
   depends_on:
     - FEAT-011
@@ -79,3 +81,14 @@ Unmanaged legacy home-directory skill installs (those not created by DDx's
 - The default package remains available offline through the embedded layer.
 - `ddx install --global` satisfies the common case where an operator wants a
   skill on every project without repeating the install per repository.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.

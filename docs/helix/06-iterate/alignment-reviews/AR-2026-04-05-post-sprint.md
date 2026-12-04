@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: AR-2026-04-05
   depends_on:
     - helix.prd
@@ -10,6 +12,8 @@ ddx:
 
 > **Historical** — describes the pre-2026-04-14 React stack. Current stack: see ADR-002 v2.
 # Alignment Review: Post-Sprint Reconciliation
+
+**Historical review.** Written before PRD 4.4.0. It is not the current alignment.
 
 **Date:** 2026-04-05
 **Scope:** Full repository — specs vs implementation after release readiness sprint

@@ -1,0 +1,6 @@
+# HELIX marker. The routing skill reads this before editing governed artifacts.
+flows:
+  - id: ddx
+    root: docs/helix/
+autonomy:
+  level: medium

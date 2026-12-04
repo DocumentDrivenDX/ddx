@@ -412,3 +412,26 @@ By embedding these principles into the specification and planning process, SDD e
 This isn't about replacing developers or automating creativity. It's about amplifying human capability by automating mechanical translation. It's about creating a tight feedback loop where specifications, research, and code evolve together, each iteration bringing deeper understanding and better alignment between intent and implementation.
 
 Software development needs better tools for maintaining alignment between intent and implementation. SDD provides the methodology for achieving this alignment through executable specifications that generate code rather than merely guiding it.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Source
+
+https://github.com/github/spec-kit/blob/main/spec-driven.md
+
+## Summary
+
+Argues that specifications, not code, should be the primary development artifact, with implementation generated from precise, executable specs.
+
+## Relevant Findings
+
+The findings are the body above. Only the points already written there inform DDx.
+
+## HELIX Usage
+
+This reference informs framing. It does not change the PRD.
+
+## Authority Boundary
+
+This reference does not decide product scope, command names, or acceptance criteria.

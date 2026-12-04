@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: MET-002
   depends_on:
     - helix.prd
@@ -69,3 +71,26 @@ system does, and an ingestion pathway carries it into `exec-runs`.
 Plugin authors introducing human-supplied or third-party-supplied
 metrics may copy this artifact's shape verbatim and substitute the
 unit, direction, ingestion pathway, and cadence.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Name
+
+Metric: cost per closed bead
+
+## Description
+
+The description is the "What this measures" section above.
+
+## Unit
+
+USD, as recorded in the metric block.
+
+## Direction
+
+lower-is-better. Lower means a smaller number is better.
+
+## Command
+
+No observation is recorded for this definition, so there is no last-verified date. The intended command for wall time is `cd cli && go test ./...`. A goal or budget in the metric block is a historical target, not a verified result.

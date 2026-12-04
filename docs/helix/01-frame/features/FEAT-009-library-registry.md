@@ -1,10 +1,12 @@
 ---
 ddx:
   id: FEAT-009
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
 ---
-# Feature: Online Library & Plugin Registry
+# Feature Specification: Online Library & Plugin Registry
 
 > **FEAT-015 amendment (2026-05-12):** Plugin lifecycle is project-local and
 > lives under `ddx plugin *`. Registry plugins install as real files under
@@ -15,9 +17,19 @@ ddx:
 > state.
 
 **ID:** FEAT-009
-**Status:** In Progress — downgraded from Complete: verified against the current codebase, `registry.BuiltinRegistry()` (`cli/internal/registry/registry.go`) is a hardcoded package list with no `registry.yaml` fetch or cache, and `ddx plugin uninstall`/`upgrade` do not exist (`newPluginCommand` in `cli/cmd/install.go` wires only `install`/`list`/`show`; `TestRemovedInstallCommandsAreUnavailable` actively asserts top-level `install`/`installed`/`uninstall` are unavailable). Already flagged in `docs/helix/06-iterate/phase2-doc-truth-plan-2026-07-13.md:71`.
-**Priority:** P0
+**Status:** Deferred (2026-12-03)
+
+The online registry is not in the active product. `ddx plugin install` for a
+known project-local plugin stays on FEAT-015. The hardcoded registry and the
+missing uninstall/upgrade commands are cleanup, not a reason to build this
+spec.
+See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
+**Priority:** P2
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: None
+**Covered PRD Requirements**: None. Deferred in PRD 4.4.0.
+**Cross-Subsystem Rationale**: None — not an active subsystem.
 
 ## Overview
 
@@ -218,3 +230,14 @@ ddx plugin uninstall <name>         # Remove an installed plugin
 - Package signing or verification (v2)
 - Automatic updates (manual `ddx plugin upgrade` for now)
 - Dependency resolution between packages
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

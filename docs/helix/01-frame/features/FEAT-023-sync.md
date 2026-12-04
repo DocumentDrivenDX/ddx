@@ -1,18 +1,24 @@
 ---
 ddx:
   id: FEAT-023
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-001
     - FEAT-004
     - FEAT-010
 ---
-# Feature: Multi-Machine Sync
+# Feature Specification: Multi-Machine Sync
 
 **ID:** FEAT-023
 **Status:** In Progress (downgraded from Implemented for missing WB-1 verification evidence, not a code regression)
 **Priority:** P1
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Managed-file sync
+**Covered PRD Requirements**: FR-13
+**Cross-Subsystem Rationale**: None — single subsystem.
 
 **Restamp rationale (2026-08-24):** `cli/cmd/sync.go` and `cli/cmd/sync_test.go`
 are real and cover every numbered acceptance criterion below (allowlist
@@ -163,3 +169,34 @@ and commit references that slice rather than building paths ad hoc.
 `ddx doctor` integration is via `checkSyncFailure(failurePath)` which reads
 the JSON record (if any) and returns a `DiagnosticIssue` with remediation
 guidance.
+
+## Requirements
+
+### Functional Requirements by Area
+
+The normative behavior is the body above this heading. Where that body and the PRD disagree, the PRD 4.4.0 status and the covered FR win.
+
+### Non-Functional Requirements
+
+- **Performance**: `ddx bead ready`, `ddx doc stale`, and `ddx doctor` finish using only the local checkout, with no network round trip.
+- **Security**: The feature must not widen who can change project files beyond the existing local operator.
+- **Scalability**: One repository on one machine.
+- **Reliability**: A failed operation must leave the previous tracker and evidence records readable.
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Out of Scope
+
+Work outside the status and the requirements above is out of scope. Deferred and demoted behavior is not an acceptance criterion.

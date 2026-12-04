@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: ADR-002
   depends_on:
     - helix.prd
@@ -272,3 +274,14 @@ See `docs/helix/02-design/solution-designs/SD-022-gql-svelte-migration.md` for t
 2. GraphQL backend (gqlgen resolvers)
 3. SvelteKit scaffold
 4. Pages + tests + release
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.

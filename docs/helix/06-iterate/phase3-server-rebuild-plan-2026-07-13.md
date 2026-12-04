@@ -1,8 +1,10 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: IP-2026-07-13-phase3-server-rebuild
   type: implementation-plan
-  status: reviewed
+  status: superseded
   depends_on:
     - AR-2026-07-13-vision-vs-reality
     - IP-2026-07-13-phase0-stop-self-harm
@@ -16,8 +18,10 @@ ddx:
 ---
 # Phase 3 Plan: Server — Demote, Substrate, Rebuild
 
+**Status:** Superseded (2026-12-03) by [AR-2026-12-03-feature-trim](alignment-reviews/AR-2026-12-03-feature-trim.md) and PRD 4.4.0. The server stays demoted. This work breakdown is not an active schedule and has no exit note. Do not file its work items.
+
 **Date:** 2026-07-13
-**Status:** Revised r4 — corrected Fizeau runtime boundary applied 2026-07-13
+**Historical revision:** Revised r4 — corrected Fizeau runtime boundary applied 2026-07-13. Superseded by the status above.
 **Source:** AR-2026-07-13-vision-vs-reality.md §7 Phase 3; §3.5 (server gap analysis)
 **Mode:** WB-1 (demotion) may begin as soon as Phase 0 completes; WB-2/WB-3 activate only after Phase 1's exit criteria hold. Demoted mode is a fully supported resting state — if Phase 1 slips, the server simply stays an observer.
 
@@ -184,3 +188,32 @@ Non-goals: federation write path / ADR-029 lease, FEAT-029 managed nodes, multi-
 ## Handoff
 
 WB-1 cuts into 3–4 supervised beads immediately after Phase 0. WB-2/WB-3 beads are cut only after the corrected CONTRACT-003/FEAT-006 consumer conformance is green and their design notes (record schema; ADR-022 completion) pass operator review. Those notes must state that ddx-server manages only DDx orchestration workers and consumes public Fizeau operation results. Phase completion appends an exit note with links to the chaos-test runs, the parity data and decision-rule computation, the no-provider-process-control proof, and the re-stamped specs.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+These headings point at the historical plan. They do not reopen it.
+
+## Implementation Slices
+
+The slices are the phases and work items already listed in the body.
+
+## Execution Contract
+
+This plan is a historical record. It is not an open execution contract, and it does not authorize new code.
+
+## Continuation Evidence
+
+Evidence for what this plan accomplished, if anything, is the repository history and the alignment review that superseded it.
+
+## Exit Criteria
+
+The exit criteria are the checks already written in the body. A superseded plan has no open exit.
+
+## Validation Plan
+
+Validation is the test command already named in the body. Where none is named, `cd cli && go test ./...` is the suite this repository uses.
+
+## Risks and Rollbacks
+
+The risks are the ones already named in the body. Rollback for a superseded plan is to leave the historical text in place and not resume it.

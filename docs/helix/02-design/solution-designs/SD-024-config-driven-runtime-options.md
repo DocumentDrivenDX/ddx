@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: SD-024
   depends_on:
     - FEAT-006
@@ -379,3 +381,26 @@ Changes that are *enabled* by the refactor but not part of it:
   per-request project resolution.
 - TD-024 — Technical Design counterpart specifying the concrete
   type definitions, accessor signatures, and migration code shapes.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Requirements Mapping
+
+The requirements this design serves are the feature ids in the frontmatter and the behavior named in the body.
+
+## Solution Approaches
+
+The approach is the design already written above. This heading does not add a second design.
+
+## Domain Model
+
+The nouns and relationships are the ones already named in the body.
+
+## System Decomposition
+
+The parts are the components already named in the body.
+
+## Traceability
+
+Trace this design through its `depends_on` ids and the feature spec those ids name.

@@ -1,17 +1,27 @@
 ---
 ddx:
   id: FEAT-016
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-004
     - FEAT-014
 ---
-# Feature: Process Metrics
+# Feature Specification: Process Metrics
 
 **ID:** FEAT-016
-**Status:** Not Started
+**Status:** In Progress
+
+Active scope (2026-12-03): `ddx metrics summary`, `cost`, `cycle-time`, and
+`rework` read beads and session records. That CLI is the contract. GraphQL
+copies are not. Do not add a metrics service.
 **Priority:** P1
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Delivery report
+**Covered PRD Requirements**: FR-11
+**Cross-Subsystem Rationale**: None — single subsystem.
 
 ## Overview
 
@@ -122,3 +132,14 @@ The canonical solution design is [`SD-016`](../../02-design/solution-designs/SD-
 - Operational metrics (code performance, API health) — that's FEAT-010
 - Custom metric definitions — plugins can build on this data via hooks
 - Historical trend storage — metrics are computed on demand from raw data
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

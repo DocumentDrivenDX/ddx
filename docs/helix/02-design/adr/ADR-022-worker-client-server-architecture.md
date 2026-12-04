@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: ADR-022
   depends_on:
     - FEAT-006
@@ -743,3 +745,14 @@ remains valid and becomes the observability half of the shared client.
 - FEAT-006 — agent service (this ADR adds a "Worker contract" section there).
 - FEAT-002 — server (the API surface this ADR extends).
 - FEAT-010 — executions (the per-attempt evidence layout the worker writes).
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.

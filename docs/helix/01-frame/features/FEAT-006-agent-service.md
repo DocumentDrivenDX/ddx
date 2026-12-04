@@ -1,15 +1,21 @@
 ---
 ddx:
   id: FEAT-006
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
 ---
-# Feature: DDx Consumer of the Fizeau Execution Contract
+# Feature Specification: DDx Consumer of the Fizeau Execution Contract
 
 **ID:** FEAT-006
 **Status:** In Progress (migrating to CONTRACT-003 Fizeau execution contract)
 **Priority:** P0
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Fizeau consumer
+**Covered PRD Requirements**: FR-4
+**Cross-Subsystem Rationale**: None — single subsystem.
 
 ## Overview
 
@@ -697,3 +703,38 @@ that have since moved upstream.
 - `docs/helix/02-design/adr/ADR-021-operator-prompt-beads-web-write-path.md` — operator-prompt beads as the web write path (Story 15)
 - `docs/helix/02-design/adr/ADR-022-worker-client-server-architecture.md` — workers as long-lived API clients; server-restart preserves in-flight work
 - `docs/helix/02-design/adr/ADR-024-power-escalation-and-review-routing.md` — DDx power escalation, review capability, and cost-cap policy boundary
+
+## Problem Statement
+
+- **Current situation**: DDx must ask Fizeau to run a session and must not become a second agent runtime. The pain is supervision rebuilt from harness text. Success is one request and one public terminal outcome per FR-4.
+- **Pain points**: The behavior is unclear or broader than the active product.
+- **Desired outcome**: The covered PRD requirement, and nothing outside this feature's status.
+
+## Requirements
+
+### Functional Requirements by Area
+
+The normative behavior is the body above this heading. Where that body and the PRD disagree, the PRD 4.4.0 status and the covered FR win.
+
+### Non-Functional Requirements
+
+- **Performance**: `ddx bead ready`, `ddx doc stale`, and `ddx doctor` finish using only the local checkout, with no network round trip.
+- **Security**: The feature must not widen who can change project files beyond the existing local operator.
+- **Scalability**: One repository on one machine.
+- **Reliability**: A failed operation must leave the previous tracker and evidence records readable.
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+
+## Out of Scope
+
+- Capabilities owned by another FR in PRD 4.4.0.
+- Federation, managed nodes, non-local storage, and evaluation workflows unless this feature's status says otherwise.
+

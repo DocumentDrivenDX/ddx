@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: ADR-026
   depends_on:
     - TD-031
@@ -282,3 +284,22 @@ is merged.
   (execution lifecycle layer model and record shapes)
 - `docs/helix/02-design/adr/ADR-007-federation-topology.md` (forward pointer
   for federation-time partitioning)
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Decision
+
+The decision is the status and the body above. This heading names that record. It does not add a new choice.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.
+
+## Consequences
+
+The consequences are the effects already described in the body. This heading names that record. It does not add a new effect.

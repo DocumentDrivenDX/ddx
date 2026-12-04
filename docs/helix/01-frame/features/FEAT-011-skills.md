@@ -1,18 +1,24 @@
 ---
 ddx:
   id: FEAT-011
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-001
     - FEAT-006
     - FEAT-009
 ---
-# Feature: DDx Agent Skills
+# Feature Specification: DDx Agent Skills
 
 **ID:** FEAT-011
 **Status:** In Progress (root `ddx` skill with nested workflow skills in package-owned `library/skills/ddx/` and package installer outputs at `.agents/skills/ddx/` and `.claude/skills/ddx/`; downgraded from Implemented for missing WB-1 verification evidence, not a code regression)
 **Priority:** P1
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Agent skill
+**Covered PRD Requirements**: FR-7
+**Cross-Subsystem Rationale**: None — single subsystem.
 
 **Restamp rationale (2026-08-24):** The skill tree, routing eval harness, and
 install path are real and tested (`make eval-skill`, `cli/internal/skills`
@@ -445,3 +451,14 @@ epic beads for the work breakdown. Phase 1 is the critical path
 (ship the new surface + eval suite + init/update changes); Phase 2
 is cleanup of old references; Phase 3 is the persona roster trim
 (FEAT-006 scope, not blocking this feature).
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

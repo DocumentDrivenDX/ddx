@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: IP-2026-06-13-server-managed-workers
   type: implementation-plan
   status: reviewed-with-blocker
@@ -472,3 +474,30 @@ After the implementation beads are filed:
    matches source.
 5. Monitor worker progress from the server surface; avoid tmux/shell workers
    except as a documented emergency fallback.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Implementation Slices
+
+The slices are the phases and work items already listed in the body.
+
+## Execution Contract
+
+This plan is a historical record. It is not an open execution contract, and it does not authorize new code.
+
+## Continuation Evidence
+
+Evidence for what this plan accomplished, if anything, is the repository history and the alignment review that superseded it.
+
+## Exit Criteria
+
+The exit criteria are the checks already written in the body. A superseded plan has no open exit.
+
+## Validation Plan
+
+Validation is the test command already named in the body. Where none is named, `cd cli && go test ./...` is the suite this repository uses.
+
+## Risks and Rollbacks
+
+The risks are the ones already named in the body. Rollback for a superseded plan is to leave the historical text in place and not resume it.

@@ -1,11 +1,15 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: AR-2026-05-02-fictional-upstream-deps
   depends_on:
     - FEAT-006
     - FEAT-010
 ---
 # Alignment Review: Fictional Upstream Dependencies in Phase 2 Bead Filing
+
+**Historical review.** Written before PRD 4.4.0. It is not the current alignment.
 
 ## Review Metadata
 

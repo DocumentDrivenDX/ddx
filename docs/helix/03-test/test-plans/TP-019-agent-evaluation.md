@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: TP-019
   depends_on:
     - FEAT-019
@@ -7,6 +9,10 @@ ddx:
     - SD-023
 ---
 # Test Plan: Agent Evaluation and Prompt Comparison (FEAT-019)
+
+**Status:** Superseded (2026-12-03)
+
+Superseded with FEAT-019 and SD-023 by [AR-2026-12-03-feature-trim](../../06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md). The skills own comparison, replay, and benchmark. This plan is not a test obligation.
 
 **Design authority:** [`SD-023`](../../02-design/solution-designs/SD-023-agent-evaluation.md)
 defines the comparison isolation, grading, benchmark, and replay architecture
@@ -242,3 +248,22 @@ cd cli && go test ./internal/agent/... -run 'TestIntegration_.*ThroughFizeau' -v
 cd cli && go test ./internal/agent/...
 lefthook run pre-commit
 ```
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Strategy
+
+The strategy is the test approach already written above.
+
+## Framework Selection Cost
+
+Use the Go test tool already in this repository (`cd cli && go test`). This plan does not add a second test framework.
+
+## Critical Paths (P0)
+
+The P0 paths are the cases already called out in the body. Where the body does not rank them, the governing feature's acceptance criteria are the P0 set.
+
+## Acceptance Criteria Layer Allocation
+
+Allocate each acceptance criterion to the Go test or the command already named in the body.

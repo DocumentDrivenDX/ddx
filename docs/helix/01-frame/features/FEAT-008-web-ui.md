@@ -1,17 +1,28 @@
 ---
 ddx:
   id: FEAT-008
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-002
     - FEAT-014
 ---
-# Feature: DDx Server Web UI
+# Feature Specification: DDx Server Web UI
 
 **ID:** FEAT-008
-**Status:** In Progress
+**Status:** Demoted (2026-12-03)
+
+A one-project browser waits on an honest read API (FEAT-002). Node routes,
+queued `artifactRegenerate`, and `comparisonDispatch` are not acceptance
+criteria. The body below is history.
+See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
 **Priority:** P1
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: One-project browser
+**Covered PRD Requirements**: FR-17
+**Cross-Subsystem Rationale**: None — single subsystem. Demoted; not P0.
 
 ## Overview
 
@@ -1291,3 +1302,14 @@ outcome, including navigation back.
 | `personas.spec.ts` | US-097 | Browse personas → view detail → bind to role → handle conflict |
 | `plugins.spec.ts` | US-098 | Browse registry → install → observe progress → view manifest → uninstall |
 | `command-palette.spec.ts` | US-099 | Open palette → search → navigate → context-aware bead actions |
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

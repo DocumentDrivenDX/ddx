@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: read-coverage-audit-2026-04-29
   depends_on:
     - plan-2026-04-29-artifact-and-run-architecture

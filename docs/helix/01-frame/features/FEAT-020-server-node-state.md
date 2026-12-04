@@ -1,16 +1,27 @@
 ---
 ddx:
   id: FEAT-020
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-002
 ---
-# Feature: Server Node State and Project Registry
+# Feature Specification: Server Node State and Project Registry
 
 **ID:** FEAT-020
-**Status:** In Progress
+**Status:** Demoted (2026-12-03)
+
+A single-machine project list is in scope only if the demoted read API
+(FEAT-002) is built. Multi-node identity and coordinator registration are
+not acceptance criteria.
+See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
 **Priority:** P1
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Project list
+**Covered PRD Requirements**: FR-18
+**Cross-Subsystem Rationale**: None — single subsystem. Demoted; not P0.
 
 ## Overview
 
@@ -320,3 +331,14 @@ auto-generated). This is already the case in `serverreg`.
 - Cross-machine state aggregation
 - Authentication for /api/node and /api/projects endpoints
 - TTL-based eviction of stale project entries
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

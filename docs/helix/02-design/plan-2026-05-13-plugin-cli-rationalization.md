@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: plan-2026-05-13-plugin-cli-rationalization
   depends_on:
     - FEAT-001
@@ -398,3 +400,34 @@ Recommended execution slices:
 - **Risk: registry manifests still declare script targets under `~`.** Mitigation:
   fail fast with actionable validation and update shipped/builtin registry entries
   to project-relative targets.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Scope
+
+The scope is the work already listed in this plan.
+
+## Implementation Slices
+
+The slices are the phases and work items already listed in the body.
+
+## Execution Contract
+
+This plan is a historical record. It is not an open execution contract, and it does not authorize new code.
+
+## Continuation Evidence
+
+Evidence for what this plan accomplished, if anything, is the repository history and the alignment review that superseded it.
+
+## Exit Criteria
+
+The exit criteria are the checks already written in the body. A superseded plan has no open exit.
+
+## Validation Plan
+
+Validation is the test command already named in the body. Where none is named, `cd cli && go test ./...` is the suite this repository uses.
+
+## Risks and Rollbacks
+
+The risks are the ones already named in the body. Rollback for a superseded plan is to leave the historical text in place and not resume it.

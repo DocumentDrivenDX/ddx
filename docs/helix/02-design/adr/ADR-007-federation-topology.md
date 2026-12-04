@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: ADR-007
   depends_on:
     - FEAT-020
@@ -8,7 +10,9 @@ ddx:
 ---
 # ADR-007: Federation Topology (Star, Active-Spoke Hybrid)
 
-**Status:** Accepted
+**Status:** Superseded (2026-12-03)
+
+Superseded by [AR-2026-12-03-feature-trim](../../06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md) and PRD 4.4.0. Federation is not in the active product. The decision text below is history.
 **Date:** 2026-05-02
 **Context:** Each `ddx server` has stable node identity, persisted state, and a
 project registry (FEAT-020). The web UI (FEAT-021) uses `/nodes/:nodeId/...` as
@@ -271,3 +275,14 @@ ADR-007 is implemented across three feature specs:
 5. **Duplicate `node_id` recovery UX.** v1 hard-rejects with a logged
    conflict and an operator-actionable error. Soft-rebind on operator action
    is a follow-up.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.

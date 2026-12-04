@@ -1,19 +1,32 @@
 ---
 ddx:
   id: FEAT-001
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
 ---
-# Feature: DDx CLI
+# Feature Specification: DDx CLI
 
 **ID:** FEAT-001
 **Status:** In Progress
+
+Active scope (2026-12-03): the commands in the kept rows below. `ddx update`
+is not a requirement; delete the registered command in the cleanup pass.
+`ddx runs`, `ddx tries`, and `ddx work workers` are withdrawn until a later
+design names one record layout. Attempt evidence is
+`.ddx/executions/<attempt-id>/`.
+See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
 **Priority:** P0
 **Owner:** DDx Team
 
+**Covered PRD Subsystem(s)**: Operator surface
+**Covered PRD Requirements**: FR-1
+**Cross-Subsystem Rationale**: None — single subsystem.
+
 ## Overview
 
-The `ddx` CLI is a single Go binary providing all DDx platform services locally: document library management, bead tracker, task execution dispatch, execution definitions and runs, document dependency graph, persona composition, template application, git sync, and meta-prompt injection.
+The `ddx` CLI is the local operator surface for the active product: workspace setup, artifacts, the doc graph, beads, `ddx run` / `ddx try` / `ddx work`, git, and the `ddx` skill. It does not require a server.
 
 ## Requirements
 
@@ -60,9 +73,9 @@ The `ddx` CLI is a single Go binary providing all DDx platform services locally:
 21. ~~`--quorum=majority --harnesses=a,b`~~ — **removed**. Multi-agent consensus moves to the `compare-prompts` skill (FEAT-011); no `--quorum` flag in core.
 
 **Run Evidence & Layer Namespaces**
-21a. `ddx runs <subcommand>` — cross-layer evidence introspection (log, metrics, history) over the unified run substrate
-21b. `ddx tries <subcommand>` — layer-2 specifically (worktree start/end records, merge or preserve outcomes)
-21c. `ddx work workers <subcommand>` — layer-3 worker management
+21a. ~~`ddx runs`~~ — **withdrawn** (2026-12-03). No cross-layer namespace.
+21b. ~~`ddx tries`~~ — **withdrawn**. Layer-2 evidence stays on the attempt bundle.
+21c. ~~`ddx work workers`~~ — **withdrawn**. Worker management is not a separate namespace.
 
 **Task Execution Boundary (FEAT-006/FEAT-010)**
 
@@ -75,9 +88,10 @@ namespace.
 22. Fizeau diagnostics, if exposed, remain read-only and separate from the
     workflow verbs; DDx may surface them only as Fizeau-owned observability, not
     as workflow aliases.
-23. Run-evidence surfaces are no longer DDx-defined under the old agent
-    namespace — they live under `ddx runs` (see 21a). Token/cost/usage surfaces
-    likewise consolidate under `ddx runs metrics` (FEAT-014).
+23. Run evidence for a bead attempt lives in
+    `.ddx/executions/<attempt-id>/`. Token and cost figures that Fizeau
+    reports are stored with that attempt (FEAT-014) and summarized by
+    `ddx metrics` (FEAT-016). There is no `ddx runs metrics` command.
 
 **Execution Service (in progress — FEAT-010)**
 26. `ddx exec list [--artifact ID]` — list execution definitions
@@ -149,3 +163,20 @@ namespace.
 - `docs/helix/03-test/test-plans/TP-007-e2e-smoke-tests.md` — end-to-end CLI journey
 - `docs/helix/03-test/test-plans/TP-015-onboarding-journey.md` — first-run onboarding
 - `docs/helix/03-test/test-plans/TP-020-fizeau-boundary-and-pass-through.md` — DDx boundary behavior for raw routing constraint passthrough
+
+## Problem Statement
+
+- **Current situation**: Developers need one local CLI for the active DDx capabilities. The pain is a surface that advertises commands the product no longer owns. Success is that the kept commands match FR-1.
+- **Pain points**: The behavior is unclear or broader than the active product.
+- **Desired outcome**: The covered PRD requirement, and nothing outside this feature's status.
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

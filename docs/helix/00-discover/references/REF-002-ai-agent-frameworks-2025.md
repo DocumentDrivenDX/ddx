@@ -226,3 +226,26 @@ Based on the framework landscape, HELIX should consider:
 5. **Tool Registry**: Standardized tool integration for all agents
 
 These frameworks represent the cutting edge of AI agent development in 2025, each offering unique capabilities for building sophisticated, autonomous systems. The choice of framework should align with specific project requirements, team expertise, and organizational constraints.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Source
+
+https://www.analyticsvidhya.com/blog/2024/07/ai-agent-frameworks/
+
+## Summary
+
+Survey of major AI agent frameworks in 2025 (LangChain, CrewAI, AutoGen, etc.) covering architecture, capabilities, and integration patterns.
+
+## Relevant Findings
+
+The findings are the body above. Only the points already written there inform DDx.
+
+## HELIX Usage
+
+This reference informs framing. It does not change the PRD.
+
+## Authority Boundary
+
+This reference does not decide product scope, command names, or acceptance criteria.

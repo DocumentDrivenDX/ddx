@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: ADR-023
   depends_on:
     - FEAT-004
@@ -262,3 +264,14 @@ out-of-band report to fix an ordinary authoring problem.
 - `docs/helix/01-frame/features/FEAT-010-task-execution.md` — try/work lifecycle
   and attempt outcomes.
 - `docs/helix/01-frame/features/FEAT-011-skills.md` — DDx skill packaging.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.

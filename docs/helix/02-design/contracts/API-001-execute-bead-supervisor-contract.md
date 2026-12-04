@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: API-001
   depends_on:
     - FEAT-004
@@ -323,3 +325,26 @@ At minimum, the loop should expose:
   history-preserving flow and then reset the worker worktree to the new tip.
 - The contract remains valid when later `ddx server` work uses project-scoped
   worker pools.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Scope and Boundaries
+
+The boundary is the behavior already named in this contract. Callers outside that behavior are out of scope.
+
+## Normative Surface
+
+The normative surface is the request, response, and error text already written above.
+
+## Precedence and Compatibility
+
+Where this contract and a feature spec disagree, PRD 4.4.0 and the active feature spec win. Older surfaces named here are historical when the PRD has withdrawn them.
+
+## Error Semantics
+
+Errors are the failure cases already named in the body. A caller must be able to tell a failed attempt from a successful one.
+
+## Examples
+
+Examples, where this contract includes them, are the request and response fragments already in the body.

@@ -1,17 +1,23 @@
 ---
 ddx:
   id: FEAT-015
+  authoring:
+    home: repo
   depends_on:
     - FEAT-001
     - FEAT-009
     - FEAT-011
 ---
-# Feature: DDx Installation Architecture
+# Feature Specification: DDx Installation Architecture
 
 **ID:** FEAT-015
 **Status:** In Progress
 **Priority:** P0
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Install
+**Covered PRD Requirements**: FR-10
+**Cross-Subsystem Rationale**: None — single subsystem.
 
 > **Update 2026-05-12 (single forward install model):** This feature is
 > amended to remove all global/home plugin and skill installation behavior.
@@ -492,3 +498,14 @@ test ! -e .agents/skills/helix
 test ! -e .claude/skills/helix
 test -d ../helix             # local checkout target is untouched
 ```
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

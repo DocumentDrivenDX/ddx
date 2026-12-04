@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: TD-037
   depends_on:
     - FEAT-006
@@ -369,3 +371,18 @@ Acceptance:
 - No `power:*` label compatibility path.
 - No heuristic power inference from priority, kind, issue type, or text length.
 - No numeric retry floors stored on beads.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Technical Approach
+
+The technical approach is the design already written above.
+
+## Component Changes
+
+The components this design changes are the packages and files already named in the body.
+
+## Testing
+
+The checks for this design are the tests and commands already named in the body. Where none are named, the paired test plan is the check.

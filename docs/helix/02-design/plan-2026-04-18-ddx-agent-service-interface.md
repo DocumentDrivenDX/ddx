@@ -1219,3 +1219,36 @@ Subprocess CLI (`ddx-agent` binary as a polyglot front door) is **deferred** —
 3. Should `ExecuteRequest` carry the working directory, or should the Service launch in the caller's CWD by default? (Probably: keep WorkDir explicit; Service should never inherit ambient state.)
 4. Is one `Service` instance per `ExecuteRequest` correct, or should `New(Options)` return a long-lived service that handles many executes? (Probably long-lived; routing tables, provider connections, catalog cache should be amortized.)
 5. Do we need `ListHarnesses` as a fifth verb? Today DDx surfaces `legacy agent list` showing codex/claude/gemini/etc. — is that "providers" or its own concept?
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+These headings point at the historical plan. They do not reopen it.
+
+## Scope
+
+The scope is the work already listed in this plan.
+
+## Implementation Slices
+
+The slices are the phases and work items already listed in the body.
+
+## Execution Contract
+
+This plan is a historical record. It is not an open execution contract, and it does not authorize new code.
+
+## Continuation Evidence
+
+Evidence for what this plan accomplished, if anything, is the repository history and the alignment review that superseded it.
+
+## Exit Criteria
+
+The exit criteria are the checks already written in the body. A superseded plan has no open exit.
+
+## Validation Plan
+
+Validation is the test command already named in the body. Where none is named, `cd cli && go test ./...` is the suite this repository uses.
+
+## Risks and Rollbacks
+
+The risks are the ones already named in the body. Rollback for a superseded plan is to leave the historical text in place and not resume it.

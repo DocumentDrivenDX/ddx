@@ -1,6 +1,15 @@
+---
+ddx:
+  id: ADR-029
+  authoring:
+    home: repo
+  status: superseded
+---
 # ADR-029: Federation hub-arbitrated pre-claim lease
 
-**Status:** Accepted
+**Status:** Superseded (2026-12-03)
+
+Superseded by [AR-2026-12-03-feature-trim](../../06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md) and PRD 4.4.0. The hub lease is not in the active product. The text below is history.
 
 - Date: 2026-07-06
 - Related: ADR-006 (ts-net authentication), ADR-007 (federation topology), FEAT-026 (federation)
@@ -89,3 +98,14 @@ mutual-exclusion primitive, composed with (not replacing) force-sync.
 - Scope limit: exclusion is per shared `bead_id`. Two nodes that each *file* their
   own bead for the same task get distinct IDs and are not covered (a filing-time
   dedup concern). Widening bead-ID entropy for federated projects is a follow-up.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.

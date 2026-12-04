@@ -1,17 +1,30 @@
 ---
 ddx:
   id: FEAT-010
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-005
     - FEAT-006
 ---
-# Feature: Task Execution
+# Feature Specification: Task Execution
 
 **ID:** FEAT-010
 **Status:** In Progress
+
+Active scope (2026-12-03): `ddx run`, `ddx try`, and `ddx work`. Attempt
+evidence stays in `.ddx/executions/<attempt-id>/`. Requirements that name
+`ddx runs`, `ddx tries`, `ddx work workers`, a collapse into `.ddx/runs/`,
+or a server coordinator are withdrawn and are not acceptance criteria.
+Concurrent workers are safe when bead claims and cross-process locks hold.
+See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
 **Priority:** P1
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Bounded execution
+**Covered PRD Requirements**: FR-6
+**Cross-Subsystem Rationale**: None — single subsystem.
 
 ## Overview
 
@@ -25,8 +38,10 @@ the layer beneath it. There are no other run kinds beyond those named layers.
 | 2 | `ddx try <bead>` | bead id, base revision | new worktree state + run evidence; merge or preserve | worktree start/end capture; bead → prompt resolution; side-effect bundling |
 | 3 | `ddx work` | bead queue, stop conditions | sequence of `ddx try` records + loop-level record (drained / blocked / deferred) | mechanical queue drain; no-progress detection |
 
-`ddx try` wraps `ddx run`. `ddx work` iterates `ddx try`. One on-disk
-substrate; layer metadata distinguishes records.
+`ddx try` wraps `ddx run`. `ddx work` iterates `ddx try`. Attempt evidence
+stays in `.ddx/executions/<attempt-id>/`. Later sections that require
+`.ddx/runs/`, `ddx runs`, `ddx tries`, or `ddx work workers` are withdrawn
+by the active-scope note above.
 
 Implementation code for this boundary should follow the task-execution
 vocabulary (`taskexec` for core layer logic, `fizeauadapter` for the service
@@ -1674,3 +1689,14 @@ FEAT-006 and not to this feature.
 - **Hosted run history storage** — records are repo-local and
   file-backed.
 - **Separate domain-specific runtime stores** — there is one substrate.
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

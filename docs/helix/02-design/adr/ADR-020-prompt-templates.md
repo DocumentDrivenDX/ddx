@@ -1,3 +1,10 @@
+---
+ddx:
+  id: ADR-020
+  authoring:
+    home: repo
+  status: rejected
+---
 # ADR-020: Prompt Template System with Quality Gates
 
 **Date**: 2026-04-07
@@ -247,3 +254,14 @@ agent:
 - [DDx Metric System](../../../../cli/internal/metric)
 - [DDx Agent Compare](../../../../cli/internal/agent/compare.go)
 - [Agent Runner Integration](../../../../cli/internal/agent/agent_runner.go)
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Problem
+
+The problem is the context already written in this ADR. This heading names that context for HELIX v0.26.0. It does not add a new problem.
+
+## Why We Chose This
+
+The reason is the decision already recorded above. Where this ADR lists rejected options, those are the alternatives that lost.

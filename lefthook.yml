@@ -70,6 +70,9 @@ pre-commit:
     debug-python:
       name: "Debug statements (Python)"
       glob: "*.py"
+      exclude:
+        - ".agents/skills/helix/scripts/**"
+        - ".claude/skills/helix/scripts/**"
       run: |
         if command -v rg >/dev/null 2>&1; then
           rg -q "(print\(|pdb\.set_trace|breakpoint\(\)|import pdb)" {staged_files} && exit 1 || exit 0

@@ -1,6 +1,8 @@
 ---
 ddx:
   id: FEAT-029
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-002
@@ -13,12 +15,19 @@ ddx:
     - ADR-022
     - ADR-028
 ---
-# Feature: Managed-Node Remote Control
+# Feature Specification: Managed-Node Remote Control
 
 **ID:** FEAT-029
-**Status:** Frame
-**Priority:** P1
+**Status:** Deferred (2026-12-03)
+
+Managed-node remote control is not in the active product. The body is history.
+See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
+**Priority:** P2
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: None
+**Covered PRD Requirements**: None. Deferred in PRD 4.4.0.
+**Cross-Subsystem Rationale**: None — not an active subsystem.
 
 ## Overview
 
@@ -129,3 +138,19 @@ At minimum, the feature is not ready until tests cover:
 - operator-prompt submit/approve/cancel from the hub
 - offline/stale node command refusal
 - hermetic e2e with no tracked-repo dirtiness
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+
+## Out of Scope
+
+- Capabilities owned by another FR in PRD 4.4.0.
+- Federation, managed nodes, non-local storage, and evaluation workflows unless this feature's status says otherwise.
+

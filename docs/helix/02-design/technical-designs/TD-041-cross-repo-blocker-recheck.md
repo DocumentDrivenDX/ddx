@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: TD-041-cross-repo-blocker-recheck
   depends_on:
     - TD-031
@@ -182,3 +184,18 @@ Those beads are the execution plan; this document is the contract they implement
 - No automatic cross-repo write propagation.
 - No cross-repo cycle detection in this design.
 
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Technical Approach
+
+The technical approach is the design already written above.
+
+## Component Changes
+
+The components this design changes are the packages and files already named in the body.
+
+## Testing
+
+The checks for this design are the tests and commands already named in the body. Where none are named, the paired test plan is the check.

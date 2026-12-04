@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: AR-2026-04-04-agent-beads
   depends_on:
     - AR-2026-04-04
@@ -9,6 +11,8 @@ ddx:
 
 > **Historical** — describes the pre-2026-04-14 React stack. Current stack: see ADR-002 v2.
 # Alignment Review: Agent Harness & Bead Storage
+
+**Historical review.** Written before PRD 4.4.0. It is not the current alignment.
 
 **Date:** 2026-04-04
 **Scope:** Agent service (FEAT-006) + Bead tracker (FEAT-004) post-refactor

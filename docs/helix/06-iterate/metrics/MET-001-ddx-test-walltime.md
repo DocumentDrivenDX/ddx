@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: MET-001
   depends_on:
     - FEAT-010
@@ -62,3 +64,26 @@ This is a canonical reference for `source: exec`. Plugin authors
 introducing their own exec-emitted metrics may copy this artifact's
 shape verbatim and substitute the unit, direction, observable, and
 producer wiring.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Name
+
+Metric: ddx test wall time
+
+## Description
+
+The description is the "What this measures" section above.
+
+## Unit
+
+ms, as recorded in the metric block.
+
+## Direction
+
+lower-is-better. Lower means a smaller number is better.
+
+## Command
+
+No observation is recorded for this definition, so there is no last-verified date. The intended command for wall time is `cd cli && go test ./...`. A goal or budget in the metric block is a historical target, not a verified result.

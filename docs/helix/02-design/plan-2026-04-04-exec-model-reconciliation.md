@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: PLAN-2026-04-04-EXEC-MODEL-RECONCILIATION
   depends_on:
     - FEAT-004
@@ -279,3 +281,34 @@ Critical paths before release:
 - [TD-010: Execution Definitions and Runs](technical-designs/TD-010-executions.md)
 - [ADR-004: Bead-Backed Runtime Storage](adr/ADR-004-bead-backed-runtime-storage.md)
 - [FEAT-004: Beads](../01-frame/features/FEAT-004-beads.md)
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Scope
+
+The scope is the work already listed in this plan.
+
+## Implementation Slices
+
+The slices are the phases and work items already listed in the body.
+
+## Execution Contract
+
+This plan is a historical record. It is not an open execution contract, and it does not authorize new code.
+
+## Continuation Evidence
+
+Evidence for what this plan accomplished, if anything, is the repository history and the alignment review that superseded it.
+
+## Exit Criteria
+
+The exit criteria are the checks already written in the body. A superseded plan has no open exit.
+
+## Validation Plan
+
+Validation is the test command already named in the body. Where none is named, `cd cli && go test ./...` is the suite this repository uses.
+
+## Risks and Rollbacks
+
+The risks are the ones already named in the body. Rollback for a superseded plan is to leave the historical text in place and not resume it.

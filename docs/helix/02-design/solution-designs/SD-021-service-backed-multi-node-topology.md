@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: SD-021
   depends_on:
     - FEAT-002
@@ -14,7 +16,9 @@ ddx:
 ---
 # Solution Design: Hub Control Plane and Managed Nodes
 
-**Status:** Accepted
+**Status:** Superseded (2026-12-03)
+
+Superseded by [AR-2026-12-03-feature-trim](../../06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md). The hub and managed nodes are deferred. The text below is history.
 
 ## Purpose
 
@@ -175,3 +179,30 @@ Coverage belongs in TP-002 and the FEAT-029 implementation plan:
 - operator-prompt write-through with origin/forwarding audit
 - worker start/stop/cancel as local-node requests
 - stale/offline rendering and command refusal
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Scope
+
+The scope is the problem and the proposed behavior already written above.
+
+## Requirements Mapping
+
+The requirements this design serves are the feature ids in the frontmatter and the behavior named in the body.
+
+## Solution Approaches
+
+The approach is the design already written above. This heading does not add a second design.
+
+## Domain Model
+
+The nouns and relationships are the ones already named in the body.
+
+## System Decomposition
+
+The parts are the components already named in the body.
+
+## Traceability
+
+Trace this design through its `depends_on` ids and the feature spec those ids name.

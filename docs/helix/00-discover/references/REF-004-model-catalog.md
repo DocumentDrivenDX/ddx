@@ -93,3 +93,26 @@ HumanEval is omitted — saturated at 90%+ across all frontier models, not usefu
 - SWE-bench scores are affected by scaffolding (agent framework used); compare within same scaffolding where possible
 - Kimi K2.5's 85% LiveCodeBench score is the strongest of any model in this table on that benchmark
 - MiniMax-M2.5 at 80.2% SWE-bench technically places above Sonnet 4.6; treat as standard/smart boundary depending on task type
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Source
+
+https://openrouter.ai/api/v1/models
+
+## Summary
+
+Superseded 2026-04 snapshot retained for history; Fizeau, not DDx, owns current model catalogs, pricing, power mapping, and routing.
+
+## Relevant Findings
+
+The findings are the body above. Only the points already written there inform DDx.
+
+## HELIX Usage
+
+This reference informs framing. It does not change the PRD.
+
+## Authority Boundary
+
+This reference does not decide product scope, command names, or acceptance criteria.

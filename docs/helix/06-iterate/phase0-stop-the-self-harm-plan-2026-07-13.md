@@ -1,8 +1,10 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: IP-2026-07-13-phase0-stop-self-harm
   type: implementation-plan
-  status: reviewed
+  status: superseded
   depends_on:
     - AR-2026-07-13-vision-vs-reality
     - FEAT-006
@@ -11,8 +13,10 @@ ddx:
 ---
 # Phase 0 Plan: Stop the Self-Harm
 
+**Status:** Superseded (2026-12-03) by [AR-2026-12-03-feature-trim](alignment-reviews/AR-2026-12-03-feature-trim.md) and PRD 4.4.0. The Fizeau/DDx boundary in this plan still holds. The work breakdown is not an active schedule and has no exit note. Do not file its work items.
+
 **Date:** 2026-07-13
-**Status:** Revised r4 — corrected Fizeau runtime boundary applied 2026-07-13; prior review findings remain incorporated
+**Historical revision:** Revised r4 — corrected Fizeau runtime boundary applied 2026-07-13; prior review findings remain incorporated. Superseded by the status above.
 **Source:** AR-2026-07-13-vision-vs-reality.md §7 Phase 0
 **Mode:** Operator-driven. The queue must not be trusted to repair itself until this phase completes; every task here is executed or directly supervised by the operator, not drained autonomously.
 **Duration honesty:** the hands-on work is days, but exit criteria 3–5 need 2–3 calendar weeks of observed drain under a single supervised worker.
@@ -186,3 +190,32 @@ Review found three structural holes (no base-rev pinning, asymmetric success pre
 ## Handoff
 
 Each WB is sized and anchored to be cut into beads per the P7 rubric, executed under operator supervision. Phase 1 (`phase1-lower-the-altitude-plan-2026-07-13.md`) activates when the exit-criteria note is appended here; Phase 2 may start any time after WB-1.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+These headings point at the historical plan. They do not reopen it.
+
+## Implementation Slices
+
+The slices are the phases and work items already listed in the body.
+
+## Execution Contract
+
+This plan is a historical record. It is not an open execution contract, and it does not authorize new code.
+
+## Continuation Evidence
+
+Evidence for what this plan accomplished, if anything, is the repository history and the alignment review that superseded it.
+
+## Exit Criteria
+
+The exit criteria are the checks already written in the body. A superseded plan has no open exit.
+
+## Validation Plan
+
+Validation is the test command already named in the body. Where none is named, `cd cli && go test ./...` is the suite this repository uses.
+
+## Risks and Rollbacks
+
+The risks are the ones already named in the body. Rollback for a superseded plan is to leave the historical text in place and not resume it.

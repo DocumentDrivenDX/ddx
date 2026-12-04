@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: AR-2026-04-04-exec-model
   depends_on:
     - helix.prd
@@ -17,6 +19,8 @@ ddx:
 
 > **Historical** — describes the pre-2026-04-14 React stack. Current stack: see ADR-002 v2.
 # Alignment Review: Execution Model (FEAT-010)
+
+**Historical review.** Written before PRD 4.4.0. It is not the current alignment.
 
 **Review Date**: 2026-04-04
 **Scope**: execution model / metric substrate

@@ -1,15 +1,21 @@
 ---
 ddx:
   id: FEAT-004
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
 ---
-# Feature: Beads (Work Item Tracker)
+# Feature Specification: Beads (Work Item Tracker)
 
 **ID:** FEAT-004
 **Status:** In Progress — implementation and unit-test coverage verified against the current codebase (CRUD, dependencies, JSONL backend, validation hooks, queue ordering, evidence, claim semantics, import/export); downgraded from Complete because the Verification Mapping's structured observation-report requirement (`cli/tools/lint/spechonesty/cmd/spechonesty/main.go`'s `observe`/`--report` flow) is not yet wired into CI, so no automated evidence can be attached here. Note the backend selection now also includes an `axon` option this doc predates.
 **Priority:** P0
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Work items
+**Covered PRD Requirements**: FR-2
+**Cross-Subsystem Rationale**: None — single subsystem.
 
 ## Overview
 
@@ -526,3 +532,16 @@ Example: HELIX installs a hook requiring `spec-id` on task-type beads and `accep
 - Supervisory execution loops — that's workflow-level orchestration
 - Real-time sync between bead stores — use import/export for interchange
 - Web UI for bead management — use CLI or server API
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Edge Cases and Error Handling
+
+Story-specific cases remain under the user stories in this spec. Failures the operator can hit are named in the requirements above.

@@ -1,6 +1,8 @@
 ---
 ddx:
   id: FEAT-026
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-020
@@ -10,12 +12,21 @@ ddx:
     - ADR-007
     - ADR-028
 ---
-# Feature: Federation / Hub-Spoke Coordinator
+# Feature Specification: Federation / Hub-Spoke Coordinator
 
 **ID:** FEAT-026
-**Status:** Frame
+**Status:** Deferred (2026-12-03)
+
+Federation is not in the active product. The requirement body is history, not
+acceptance criteria. `cli/internal/federation` is cleanup, not a reason to
+build this.
+See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
 **Priority:** P2
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: None
+**Covered PRD Requirements**: None. Deferred in PRD 4.4.0.
+**Cross-Subsystem Rationale**: None — not an active subsystem.
 
 ## Overview
 
@@ -381,3 +392,14 @@ spoke, and verify refusal plus idempotency.
   `node.federation_role`
 - FEAT-021 amendment — `/federation` overview, hub-resolved routes,
   `?scope=federation` on combined views
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

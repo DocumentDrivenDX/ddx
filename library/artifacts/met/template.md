@@ -1,6 +1,8 @@
 ---
 ddx:
   id: MET-NNN
+  authoring:
+    home: repo
   depends_on: []
 metric:
   schema_version: 1
@@ -12,6 +14,11 @@ metric:
   scope: per-attempt            # per-attempt | per-bead | per-feature | global
 ---
 # Metric: <Short Name>
+
+This is the DDx `metric:` artifact schema consumed by `ddx metric`. HELIX
+v0.26.0 also defines a metric-definition document stored as YAML under
+`docs/helix/06-iterate/metrics/`. Keep that document shape there. Do not
+replace this schema with it.
 
 ## What this measures
 

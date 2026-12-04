@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: SD-013
   depends_on:
     - FEAT-013
@@ -9,7 +11,9 @@ ddx:
 ---
 # Solution Design: Multi-Agent Coordination
 
-**Status:** Accepted
+**Status:** Superseded (2026-12-03)
+
+Superseded by [AR-2026-12-03-feature-trim](../../06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md). Concurrent claims and locks stay on FEAT-004 and FEAT-010. This design is history.
 
 ## Purpose
 
@@ -158,3 +162,26 @@ a separate mailbox service — beads are the messages.
 - `TestMCPBeadClaimTool` — MCP claim tool respects lock and atomic write
 - `TestAgentRunWorktreeFlag` — creates worktree, sets workdir, records branch
 - `TestAgentRunWorktreeFlagReusesExisting` — second run reuses existing worktree
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Requirements Mapping
+
+The requirements this design serves are the feature ids in the frontmatter and the behavior named in the body.
+
+## Solution Approaches
+
+The approach is the design already written above. This heading does not add a second design.
+
+## Domain Model
+
+The nouns and relationships are the ones already named in the body.
+
+## System Decomposition
+
+The parts are the components already named in the body.
+
+## Traceability
+
+Trace this design through its `depends_on` ids and the feature spec those ids name.

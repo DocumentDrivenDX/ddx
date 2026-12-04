@@ -1,15 +1,25 @@
 ---
 ddx:
   id: FEAT-003
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
 ---
-# Feature: DDx Website
+# Feature Specification: DDx Website
 
 **ID:** FEAT-003
-**Status:** In Progress
-**Priority:** P0
+**Status:** Demoted (2026-12-03)
+
+The website does not gate the CLI. This spec is not current acceptance
+criteria.
+See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
+**Priority:** P1
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Promotion
+**Covered PRD Requirements**: FR-16
+**Cross-Subsystem Rationale**: None — single subsystem. Demoted; not P0.
 
 ## Overview
 
@@ -193,3 +203,16 @@ The `/why` summaries and `/docs/principles/<slug>/` deep pages are the user-faci
 - Blog or news feed
 - Community forum (use GitHub Discussions)
 - Localization / i18n
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Edge Cases and Error Handling
+
+Story-specific cases remain under the user stories in this spec. Failures the operator can hit are named in the requirements above.

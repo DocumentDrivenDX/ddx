@@ -1,6 +1,8 @@
 ---
 ddx:
   id: product-vision
+  authoring:
+    home: repo
   depends_on:
     - REF-005
     - REF-006
@@ -10,9 +12,77 @@ ddx:
 ---
 # Product Vision: DDx
 
-**Version:** 2.3.0
-**Date:** 2026-07-13
+**Version:** 2.4.0
+**Date:** 2026-12-03
 **Status:** Active
+
+Standards: HELIX v0.26.0 product-vision template. The sections below are the
+required shape. The lineage, physics, and platform boundary that follow are
+the DDx-specific vision those sections summarize.
+
+## Mission Statement
+
+DDx gives developers and workflow tools a local, git-backed place to keep the
+artifacts, work items, and attempt evidence that agent sessions would
+otherwise leave scattered.
+
+## Positioning
+
+For a developer directing coding agents who loses intent across sessions,
+DDx is a local development platform that keeps artifacts, beads, and bounded
+attempts in the repository. Unlike ad-hoc agent chats, DDx makes the artifact
+and the bead the record the next session starts from.
+
+## Vision
+
+When DDx succeeds, a team keeps intent in versioned artifacts, breaks work
+into beads, and runs each bead in a fresh context through Fizeau. The session
+does not close the bead. Repository evidence does.
+
+**North Star**: A developer can explain, track, and re-run a unit of agent
+work from the repository alone.
+
+## User Experience
+
+A developer runs `ddx init` in a repository, writes a bead with acceptance
+criteria, and runs `ddx try` on that bead. DDx prepares an isolated worktree,
+asks Fizeau to run the session, and leaves the attempt's prompt, manifest,
+and result under `.ddx/executions/<attempt-id>/`. The developer inspects that
+bundle, the diff, and `ddx bead ready` to decide what happens next. No server
+is required for that session.
+
+## Target Market
+
+| Attribute | Description |
+|-----------|-------------|
+| Who | A developer directing coding agents on a local git repository |
+| Pain | Intent, work items, and attempt evidence scatter across chats and tools |
+| Current Solution | Ad-hoc prompts, a general issue tracker, and whatever logs the agent tool keeps |
+| Why They Switch | The next session cannot see the last session's contract or evidence |
+
+## Key Value Propositions
+
+| Value Proposition | Customer Benefit |
+|-------------------|------------------|
+| Artifacts in git | Intent stays reviewable and reusable across sessions |
+| Beads with a dependency queue | Work has an explicit contract and a ready set |
+| Bounded attempts | Each bead starts from the contract, not a long transcript |
+| One Fizeau boundary | The developer does not rebuild harness plumbing per tool |
+
+## Success Definition
+
+These are learning indicators, not delivery gates.
+
+| Metric | Target |
+|--------|--------|
+| Primary KPI | A finished attempt leaves a local evidence bundle the developer can inspect |
+| Supporting metric | The developer can see the ready queue without a server |
+
+## Why Now
+
+Agentic tools compressed implementation time, and the scarce resource is
+coherence across sessions. Teams are rebuilding the same local tracker,
+evidence folder, and prompt library. Waiting keeps that rebuild per project.
 
 ## Lineage
 
@@ -131,9 +201,8 @@ deliver the artifacts agents produce and consume to build software.
   DDx consumer record), `ddx try` (bead attempt in isolated worktree), `ddx
   work` (queue drain). Fizeau owns the complete agent session runtime; DDx owns
   worktree lifecycle, repository gates, evidence bundling, landing, and drain.
-- **Project-local install** — `ddx init` and `ddx install <plugin>` only touch
-  `<projectRoot>`. The only global artifact is `ddx-server`. No home-directory
-  state, no machine-wide opinions.
+- **Project-local install** — `ddx init` and `ddx plugin install <name>` only
+  touch `<projectRoot>`. No home-directory state, no machine-wide opinions.
 - **Single `ddx` skill** — DDx ships one consolidated skill, not a fleet. One
   surface for agents to learn.
 
@@ -147,6 +216,13 @@ deliver the artifacts agents produce and consume to build software.
 - **Not an agent runtime or direct harness adapter.** DDx consumes the Fizeau
   execution contract. Concrete harnesses plug into Fizeau; DDx never invokes or
   parses Claude Code, Codex, Gemini, or another harness directly.
+- **Not a multi-machine control plane.** Federation, managed nodes, and a
+  multi-node dashboard are outside the active product.
+- **Not a non-local database.** Attempt evidence and beads stay in files in
+  the git checkout. Object stores and hosted entity backends are outside the
+  active product.
+- **Not an evaluation product.** Comparison, replay, and benchmark are skill
+  compositions over `ddx run`. DDx does not ship them as a server workflow.
 
 ## Key Differentiators
 
@@ -216,8 +292,10 @@ DDx owns the named task execution layers:
 | 2 | `ddx try <bead>` | Bead attempt in isolated worktree; merge or preserve result |
 | 3 | `ddx work` | Mechanical queue drain; no-progress detection and stop conditions |
 
-`ddx try` wraps `ddx run`. `ddx work` iterates `ddx try`. One on-disk
-substrate; layer metadata distinguishes records. Fizeau owns invocation,
+`ddx try` wraps `ddx run`. `ddx work` iterates `ddx try`. Attempt evidence
+lives in `.ddx/executions/<attempt-id>/`. A cross-layer `.ddx/runs/` store
+and the `ddx runs` / `ddx tries` command namespaces are outside the active
+product. Fizeau owns invocation,
 session/tool-loop behavior, progress, usage, cancellation, continuation,
 provider fallback, and process-tree control via CONTRACT-003. DDx owns request
 construction, worktree lifecycle, repository gates, durable DDx evidence,

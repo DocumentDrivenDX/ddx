@@ -1,6 +1,8 @@
 ---
 ddx:
   id: FEAT-013
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-002
@@ -9,12 +11,20 @@ ddx:
     - FEAT-012
     - FEAT-020
 ---
-# Feature: Multi-Agent and Multi-Machine Coordination
+# Feature Specification: Multi-Agent and Multi-Machine Coordination
 
 **ID:** FEAT-013
-**Status:** Framing
-**Priority:** P1
+**Status:** Deferred (2026-12-03)
+
+Concurrent claims and locks stay on FEAT-004 and FEAT-010. This spec is not
+acceptance criteria. History is below.
+See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
+**Priority:** P2
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: None
+**Covered PRD Requirements**: None. Deferred in PRD 4.4.0.
+**Cross-Subsystem Rationale**: None — not an active subsystem.
 
 ## Overview
 
@@ -250,3 +260,14 @@ to handle conflicts. That's workflow-level policy (HELIX). DDx provides:
 - `docs/helix/02-design/solution-designs/SD-020-multi-machine-coordinator-topology.md` — host+user coordinator scoping
 - `docs/helix/02-design/solution-designs/SD-021-service-backed-multi-node-topology.md` — service-backed node topology
 - `docs/helix/03-test/test-plans/TP-002-server-web-ui.md` — worker and project coverage touching this feature
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: TD-010
   depends_on:
     - FEAT-006
@@ -441,3 +443,18 @@ retention — operators manage retention on the mirror backend.
    `tail -F .ddx/agent-logs/mirror.log`
 5. To exclude the per-iteration trace (large): set
    `include: [manifest, prompt, result, usage, checks]` and re-run.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Technical Approach
+
+The technical approach is the design already written above.
+
+## Component Changes
+
+The components this design changes are the packages and files already named in the body.
+
+## Testing
+
+The checks for this design are the tests and commands already named in the body. Where none are named, the paired test plan is the check.

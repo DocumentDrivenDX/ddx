@@ -1,6 +1,8 @@
 ---
 ddx:
   id: helix.workflow.principles
+  authoring:
+    home: repo
   depends_on:
     - RSCH-001
     - RSCH-002

@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: TD-027
   depends_on:
     - ADR-004
@@ -1398,3 +1400,18 @@ After completion, the gating bead `ddx-c6317784` (F) chain is unwound; the works
 2. **`lifecycle/` helper package scope** — encodes HELIX state-machine rules. Future architectural improvement: move to HELIX plugin so generic bead ops stay workflow-agnostic. Deferred.
 3. **Schema-version v1 → v2 migration** — when the first breaking change lands, the migration ladder is exercised. No v2 currently planned.
 4. **Event externalization threshold** (§17) — when does a bead's `events` array get pushed to a sidecar? Default: keep inline; externalize only on explicit operator command or when total bead size exceeds a configured threshold. Threshold value TBD on first observation of large-event beads in production.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+## Technical Approach
+
+The technical approach is the design already written above.
+
+## Component Changes
+
+The components this design changes are the packages and files already named in the body.
+
+## Testing
+
+The checks for this design are the tests and commands already named in the body. Where none are named, the paired test plan is the check.

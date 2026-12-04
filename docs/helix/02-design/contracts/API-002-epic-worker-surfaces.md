@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: API-002
   depends_on:
     - API-001
@@ -262,3 +264,28 @@ const (
 5. Merge gate rebases epic branch and creates merge commit on success
 6. Failed epic merges preserve the branch under `refs/ddx/epics/`
 7. Single-ticket workers are unaffected — the two modes share infrastructure but not state
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+API-002 describes epic worker surfaces. PRD 4.4.0 withdrew epic branches. This contract is historical.
+
+## Scope and Boundaries
+
+The boundary is the behavior already named in this contract. Callers outside that behavior are out of scope.
+
+## Normative Surface
+
+The normative surface is the request, response, and error text already written above.
+
+## Precedence and Compatibility
+
+Where this contract and a feature spec disagree, PRD 4.4.0 and the active feature spec win. Older surfaces named here are historical when the PRD has withdrawn them.
+
+## Error Semantics
+
+Errors are the failure cases already named in the body. A caller must be able to tell a failed attempt from a successful one.
+
+## Examples
+
+Examples, where this contract includes them, are the request and response fragments already in the body.

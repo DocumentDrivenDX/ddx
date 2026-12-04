@@ -1,6 +1,8 @@
 ---
 ddx:
   id: FEAT-002
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-004
@@ -8,12 +10,21 @@ ddx:
     - FEAT-007
     - FEAT-012
 ---
-# Feature: DDx Server
+# Feature Specification: DDx Server
 
 **ID:** FEAT-002
-**Status:** In Progress — provider/runtime boundary corrected 2026-07-13; Phase 3 worker substrate remains unbuilt
-**Priority:** P0
+**Status:** Demoted (2026-12-03)
+
+A later read API over the local store may return. Worker supervision, MCP
+expansion, and full HTTP coverage of CLI state are not acceptance criteria.
+The body below is history until a new server spec is written.
+See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
+**Priority:** P1
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Read API
+**Covered PRD Requirements**: FR-15
+**Cross-Subsystem Rationale**: None — single subsystem. Demoted; not P0.
 
 ## Overview
 
@@ -447,3 +458,20 @@ specified separately if and when multi-user server hosting is required.
 - Hosting as a cloud service
 - Branch management or merge conflict resolution via API
 - Machine-level service installs (LaunchDaemon, system systemd units)
+
+## Problem Statement
+
+- **Current situation**: A later read API may expose local DDx state. This spec is demoted. Success for the active product does not depend on it.
+- **Pain points**: The behavior is unclear or broader than the active product.
+- **Desired outcome**: The covered PRD requirement, and nothing outside this feature's status.
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

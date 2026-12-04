@@ -1,112 +1,100 @@
 ---
 ddx:
   id: helix.prd
+  authoring:
+    home: repo
   depends_on:
     - product-vision
+kind: product
 ---
 # Product Requirements Document: DDx
 
-**Version:** 4.3.0
-**Date:** 2026-07-13
+**Version:** 4.4.0
+**Date:** 2026-12-03
 **Status:** Active
+
+Scope amendment: [AR-2026-12-03-feature-trim](../06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md).
+The active product is the local CLI. Demoted and deferred specs below are not
+acceptance criteria for current work.
 
 ## Summary
 
-DDx is a monorepo producing three artifacts that together form the shared
-local-first infrastructure for document-driven development:
+DDx is a monorepo. The active product is one artifact:
 
-1. **`ddx` CLI** — multi-media artifact library management, artifact graph
-   operations, bead tracking, task execution lifecycle (`ddx run` /
-   `ddx try` / `ddx work`) on a unified on-disk substrate, Fizeau request
-   construction, persona composition, template application, and git sync
-2. **`ddx-server`** — web server + MCP endpoints for browsing documents,
-   artifacts, beads, opaque Fizeau session evidence, and DDx attempt history
-   over the network
-3. **`ddx.github.io`** — promotional website explaining DDx to developers and
-   linking to docs
+1. **`ddx` CLI** — artifact library, artifact graph, bead tracker, `ddx run` /
+   `ddx try` / `ddx work`, Fizeau request construction, persona composition,
+   project-local plugin install, and git sync of managed files. Attempt
+   evidence stays in `.ddx/executions/<attempt-id>/`.
+
+`ddx-server` and `ddx.github.io` are demoted. They are not required for the
+CLI to be useful, and current work does not extend them.
 
 DDx is the foundation layer. Workflow tools (HELIX, others) build on top. DDx
 provides reusable local services and a platform-level operator loop. It does
 not impose workflow phases, gates, or methodology-specific artifact ladders.
 
-Concrete command, API, and storage contracts belong in the DDx feature
-specifications. The PRD stays at the user- and capability-level:
+Concrete command contracts belong in the active feature specifications. The
+PRD stays at the user- and capability-level.
 
-- FEAT-001 defines the CLI surface and operator experience: top-level `run`,
-   `try`, and `work` commands, no retired agent workflow namespace or legacy
-   aliases, and `ddx runs`, `ddx tries`, `ddx work workers` namespaces for
-   cross-layer DDx evidence introspection
-- FEAT-002 defines the server, HTTP, and MCP surfaces
-- FEAT-003 defines the promotional website and documentation
-- FEAT-004 defines shared work-item storage
-- FEAT-005 defines the artifact convention and sidecar schema: identity
-  broadens to non-markdown via sidecar `.ddx.yaml`; `media_type` and
-  `generated_by` fields added; any file with a sidecar is a first-class
-  artifact; authority rule: identity present → artifact
-- FEAT-006 defines the complete DDx consumer boundary for Fizeau: `ddx run`
-  constructs one session request per CONTRACT-003 and records the typed
-  terminal outcome plus opaque Fizeau evidence references. Fizeau owns all
-  Claude Code/Codex/Gemini/native invocation, the session/tool loop, routing,
-  subprocess and process-tree control, progress/events, native session logs,
-  usage, cancellation, provider fallback, and harness-specific continuation.
-  DDx never invokes or parses a concrete harness.
-- FEAT-007 defines the artifact graph and staleness model: sidecar-aware
-  scanner; `media_type` field; `generated_by` edge with a separate provenance
-  staleness rule (does not cascade like `depends_on`); 100% read endpoints for
-  graph state, generated-artifact metadata, and sidecar content
-- FEAT-008 defines the embedded web UI: media-type-aware rendering (markdown,
-  mermaid SVG, excalidraw embed, image inline, PDF embed); regenerate action
-  wired to `artifactRegenerate`; layer-aware run views (`work` → `try` → `run`
-  drill-down)
-- FEAT-009 defines the online library and plugin registry
-- FEAT-010 defines the task execution lifecycle and unified substrate:
-  `run`, `try`, and `work` are the concrete layers.
-  `ddx run` / `ddx try` / `ddx work` as explicit primitives; one on-disk
-  record shape with layer metadata; `.ddx/exec-runs/` and
-  `.ddx/executions/<attempt-id>/` collapse into one layout; `ddx work`
-  no-progress detection and stop conditions; `artifactRegenerate` as the only
-  write surface added in this plan. Fizeau's terminal session outcome is an
-  input; DDx decides bead-attempt success from repository gates, result
-  revision, review, and landing/preservation evidence.
-- FEAT-011 defines agent-facing skills for DDx CLI operations
-- FEAT-012 defines git awareness: auto-commit for documents and bead tracker,
-  document history, write-then-commit for MCP/UI clients, and agent guidance
-  generation on init
-- FEAT-013 defines multi-agent coordination: concurrent bead safety,
-  MCP supervisor surface, worktree-aware dispatch
-- FEAT-014 defines agent token awareness: Fizeau-reported usage tracking,
-  budget enforcement, and abstract power guidance; Fizeau alone selects the
-  concrete harness/provider/model
-- FEAT-015 defines the installation architecture: clean separation of
-  install.sh / `ddx upgrade` (binary), `ddx init` (project bootstrap),
-  and `ddx plugin *` (project plugin lifecycle)
-- FEAT-016 defines delivery metrics: bead lifecycle cost, rework rates, and
-  derived measures computed from existing stores (beads, agent sessions).
-  Distinct from FEAT-010 which covers operational metrics you *run*.
-- ~~FEAT-017~~: adversarial review is a multi-session composition over the
-  FEAT-006 Fizeau consumer boundary. The "review against governing artifacts →
-  structured findings → beads" workflow needs a design cycle to find the right
-  abstraction, not a standalone feature.
-- FEAT-018 defines plugin API documentation and stability: document existing
-  extension surfaces (package.yaml, plugin directory layout, SKILL.md, hooks,
-  bead conventions), add schema versioning, commit to backward compatibility
-- FEAT-019 defines evaluation UX as a child of FEAT-010: comparison views,
-  grading rubric storage and display, and benchmark result aggregation.
-  Workflow shapes (comparison dispatch, replay, benchmark) move to the skills
-  library — FEAT-019 does not own run orchestration
-- FEAT-020 defines server node state and project registry: the server acquires
-  a stable node identity (hostname or DDX_NODE_NAME), persists a project
-  registry in an XDG-standard JSON file, writes a discovery addr file, and
-  CLI commands auto-register their project with the server via a fire-and-
-  forget background call
-- FEAT-021 defines the multi-node dashboard UI: extends the FEAT-008 web UI
-  with node/project-aware routing so every view is bookmarkable
-  (`/nodes/:nodeId/projects/:projectId/...`), combined cross-project views for
-  beads and agent sessions, project-scoped views for documents, dependency
-  graph, and commit log, and layer-aware run-history routes against the unified
-  substrate
-- FEAT-027 defines deterministic prose quality support for governing artifacts
-  and user-facing docs
+### Active capabilities
+
+- FEAT-001 defines the CLI surface: `init`, library and persona inspection,
+  `doctor`, `upgrade`, `run`, `try`, and `work`. `ddx update` is not a
+  command. `ddx runs`, `ddx tries`, and `ddx work workers` are not commands.
+- FEAT-004 defines shared work-item storage on the local JSONL tracker.
+- FEAT-005 defines artifact identity. A sidecar `.ddx.yaml` makes a
+  non-markdown file a first-class artifact.
+- FEAT-006 defines the Fizeau consumer boundary. DDx constructs one request
+  per CONTRACT-003 and records the public terminal outcome. Fizeau owns
+  invocation, routing, process trees, usage, cancellation, and continuation.
+- FEAT-007 defines the artifact graph and staleness model through `ddx doc`.
+  Network read endpoints are deferred with FEAT-002.
+- FEAT-010 defines `ddx run`, `ddx try`, and `ddx work`. Concurrent workers
+  are safe when bead claims and cross-process locks hold. Fizeau's terminal
+  outcome is an input. DDx decides bead-attempt success from repository
+  gates, the result revision, and landing evidence.
+- FEAT-011 defines the one agent-facing `ddx` skill.
+- FEAT-012 defines git awareness for managed files: auto-commit, history,
+  checkpoints, and guidance on init. Epic branches are not a DDx contract.
+- FEAT-014 defines storage of usage and cost that Fizeau reports on a run.
+  DDx does not price models, choose routes, or raise power from substrings.
+- FEAT-015 defines install: `ddx upgrade` for the binary, `ddx init` for the
+  project, `ddx plugin install` for a known project-local plugin.
+- FEAT-016 defines `ddx metrics` as a read-only report over beads and session
+  records. There is no separate metrics service.
+- FEAT-022 defines evidence-size caps, enforced by a lint.
+- FEAT-023 defines `ddx sync` for the managed-file allowlist. Execution
+  evidence is not synced.
+- FEAT-027 defines `ddx doc prose` for governing artifacts.
+- ~~FEAT-017~~: adversarial review is a skill composition over FEAT-006, not
+  a standalone feature.
+
+### Demoted
+
+Specs stay. They are not P0, and current work does not add behavior.
+
+- FEAT-002 — a later read API over the local store. Worker supervision and
+  "every CLI fact over HTTP" are not in scope.
+- FEAT-003 — promotional website.
+- FEAT-008 — a one-project browser, and only after FEAT-002 tells the truth.
+  `artifactRegenerate` is not a write surface until it runs a real session.
+- FEAT-020 — a single-machine project list, and only if that read API exists.
+
+### Deferred
+
+The requirement bodies remain on disk as history. They are not acceptance
+criteria. See the alignment review for the disposition of each.
+
+- FEAT-009 — online multi-registry. Plugin install stays on FEAT-015.
+- FEAT-013 — multi-agent coordination as its own feature. Claims and locks
+  stay on FEAT-004 and FEAT-010.
+- FEAT-018 — a plugin compatibility promise.
+- FEAT-019 — evaluation UX in Go or the server. `compare-prompts`,
+  `replay-bead`, and `benchmark-suite` remain skills.
+- FEAT-021 — multi-node dashboard and `/nodes/:nodeId/...` routes.
+- FEAT-026 — federation.
+- FEAT-028 — non-local storage backends.
+- FEAT-029 — managed-node remote control.
 
 DDx's operator loop is:
 
@@ -146,7 +134,9 @@ A successful Fizeau session is neither a successful bead attempt nor authority
 to close a bead. Conversely, DDx never resumes, falls back, or repairs a
 concrete harness session itself; those are Fizeau runtime operations.
 
-## Problem
+## Problem and Goals
+
+### Problem
 
 AI-assisted development needs more than prompt files. Teams need a shared way
 to manage declarative artifacts, reusable runtime evidence, and local
@@ -209,9 +199,7 @@ problems outside that mapping belong in workflow tools, not the platform.
 - **No network access**: Agents and tools can only read state from the local
   filesystem unless projects build their own HTTP or MCP layer
 
-## Goals
-
-### Primary
+### Goals
 1. **Manage multi-media artifact libraries** — provide structure, conventions,
    and CLI tooling so declarative project knowledge — documents, diagrams,
    wireframes, images, prompts, and other media — stays organized and
@@ -221,67 +209,47 @@ problems outside that mapping belong in workflow tools, not the platform.
    without implementing a concrete harness runtime in DDx
 3. **Enable document composition** — combine personas, patterns, specs, and
    templates into coherent agent context
-4. **Serve project state to agents and tools** — expose documents, artifacts,
-   beads, and execution evidence via MCP endpoints and HTTP
-5. **Support cross-project reuse** — share document libraries and workflow
-   plugins through an online registry (`ddx install`)
-6. **Provide agent-facing skills for DDx operations** — ship interactive
-   skills (slash commands) that guide agents through complex DDx CLI
-   operations like bead triage, Fizeau-backed execution, and package installation
-7. **Integrate with revision control** — auto-commit document changes to
-   protect work, expose document history to agents and tools, enable
-   write-then-commit workflows for MCP and UI clients
-8. **Support multi-agent coordination** — make bead operations, document
-   writes, and concurrent Fizeau session requests safe under multi-agent use,
-   with MCP as the remote observation and control surface
-9. **Embed essential utilities** — bundle common developer tools (jq, etc.)
+4. **Provide agent-facing skills for DDx operations** — ship one `ddx` skill
+   that guides agents through bead triage, Fizeau-backed execution, and
+   plugin install
+5. **Integrate with revision control** — auto-commit managed document and
+   tracker changes, and expose document history on the CLI (FEAT-012)
+6. **Keep concurrent local workers safe** — bead claims and cross-process
+   locks cover overlapping `ddx try` / `ddx work` processes on one machine
+   (FEAT-004, FEAT-010)
+7. **Embed essential utilities** — bundle common developer tools (jq, etc.)
    so workflow tools have a consistent, cross-platform base without external
    runtime dependencies
-10. **Maintain artifact graph integrity** — track relationships between
-    documents, detect staleness when upstream artifacts change, and generate
-    reconciliation tasks automatically (FEAT-007)
-11. **Track delivery metrics** — derive bead lifecycle cost, rework rates, and
-    other delivery measures from existing stores (beads, agent sessions) so
-    teams can understand the economics and efficiency of their workflow
-    (FEAT-016)
-12. **Stabilize the plugin API** — document existing extension surfaces, add
-    schema versioning, and commit to backward compatibility so plugin authors
-    can build with confidence (FEAT-018)
-13. **Provide a task execution lifecycle** — ship `ddx run` (single agent
-    session request/consumer record), `ddx try` (bead attempt in isolated
-    worktree), and `ddx work` (mechanical queue drain) as DDx-owned primitives
-    on one unified on-disk substrate; Fizeau owns the session runtime and layer
-    metadata distinguishes DDx records (FEAT-010)
-14. **Enable source-hash-driven regeneration of generated artifacts** — track
-    which agent run, model, and prompt produced each generated artifact;
-    support on-demand regeneration when the source changes (FEAT-005, FEAT-007)
-15. **Expose 100% of DDx state via HTTP and MCP read endpoints** — every
-    piece of CLI-visible DDx state (artifacts, beads, run history, graph,
-    sidecar metadata) is readable over the network; write surfaces are added
-    case-by-case as workflows demand, starting with `artifactRegenerate`
-    (FEAT-002, FEAT-010)
-16. **Support the DDx operator loop** — provide platform primitives for
-    Plan -> Execute -> Measure -> Adapt: artifact graph and prose checks for
-    planning, beads for executable decomposition, run/try/work for bounded
-    execution, and evidence/metrics/staleness for measurement and adaptation
+8. **Maintain artifact graph integrity** — track relationships, detect
+   staleness, and generate reconciliation tasks through `ddx doc` (FEAT-007)
+9. **Report delivery metrics** — `ddx metrics` computes bead cost, cycle
+   time, and rework from beads and session records (FEAT-016)
+10. **Provide a task execution lifecycle** — `ddx run`, `ddx try`, and
+    `ddx work` are the DDx-owned verbs. Attempt evidence is
+    `.ddx/executions/<attempt-id>/`. Fizeau owns the session (FEAT-010)
+11. **Record artifact provenance** — a generated artifact can name the run
+    that produced it (FEAT-005, FEAT-007). Regeneration runs through `ddx run`
+    or `ddx try`, not through a server mutation
+12. **Support the DDx operator loop** — artifact graph and prose checks for
+    planning, beads for decomposition, run/try/work for execution, and
+    evidence, `ddx metrics`, and staleness for measurement and adaptation
 
 ### Secondary
-1. **Promote the practice** — website explains document-driven development and
-   drives adoption
-2. **Keep artifacts honest** — detect drift between governing documents and
+1. **Keep artifacts honest** — detect drift between governing documents and
    lower-level artifacts or runtime evidence
-3. **Enable team transferability** — self-documenting project structures,
-   getting-started guides, and pairing workflows so DDx is productive without
-   requiring its author in the room
+2. **Read project state over the network** — a local read API for documents,
+   beads, and attempt evidence, after the CLI contract above is true
+   (FEAT-002). This is not a worker supervisor
+3. **Promote the practice** — a website can explain DDx after the CLI does
+   (FEAT-003)
 
 ### Success Metrics
 
 | Metric | Target |
 |--------|--------|
-| Time to assemble agent context | <30 seconds |
-| Document reuse rate across projects | >40% |
-| MCP endpoint response time | <200ms |
-| Website explains DDx clearly to new visitor | <2 minutes to understand |
+| Time to assemble agent context from the CLI | <30 seconds |
+| `ddx bead ready` answers from the local tracker | the operator can use the queue without a server |
+| A finished `ddx try` leaves `.ddx/executions/<attempt-id>/` with `prompt.md`, `manifest.json`, and `result.json` | present on every finalized attempt |
 
 ### Non-Goals
 
@@ -301,12 +269,24 @@ problems outside that mapping belong in workflow tools, not the platform.
   enshrine them in Go core or specs
 - An AI agent, agent framework, or concrete harness runtime. Fizeau is the
   harness-of-harnesses; DDx consumes its service contract.
-- A standalone desktop GUI for editing documents (the embedded web UI editor
-  in `ddx-server` is in-scope per FEAT-008; a separate desktop application is not)
+- A standalone desktop GUI, and an embedded web UI, until a read API exists
+  and matches the CLI. FEAT-008 is demoted
 - A cloud/SaaS service
 - Real-time collaboration
-- A storage backend — artifacts are versioned in Git; future backends are
-  possible but not DDx's concern
+- A storage backend. Artifacts, beads, and attempt evidence are files in the
+  git checkout. FEAT-028 is deferred
+- Federation, managed nodes, and a multi-node dashboard (FEAT-021, FEAT-026,
+  FEAT-029)
+- An online plugin registry beyond `ddx plugin install` of a known package
+  (FEAT-009)
+- A plugin compatibility promise (FEAT-018)
+- Evaluation, comparison, replay, or benchmark as Go or server features.
+  Those workflows are skills
+- Epic-branch landing (`ddx/epics/<epic-id>`) as a DDx git contract
+- `ddx runs`, `ddx tries`, and `ddx work workers` until a later design names
+  one record layout. The active evidence path is
+  `.ddx/executions/<attempt-id>/`
+- Serving every CLI-visible fact over HTTP or MCP
 - Defining artifact types or templates — those come from plugins. DDx provides
   the infrastructure for storing and relating them.
 - Operational metric definitions — plugins define what to measure; DDx
@@ -316,7 +296,7 @@ problems outside that mapping belong in workflow tools, not the platform.
 - Feedback collection features — beads already capture structured feedback;
   no separate feedback subsystem needed
 
-## Users
+## Users and Scope
 
 ### Primary: Developer Using AI Agents
 
@@ -337,11 +317,29 @@ local state, execution, and document management
 
 ### Tertiary: Agent (Machine Consumer)
 
-**Role:** AI agent consuming documents via MCP or filesystem
+**Role:** AI agent consuming documents from the project filesystem and the
+`ddx` CLI
 **Goals:** Discover available documents and artifacts, read their contents,
-understand their relationships, and inspect reusable runtime evidence
-**Pain:** No programmatic way to browse document libraries or local execution
+understand their relationships, and inspect attempt evidence
+**Pain:** No stable local commands for the library, the graph, or attempt
 history; relies on humans to copy-paste context
+
+### User Segments
+
+| User | Context | Needs | Evidence | Confidence | Status |
+|------|---------|-------|----------|------------|--------|
+| Developer directing agents | Local git repo, one machine | Ready work, artifact context, attempt evidence | Daily use of this repository | high | assumed |
+| Workflow-tool author | Builds a methodology plugin such as HELIX | Beads, execution boundary, sync | HELIX depends on this CLI | medium | assumed |
+| Coding agent | Reads the repo and the `ddx` skill | Discover artifacts and evidence without pasted context | Skill and CLI are the current path | medium | assumed |
+
+### User Needs
+
+| Need | Importance | Evidence | Confidence | Status |
+|------|------------|----------|------------|--------|
+| See which bead is ready and what it requires | high | Queue use on this repo | high | assumed |
+| Keep artifacts and their relationships in the repo | high | Doc graph and sidecar convention | medium | assumed |
+| Run one bead in a fresh context and keep the evidence | high | `ddx try` / `ddx work` | high | assumed |
+| Install a known workflow plugin into the project | medium | HELIX plugin install | medium | assumed |
 
 ## Requirements
 
@@ -361,45 +359,14 @@ local operator surface that lets users:
   inspect Fizeau's opaque session references alongside DDx-owned attempt,
   repository-gate, and landing evidence
 - validate installation and configuration health
-- reuse and update shared DDx library content across projects
-- invoke DDx operations through agent-facing skills (slash commands) that
-  provide guided, validated workflows for complex CLI commands
-- query delivery metrics (bead lifecycle cost, rework rates) derived from
-  existing bead and agent session data
-
-**Plugin API**
-The exact API contract lives in FEAT-018. At the PRD level, DDx must provide:
-
-- documentation of existing extension surfaces (package.yaml, plugin directory
-  layout, SKILL.md format, hook scripts, bead conventions)
-- schema versioning so plugin authors know what they can depend on
-- backward compatibility commitment for documented surfaces
-
-**Server experience**
-The exact server, HTTP, and MCP contracts live in FEAT-002. At the PRD level,
-DDx must provide a local network surface that lets tools and agents:
-
-- browse and read document-library content remotely
-- query artifact metadata, relationships, and staleness
-- inspect shared work-item state
-- inspect recorded agent session evidence
-- rely on a stateless, filesystem-backed implementation rather than a hosted
-  service
-
-**Website experience**
-- Clear explanation of what DDx is and why it exists
-- Quick start guide
-- Link to CLI installation
-- Link to documentation
-- Embedded terminal recordings (asciinema) demonstrating core workflows
-- README with animated demos that sell the tool at a glance
+- install a known project-local plugin, including HELIX
+- invoke DDx operations through the `ddx` skill
+- query bead cost, cycle time, and rework with `ddx metrics`
+- sync managed files with `ddx sync` without syncing `.ddx/executions/`
 
 **Release infrastructure**
-- CI pipeline that runs the full test suite (via lefthook) on every push and PR
-- E2E smoke tests validating the install-to-use journey
-- Automated demo recording regeneration when CLI behavior changes
-- GitHub Pages deployment gated on CI passing
-- Multi-platform release builds with changelog generation
+- CI that runs the CLI test suite on every push and PR
+- Multi-platform release builds of the CLI with a changelog
 
 ### Should Have (P1)
 
@@ -408,52 +375,136 @@ The CLI feature spec should also define requirements for:
 
 - assembling context from multiple DDx resources
 - stronger document quality checks and health diagnostics
-- generic execution definitions and immutable run history for evidence-producing
-  operations
-- higher-level projections over execution history for domains such as metrics
-  and acceptance evidence
-- delivery metrics derived from existing stores: bead lifecycle cost (time,
-  tokens, rework), reopen rates, revision counts (FEAT-016)
+- `ddx doc prose` on governing artifacts (FEAT-027)
 
-**Team enablement**
-- getting-started guides that teach the platform alongside whichever plugin
-  the user installs
-- self-documenting project structures — after `ddx init` + plugin install,
-  the project explains itself to new team members (human or agent)
-- support for pairing workflows: structured onboarding where an experienced
-  user guides a new team member through their first project
-- internal project templates that teams can own end-to-end
+The former P1 server and website requirements are demoted with FEAT-002,
+FEAT-003, and FEAT-008. They are not requirements of this PRD version.
 
-**Server experience**
-The server feature spec should also define requirements for:
+### Not in this version
 
-- richer search across document-library contents
-- persona resolution for remote consumers
-- read-oriented access to generic execution definitions and run history
+Deferred specs in the summary are not P2 work. Do not schedule them from
+this requirements section.
 
-**Website experience**
-- Ecosystem page showing workflow tools built on DDx
-- Document library browser (interactive)
-- "See It In Action" section with recordings of end-to-end workflows
-  (init, plugin install, project creation, feature evolution)
+## Functional Requirements
 
-### Nice to Have (P2)
+Each `FR-n` belongs to one subsystem and one feature. Exact flags and
+payloads stay in that feature's existing requirement body until a Contract
+artifact owns them. Deferred features have no `FR-n`.
 
-**CLI**
-- Document testing (validate documents produce expected agent behavior)
-- Document analytics (most reused, most effective)
-- IDE integration for document browsing
+### Subsystem: Operator surface
 
-**Server**
-- WebSocket notifications when documents change
-- Multi-library aggregation (serve documents from multiple projects)
+- **FR-1** — A developer can initialize a repository, check its health, and reach the active capabilities from one local CLI. Owned by FEAT-001.
+
+### Subsystem: Work items
+
+- **FR-2** — The developer can create, query, relate, and claim beads in a local tracker. Owned by FEAT-004.
+
+### Subsystem: Artifact identity
+
+- **FR-3** — A file with DDx identity is an artifact, including a non-markdown file with a sidecar. Owned by FEAT-005.
+
+### Subsystem: Fizeau consumer
+
+- **FR-4** — DDx submits one session request to Fizeau and records the public terminal outcome. DDx does not invoke a concrete harness. Owned by FEAT-006.
+
+### Subsystem: Artifact graph
+
+- **FR-5** — The developer can see artifact relationships and which documents are stale. Owned by FEAT-007.
+
+### Subsystem: Bounded execution
+
+- **FR-6** — The developer can run one prompt, one bead attempt, or a mechanical queue drain, and each finished attempt leaves a local evidence bundle. Owned by FEAT-010.
+
+### Subsystem: Agent skill
+
+- **FR-7** — An agent can follow one project-local `ddx` skill for the active CLI. Owned by FEAT-011.
+
+### Subsystem: Git integration
+
+- **FR-8** — Managed document and tracker changes can be committed, and document history can be read. Epic branches are out of scope. Owned by FEAT-012.
+
+### Subsystem: Usage record
+
+- **FR-9** — An attempt stores the usage, cost, and duration Fizeau reports. Owned by FEAT-014.
+
+### Subsystem: Install
+
+- **FR-10** — The developer can upgrade the binary, bootstrap a project, and install a known project-local plugin. Owned by FEAT-015.
+
+### Subsystem: Delivery report
+
+- **FR-11** — The developer can read bead cost, cycle time, and rework from existing records. Owned by FEAT-016.
+
+### Subsystem: Evidence limits
+
+- **FR-12** — Attempt evidence is size-capped and the cap is checked by a lint. Owned by FEAT-022.
+
+### Subsystem: Managed-file sync
+
+- **FR-13** — The developer can sync the managed-file allowlist without syncing attempt evidence. Owned by FEAT-023.
+
+### Subsystem: Prose check
+
+- **FR-14** — The developer can run a deterministic prose check on governing documents. Owned by FEAT-027.
+
+### Subsystem: Read API
+
+- **FR-15** — A later local read API may expose documents, beads, and attempt evidence. It is demoted and is not P0. Owned by FEAT-002.
+
+### Subsystem: Promotion
+
+- **FR-16** — A website may explain DDx after the CLI does. It is demoted and is not P0. Owned by FEAT-003.
+
+### Subsystem: One-project browser
+
+- **FR-17** — A browser of one project waits on an honest read API. It is demoted and is not P0. Owned by FEAT-008.
+
+### Subsystem: Project list
+
+- **FR-18** — A single-machine project list exists only if the read API does. It is demoted and is not P0. Owned by FEAT-020.
+
+## Acceptance Test Sketches
+
+| Requirement | Scenario | Input | Expected Output |
+|-------------|----------|-------|-----------------|
+| FR-1 | Check a repository | A git checkout with `.ddx/` | `ddx doctor` reports health without a server |
+| FR-2 | List ready work | A tracker with one unblocked bead | That bead appears in the ready set |
+| FR-3 | Identify a sidecar artifact | A file plus its `.ddx.yaml` | The file is treated as an artifact |
+| FR-4 | Run a session | One prompt and a power bound | Fizeau is invoked; DDx stores the public outcome |
+| FR-5 | Find drift | An upstream artifact newer than a dependent | `ddx doc stale` names the dependent |
+| FR-6 | Try one bead | A bead id | The attempt writes `.ddx/executions/<attempt-id>/` with prompt, manifest, and result |
+| FR-7 | Open the skill | A project after init | The `ddx` skill is present under the project skill paths |
+| FR-8 | Read document history | A tracked markdown artifact | History for that file is available |
+| FR-9 | Inspect an attempt | A finished attempt whose Fizeau result included usage | The stored attempt record includes that usage |
+| FR-10 | Install a plugin | A known plugin name and a project | The plugin lands under the project, not the home directory |
+| FR-11 | Read cost | Beads and session records on disk | `ddx metrics` prints cost and rework from those records |
+| FR-12 | Oversize evidence | An attempt bundle over the cap | The evidence lint fails |
+| FR-13 | Sync managed files | A checkout with local bead edits | Sync updates the allowlist and does not upload `.ddx/executions/` |
+| FR-14 | Check prose | A changed governing document | `ddx doc prose --changed` reports findings |
+
+FR-15 through FR-18 are demoted and have no P0 sketch.
+
+## Technical Context
+
+- **Language/Runtime**: Go for the CLI
+- **Key Libraries**: Cobra. The embedded UI, when present, is SvelteKit
+- **Data/Storage**: Files in the git checkout. Beads in `.ddx/beads.jsonl`. Attempt evidence in `.ddx/executions/<attempt-id>/`
+- **APIs**: Fizeau CONTRACT-003 is the session boundary. No DDx network API is P0
+- **Platform Targets**: macOS, Linux, and Windows for the CLI
+
+Stack choices are recorded in ADR-001 and ADR-002.
+
+## Open Questions
+
+- [ ] Should the command catalogs inside feature specs move into Contract artifacts so those specs stop defining exact CLI surface? Blocks the HELIX v0.26 `no_surface_leak` check. Ask the operator.
+- [ ] Is the cleanup in AR-2026-12-03 §5 authorized? Blocks code deletion. Ask the operator.
 
 ## Constraints
 
-- **Technical:** Git-native. File-based. No external services required. Go for CLI and server.
+- **Technical:** Git-native. File-based. No external services required. Go for the CLI.
 - **Scope:** DDx manages documents and bead attempts, not agent sessions. Fizeau
   owns the agent runtime; workflow tools own methodology enforcement.
-- **Platform:** macOS, Linux, Windows for CLI. Server runs anywhere Go runs.
+- **Platform:** macOS, Linux, Windows for the CLI.
 - **License:** MIT, open source.
 - **Agent safety:** DDx defaults to safe agent permissions. Permissive modes
   (`unrestricted`) require explicit opt-in via config or CLI flag. Normal
@@ -465,12 +516,11 @@ The server feature spec should also define requirements for:
 | Risk | Probability | Impact | Mitigation |
 |------|------------|--------|-----------|
 | Documents go stale and get ignored | High | High | Reconciliation beads auto-generated on upstream changes; adversarial review agents check consistency; `ddx doctor` checks freshness |
-| DDx/plugin boundary is fuzzy | Medium | High | Resolved for feedback (beads), metrics (FEAT-010 operational / FEAT-016 delivery), optimization (primitives in DDx, loop in plugins). Document remaining boundaries in FEAT-018. |
-| Framework requires its author to explain it | High | High | Self-documenting project structures; getting-started guides bundled with plugins; team enablement as a P1 requirement |
-| Agent testing and validation is unsolved industry-wide | Medium | High | DDx gives agents better context for first-pass correctness; adversarial review catches more issues; but fundamental problem remains open |
-| MCP spec changes break server | Medium | Medium | Keep MCP integration thin; abstract behind internal API |
-| Too much structure discourages adoption | Medium | Medium | Minimal defaults; let teams grow into structure |
-| Rate of change in agentic ecosystem | High | Medium | Flexible plugin API; minimal DDx core; adapt without breaking plugin contracts |
+| DDx/plugin boundary is fuzzy | Medium | High | Feedback stays in beads. `ddx metrics` reads existing stores. Plugins own methodology. FEAT-018's compatibility promise is deferred. |
+| Framework requires its author to explain it | High | High | `ddx init` writes agent guidance. The `ddx` skill is the operator surface. |
+| Agent testing and validation is unsolved industry-wide | Medium | High | DDx gives agents a bead contract and attempt evidence. Comparison workflows stay in skills. |
+| The feature corpus pulls work back into deferred surfaces | High | High | Deferred and demoted specs are not acceptance criteria. Cleanup follows AR-2026-12-03 §5 and does not start from this PRD alone. |
+| Too much structure discourages adoption | Medium | Medium | The active CLI is the whole product. |
 
 ## Success Criteria
 
@@ -481,20 +531,19 @@ The server feature spec should also define requirements for:
 - [ ] Workflow tools can rely on DDx for one Fizeau-backed execution boundary
       and reusable DDx attempt evidence without DDx invoking or parsing a
       concrete harness
-- [ ] Agents and tools can inspect repository documents and project state over
-      local MCP or HTTP surfaces
-- [ ] Website: live at ddx.github.io with clear messaging and embedded demos
-- [ ] At least one workflow tool (HELIX) successfully building on DDx beads and
-      the Fizeau-backed execution boundary
-- [ ] `ddx plugin install helix` bootstraps HELIX from the registry
-- [ ] Document library syncing between 2+ projects
-- [ ] CI pipeline green on every merge to main; Pages deploy gated on CI
-- [ ] README includes animated terminal recordings of core workflows
-- [ ] Upstream document changes auto-generate reconciliation beads for stale
-      dependents
-- [ ] Delivery metrics (bead cost, rework rate) queryable from existing data
-- [ ] Multi-agent review workflow produces structured findings from quorum
-      dispatch
-- [ ] Plugin API is documented and stable enough for external plugin authors
-- [ ] A new team member can orient in a DDx-initialized project without
-      external explanation
+- [ ] At least one workflow tool (HELIX) builds on DDx beads and the
+      Fizeau-backed execution boundary
+- [ ] `ddx plugin install` installs a known project-local plugin
+- [ ] `ddx sync` updates the managed-file allowlist and does not sync
+      `.ddx/executions/`
+- [ ] CI for the CLI is green on every merge to main
+- [ ] Upstream document changes surface through `ddx doc stale`
+- [ ] `ddx metrics` reports bead cost and rework from existing data
+- [ ] A new checkout can run `ddx doctor` and read the `ddx` skill without a
+      server
+
+## Follow-up
+
+This amendment is the evolve pass named by AR-2026-12-03 §6. The next action
+is one implementation cleanup, sequenced as that review's §5. It depends on
+this PRD version. This document does not authorize that cleanup.

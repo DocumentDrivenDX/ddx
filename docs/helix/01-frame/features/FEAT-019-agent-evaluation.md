@@ -1,6 +1,8 @@
 ---
 ddx:
   id: FEAT-019
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-004
@@ -10,12 +12,20 @@ ddx:
     - FEAT-014
 ---
 
-# Feature: DDx Agent Evaluation UX
+# Feature Specification: DDx Agent Evaluation UX
 
 **ID:** FEAT-019
-**Status:** In Progress
-**Priority:** P1
+**Status:** Deferred (2026-12-03)
+
+`compare-prompts`, `replay-bead`, and `benchmark-suite` remain skills.
+This spec's Go and UI surfaces are not acceptance criteria. History is below.
+See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
+**Priority:** P2
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: None
+**Covered PRD Requirements**: None. Deferred in PRD 4.4.0.
+**Cross-Subsystem Rationale**: None — not an active subsystem.
 
 ## Overview
 
@@ -461,3 +471,14 @@ Fizeau transcript
 
 See `docs/helix/02-design/solution-designs/SD-023-agent-evaluation.md` and
 `docs/helix/03-test/test-plans/TP-019-agent-evaluation.md`.
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

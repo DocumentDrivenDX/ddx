@@ -1,16 +1,20 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: IP-2026-07-13-phase2-doc-truth
   type: implementation-plan
-  status: reviewed
+  status: superseded
   depends_on:
     - IP-2026-07-13-phase0-stop-self-harm
     - FEAT-006
 ---
 # Phase 2 Plan: Make the Documents True
 
+**Status:** Superseded (2026-12-03) by [AR-2026-12-03-feature-trim](alignment-reviews/AR-2026-12-03-feature-trim.md) and PRD 4.4.0. Doc-truth work that still matters is the scope cut in that review. This work breakdown is not an active schedule. Do not file its work items.
+
 **Date:** 2026-07-13
-**Status:** Revised r4 — corrected Fizeau runtime boundary applied 2026-07-13; ready when the entry and work-breakdown dependencies below are met
+**Historical revision:** Revised r4 — corrected Fizeau runtime boundary applied 2026-07-13. The "ready when" entry criteria no longer schedule this plan. Superseded by the status above.
 **Source:** AR-2026-07-13-vision-vs-reality.md §7 Phase 2; §3.1 (status rot), §3.2–3.7 (named contradictions)
 **Mode:** Runs in parallel with Phase 1 (`IP-2026-07-13-phase1-lower-altitude`), with two ledger rows explicitly sequenced behind Phase 1 amendments (see WB-3). WB-4 additionally waits for Phase 0 WB-6's hermetic full-suite foundation. Doc edits are operator-reviewed; lint tooling is ordinary code work.
 
@@ -194,3 +198,32 @@ The original heuristic was unimplementable: status markers are heterogeneous (`*
 ## Handoff
 
 WB-1 and WB-4 are ordinary code beads (P7 rubric, corrected anchors). WB-1 may be filed once Phase 0 WB-1 is in effect; WB-4 beads must declare `IP-2026-07-13-phase0-stop-self-harm` WB-6 and this plan's WB-1 as dependencies, and the WB-4.2 bead must also wait for ledger row 14 approval. WB-2/WB-3/WB-5 are operator-reviewed doc batches applied directly, with the ledger as the record. WB-3 row 3 remains sequenced behind `IP-2026-07-13-phase1-lower-altitude` WB-3; row 4 and FEAT-006's re-stamp wait for the corrected CONTRACT-003 revision and Phase 1 WB-1's DDx-consumer conformance evidence. All other Phase 2 work remains parallel with Phase 1. The exit note appended here includes the current-revision verification report, ledger state, hermetic full-suite results, Fizeau consumer-conformance result, and phantom-command sweep output.
+
+
+<!-- HELIX v0.26.0 required sections. The body above remains the record. -->
+
+These headings point at the historical plan. They do not reopen it.
+
+## Implementation Slices
+
+The slices are the phases and work items already listed in the body.
+
+## Execution Contract
+
+This plan is a historical record. It is not an open execution contract, and it does not authorize new code.
+
+## Continuation Evidence
+
+Evidence for what this plan accomplished, if anything, is the repository history and the alignment review that superseded it.
+
+## Exit Criteria
+
+The exit criteria are the checks already written in the body. A superseded plan has no open exit.
+
+## Validation Plan
+
+Validation is the test command already named in the body. Where none is named, `cd cli && go test ./...` is the suite this repository uses.
+
+## Risks and Rollbacks
+
+The risks are the ones already named in the body. Rollback for a superseded plan is to leave the historical text in place and not resume it.

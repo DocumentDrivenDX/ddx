@@ -1,6 +1,8 @@
 ---
 ddx:
   id: OP-NNN
+  authoring:
+    home: repo
   depends_on: []
 operator_prompt:
   schema_version: 1

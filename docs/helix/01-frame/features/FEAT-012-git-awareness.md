@@ -1,17 +1,26 @@
 ---
 ddx:
   id: FEAT-012
+  authoring:
+    home: repo
   depends_on:
     - helix.prd
     - FEAT-001
     - FEAT-007
 ---
-# Feature: Git Awareness and Revision Control Integration
+# Feature Specification: Git Awareness and Revision Control Integration
 
 **ID:** FEAT-012
-**Status:** In Progress — auto-commit, doc history/diff, checkpoints, agent guidance injection, and bead-tracker auto-commit are implemented and unit-tested; downgraded from Complete because the epic-branch requirements (`ddx/epics` naming, `git merge --no-ff` epic landing, epic merge gates) have zero implementation (`grep -rn "ddx/epics" cli/` returns no hits). Already flagged in `docs/helix/06-iterate/alignment-reviews/AR-2026-07-13-vision-vs-reality.md:99`.
+**Status:** In Progress — auto-commit, doc history/diff, checkpoints, agent guidance injection, and bead-tracker auto-commit are the active contract.
+
+Epic branches (`ddx/epics/<epic-id>`, epic merge gates, epic worktrees) were withdrawn on 2026-12-03. They are a workflow concern, not a DDx git contract.
+See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
 **Priority:** P1
 **Owner:** DDx Team
+
+**Covered PRD Subsystem(s)**: Git integration
+**Covered PRD Requirements**: FR-8
+**Cross-Subsystem Rationale**: None — single subsystem.
 
 ## Overview
 
@@ -238,26 +247,14 @@ bead-attempt workflow:
     execute-bead path pattern before proceeding
 28. Hidden refs are local and not pushed by DDx; preserved iterations can be
     enumerated with `git for-each-ref 'refs/ddx/iterations/<bead-id>/*'`
-29. Epic-scoped execution may create one persistent managed worktree and one
-    branch named after the epic, such as `ddx/epics/<epic-id>`, and reuse that
-    worktree across sequential child-bead executions for that epic
-30. Child-bead commits on an epic branch are ordinary commits on that branch;
-    they are not fast-forward landed directly to the target branch
-31. The completed epic branch lands to the target branch with a regular merge
-    commit so the child-bead commit history remains intact
-32. Epic merge-gate executions run against the merge candidate before the merge
-    commit is finalized
-33. Epic worktrees are long-lived only for the lifetime of an active epic
-    worker; once the epic is merged, abandoned, or reset, DDx must remove the
-    managed epic worktree and leave no orphaned epic worktree behind
-34. **Local execution-evidence bundle.** Each execute-bead attempt writes
+29. **Local execution-evidence bundle.** Each execute-bead attempt writes
     a machine-local, untracked bundle at `.ddx/executions/<attempt-id>/` containing at least
     `prompt.md`, `manifest.json`, and `result.json` per FEAT-006
     §"Execute-Bead Evidence Bundle". Per ADR-026, the bundle never enters an
     iteration commit or hidden preservation ref. DDx excludes the tree from
     Git locally, retains it according to the configured local policy, and may
     copy it to an operator-configured external mirror.
-35. **Canonical commit provenance trailers.** Each iteration commit
+30. **Canonical commit provenance trailers.** Each iteration commit
     (landed or preserved) carries the canonical Git trailer set defined in
     FEAT-006 §"Canonical Git trailers": `Ddx-Attempt-Id`, `Ddx-Worker-Id`,
     `Ddx-Harness`, `Ddx-Model`, and `Ddx-Result-Status`. The git layer must
@@ -270,49 +267,11 @@ All other DDx git operations remain conservative: DDx does not force-push,
 rebase outside execute-bead, delete branches, or amend commits outside this
 managed flow.
 
-**Epic branch and worktree naming rules**
-
-Requirements 29–33 above establish that DDx may create a persistent epic
-worktree and branch. The following naming and persistence rules pin down the
-contract so external tools can observe epic state deterministically:
-
-34. The epic branch name is `ddx/epics/<epic-id>`. The segment `<epic-id>` is
-    the tracker id of the epic bead. DDx must not reuse this branch name for
-    anything other than that epic.
-35. The epic branch is created from the resolved base revision on the target
-    branch the first time the epic worker launches for that epic, and is
-    reused across subsequent launches of the same worker until the epic is
-    merged, abandoned, or reset.
-36. The epic worktree path follows a single managed pattern derived from the
-    epic id so crash-recovery logic can match orphans by path. The worktree
-    is attached to the epic branch and lives until the epic worker exits
-    cleanly or the epic is reset.
-37. Child-bead commits on the epic branch are ordinary commits (requirement
-    30). A child bead may be closed in the tracker as soon as its acceptance
-    and required gates pass in the epic branch context, even though its
-    commit still lives only on `ddx/epics/<epic-id>` and has not yet reached
-    the target branch. "Closed on epic" means the child work is finalized on
-    the epic branch and is waiting for the epic merge, not that it has
-    landed on the target branch.
-38. Final integration of a completed epic uses `git merge --no-ff` from
-    `ddx/epics/<epic-id>` into the target branch so the full child-commit
-    history remains visible in target history. Fast-forwarding an epic
-    branch into the target branch is not permitted.
-39. Epic merge gates run against the merge candidate — the epic branch tip
-    after it has been rebased onto the latest target tip — not against
-    individual child commits. The merge commit is only created after those
-    gates pass.
-40. A failed epic merge gate preserves the epic branch and worktree for
-    operator inspection; DDx must not silently discard an epic branch that
-    failed to merge.
-
 ### Non-Functional
 
 - **Safety:** Never force-push, rebase, or delete branches — except within the
   execute-bead managed flow (see requirements 22–28). Outside execute-bead, DDx
-  only creates commits, tags, and reads history. Epic execution adds one
-  further managed exception: a regular merge commit is permitted only when DDx
-  lands a completed epic branch under the epic worker contract.
+  only creates commits, tags, and reads history.
 - **Performance:** History queries should use `--follow` for renamed files.
   Commit operations <500ms.
 - **Compatibility:** Works with any git repo. No special git configuration
@@ -437,3 +396,14 @@ capabilities as HTTP and MCP endpoints. The dependency runs FEAT-002 → FEAT-01
 - Submodule operations and git-aware document writes (handled by existing DDx workflows)
 - **When to invoke execute-bead and what to do with the outcome** — DDx provides the git mechanics; workflow tools decide when to run execute-bead, whether to retry, and how to act on preserved vs landed iterations
 - **Conflict classification and escalation** — whether a merge conflict is resolvable or requires escalation is a workflow tool policy decision, not a DDx git operation
+
+## Edge Cases and Error Handling
+
+- **Missing project state**: The command reports that DDx is not initialized instead of writing a partial record.
+- **Deferred or demoted surface**: Callers do not treat this spec as P0 acceptance criteria. See the status line.
+
+## Constraints and Assumptions
+
+- HELIX v0.26.0 is the artifact standard this header follows.
+- Exact command syntax already in this document stays here until a Contract artifact takes it. PRD 4.4.0 Open Questions records that move.
+

@@ -1,5 +1,7 @@
 ---
 ddx:
+  authoring:
+    home: repo
   id: exec.FEAT-011.skills-validation
   depends_on:
     - FEAT-011
