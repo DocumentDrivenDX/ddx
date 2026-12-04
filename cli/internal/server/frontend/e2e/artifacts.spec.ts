@@ -924,42 +924,16 @@ test('artifacts: grouping axes render and compose with search filtering', async 
 	await expect(page.getByRole('cell', { name: 'Docs Readme', exact: true })).toBeVisible();
 });
 
-// Mutation error path: server returns a typed error → inline message in the
-// provenance panel, page does not crash (AC#4).
-test.fixme('Regenerate error renders inline without crashing the page', async ({ page }) => {
+// Regeneration is not offered, so the former error path has no control to click.
+test.fixme('Regenerate control is absent and the artifact page still renders', async ({ page }) => {
 	const state: MockState = { regenerateCalled: false, lastArtifactId: null };
 	await mockRoutes(page, state);
-	// Override only the mutation to return a typed error.
-	await page.route('/graphql', async (route) => {
-		const body = route.request().postDataJSON() as { query: string };
-		if (body.query.includes('mutation ArtifactRegenerate')) {
-			await route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({
-					data: null,
-					errors: [
-						{
-							message: 'regeneration backend unavailable',
-							extensions: { code: 'INTERNAL_ERROR' }
-						}
-					]
-				})
-			});
-			return;
-		}
-		await route.fallback();
-	});
 
 	await page.goto(BASE_URL);
 	await page.goto(`${BASE_URL}/${encodeURIComponent(ARTIFACT_GENERATED.id)}`, {
 		waitUntil: 'networkidle'
 	});
 	await expect(page.getByText('Generated Report', { exact: true })).toBeVisible();
-	await page.getByTestId('regenerate-button').click();
-	await expect(page.getByTestId('regenerate-error')).toContainText(
-		/regeneration backend unavailable/
-	);
-	// Page is still alive.
-	await expect(page.getByText('Generated Report', { exact: true })).toBeVisible();
+	await expect(page.getByTestId('regenerate-button')).toHaveCount(0);
+	expect(state.regenerateCalled).toBe(false);
 });
