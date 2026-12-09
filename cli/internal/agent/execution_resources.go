@@ -128,6 +128,14 @@ type executionCleanupRunner interface {
 	Cleanup(ctx context.Context) (ExecutionCleanupSummary, error)
 }
 
+// inodePressureCleanupRunner is implemented by the cleanup manager. Preflight
+// uses it when a root is over the inode high-water mark so the pass can
+// reclaim stale DDx scratch on a shorter age without lowering the ordinary
+// age for every other cleanup.
+type inodePressureCleanupRunner interface {
+	CleanupUnderInodePressure(ctx context.Context) (ExecutionCleanupSummary, error)
+}
+
 // ExecutionResourceChecker validates DDx execution roots before claim or
 // worktree creation. It is safe for tests to override RootProbe and
 // CleanupRunner to simulate low-space or cleanup-recovery scenarios.
@@ -193,7 +201,7 @@ func (p *ExecutionResourcePreflight) Check(ctx context.Context) (ExecutionResour
 	result.BeforeRootChecks = append([]ExecutionResourceRootCheck(nil), checks...)
 
 	if p.CleanupRunner != nil {
-		summary, cleanupErr := p.CleanupRunner.Cleanup(ctx)
+		summary, cleanupErr := p.cleanupForInodePressure(ctx, checks)
 		result.CleanupSummary = summary
 		if cleanupErr != nil {
 			if detail != "" {
@@ -360,6 +368,37 @@ func (p *ExecutionResourcePreflight) checkRoot(root string) (ExecutionResourceRo
 		return check, fmt.Errorf("resource preflight: %s: %s", root, msg)
 	}
 	return check, nil
+}
+
+// cleanupForInodePressure runs the shorter-age DDx scratch pass when any
+// checked root is below the inode high-water mark (soft floor) or the hard
+// inode minimum. Byte-only pressure keeps the ordinary cleanup age.
+func (p *ExecutionResourcePreflight) cleanupForInodePressure(ctx context.Context, checks []ExecutionResourceRootCheck) (ExecutionCleanupSummary, error) {
+	if p.inodeHighWater(checks) {
+		if runner, ok := p.CleanupRunner.(inodePressureCleanupRunner); ok {
+			return runner.CleanupUnderInodePressure(ctx)
+		}
+	}
+	return p.CleanupRunner.Cleanup(ctx)
+}
+
+// inodeHighWater reports whether free inodes on any root are below the soft
+// high-water mark or the hard minimum. A zero inode reading is an absent
+// probe, not pressure.
+func (p *ExecutionResourcePreflight) inodeHighWater(checks []ExecutionResourceRootCheck) bool {
+	for _, check := range checks {
+		free := check.InodesFree
+		if free == 0 {
+			continue
+		}
+		if soft := p.softMinFreeInodes(); soft > 0 && free < soft {
+			return true
+		}
+		if hard := p.hardMinFreeInodes(); hard > 0 && free < hard {
+			return true
+		}
+	}
+	return false
 }
 
 // inodeSoftPressure reports whether free inodes are below the soft cleanup

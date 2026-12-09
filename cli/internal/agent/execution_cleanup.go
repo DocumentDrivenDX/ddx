@@ -22,7 +22,24 @@ import (
 const ExecutionCleanupMetadataFileName = "cleanup.json"
 
 const defaultExecutionCleanupScratchMinAge = 6 * time.Hour
+
+// defaultExecutionCleanupPressureScratchMinAge is the age gate used only
+// while a temp root is over the inode high-water mark. It is shorter than
+// the ordinary scratch age so stale DDx-owned prefixes can be reclaimed
+// before a worker claims work it cannot run. Live and recent scratch still
+// has to be older than this gate.
+const defaultExecutionCleanupPressureScratchMinAge = 2 * time.Minute
+
 const defaultEvidenceRetainDays = 90
+
+// executionCleanupPressureScratchPrefixes are the only names eligible for
+// the shorter inode-pressure age. Other DDx scratch keeps the ordinary age
+// even while inodes are scarce.
+var executionCleanupPressureScratchPrefixes = []string{
+	"ddx-home-",
+	"ddx-fixture-bin-",
+	"ddx-provider-shim-",
+}
 
 var defaultExecutionCleanupScratchPrefixes = []string{
 	"ddx-test-",
@@ -286,11 +303,16 @@ func DefaultExecutionCleanupLiveness(meta ExecutionCleanupMetadata, runState *Ru
 // ExecutionCleanupManager owns conservative reclamation of DDx temp execution
 // resources for one project.
 type ExecutionCleanupManager struct {
-	ProjectRoot           string
-	TempRoot              string
-	ScratchRoots          []string
-	ScratchPrefixes       []string
-	ScratchMinAge         time.Duration
+	ProjectRoot     string
+	TempRoot        string
+	ScratchRoots    []string
+	ScratchPrefixes []string
+	ScratchMinAge   time.Duration
+	// PressureScratchMinAge overrides the inode-pressure age gate. Zero
+	// uses defaultExecutionCleanupPressureScratchMinAge.
+	PressureScratchMinAge time.Duration
+	// inodePressure is set for the duration of CleanupUnderInodePressure.
+	inodePressure         bool
 	GitOps                GitOps
 	DryRun                bool
 	Now                   func() time.Time
@@ -328,6 +350,20 @@ func executionCleanupRetainDays(projectRoot string) int {
 		}
 	}
 	return defaultEvidenceRetainDays
+}
+
+// CleanupUnderInodePressure runs Cleanup with the shorter age gate for
+// inode-pressure scratch prefixes. Registered worktrees and scratch younger
+// than that gate are preserved. The flag is cleared before return so a later
+// ordinary Cleanup keeps the normal age.
+func (m *ExecutionCleanupManager) CleanupUnderInodePressure(ctx context.Context) (ExecutionCleanupSummary, error) {
+	if m == nil {
+		return ExecutionCleanupSummary{}, errors.New("execution cleanup: nil manager")
+	}
+	prev := m.inodePressure
+	m.inodePressure = true
+	defer func() { m.inodePressure = prev }()
+	return m.Cleanup(ctx)
 }
 
 // Cleanup scans the configured DDx temp worktree root, consults the project
@@ -862,14 +898,27 @@ func (m *ExecutionCleanupManager) cleanupScratchRoots(ctx context.Context, summa
 			// while measureTree walks them. Unregistered fresh scratch still
 			// respects minAge so live tests are not reaped mid-run. Dead
 			// scratch-owner markers already proved the producer is gone.
+			// Inode-pressure mode does not take that immediate path: a
+			// registered worktree stays, and only the pressure prefixes use
+			// the shorter age.
 			_, isRegistered := registered[canonicalRegisteredWorktreePath(path)]
+			if m.inodePressure && isRegistered {
+				summary.PreservedActiveScratchDirs++
+				summary.Observations = append(summary.Observations, ExecutionCleanupObservation{
+					Path:    path,
+					Class:   "preserved_registered_worktree",
+					Message: "registered worktree preserved under inode pressure",
+				})
+				continue
+			}
 			if !isRegistered && !deadScratchOwner {
-				if age := now.Sub(info.ModTime()); age < minAge {
+				gate := m.scratchAgeGate(entry.Name(), minAge)
+				if age := now.Sub(info.ModTime()); age < gate {
 					summary.PreservedActiveScratchDirs++
 					summary.Observations = append(summary.Observations, ExecutionCleanupObservation{
 						Path:    path,
 						Class:   "preserved_active_scratch_dir",
-						Message: fmt.Sprintf("fresh scratch dir age=%s min_age=%s", age.Round(time.Second), minAge),
+						Message: fmt.Sprintf("fresh scratch dir age=%s min_age=%s", age.Round(time.Second), gate),
 					})
 					continue
 				}
@@ -1094,6 +1143,27 @@ func (m *ExecutionCleanupManager) scratchMinAge() time.Duration {
 		return m.ScratchMinAge
 	}
 	return defaultExecutionCleanupScratchMinAge
+}
+
+// scratchAgeGate returns the age a scratch directory must exceed before
+// reclamation. Inode-pressure mode shortens the gate only for the pressure
+// prefixes; every other name keeps the ordinary age.
+func (m *ExecutionCleanupManager) scratchAgeGate(name string, normal time.Duration) time.Duration {
+	if m == nil || !m.inodePressure || !hasAnyPrefix(name, executionCleanupPressureScratchPrefixes) {
+		return normal
+	}
+	pressure := m.pressureScratchMinAge()
+	if pressure < normal {
+		return pressure
+	}
+	return normal
+}
+
+func (m *ExecutionCleanupManager) pressureScratchMinAge() time.Duration {
+	if m != nil && m.PressureScratchMinAge > 0 {
+		return m.PressureScratchMinAge
+	}
+	return defaultExecutionCleanupPressureScratchMinAge
 }
 
 func (m *ExecutionCleanupManager) trustedScratchRootReason(root string) string {
