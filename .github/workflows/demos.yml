@@ -53,23 +53,35 @@ jobs:
         env:
           GIT_TEMPLATE_DIR: ""
         run: |
+          # shellcheck disable=SC1091
+          source scripts/demos/cast-guard.sh
           mkdir -p demos
-          # Record mechanical demos (01-05) — no agent required
+          # Record mechanical demos (01-05) — no agent required.
+          # record_cast retries a near-empty cast instead of keeping a
+          # recording that exits before its own sleeps finish.
           for script in scripts/demos/0[1-5]*.sh; do
             name=$(basename "$script" .sh)
-            echo "Recording $name..."
-            asciinema rec --cols 80 --rows 24 --command "bash $script" "demos/${name}.cast" || true
+            record_cast 80 24 "$script" "demos/${name}.cast"
           done
           # 07-quickstart records at 100x30
-          echo "Recording 07-quickstart..."
-          asciinema rec --cols 100 --rows 30 --command "bash scripts/demos/07-quickstart.sh" "demos/07-quickstart.cast" || true
+          record_cast 100 30 scripts/demos/07-quickstart.sh demos/07-quickstart.cast
           # 06-full-journey requires agent access — skip in standard CI
           echo "Skipping 06-full-journey (requires agent access)."
 
       - name: Render GIFs
         run: |
+          # shellcheck disable=SC1091
+          source scripts/demos/cast-guard.sh
           for cast in demos/*.cast; do
-            agg "$cast" "${cast%.cast}.gif"
+            [ -e "$cast" ] || continue
+            if cast_is_usable "$cast"; then
+              agg "$cast" "${cast%.cast}.gif"
+            else
+              echo "::warning title=unusable demo cast::skipping ${cast}; output is below ${CAST_MIN_OUTPUT_BYTES} bytes"
+              {
+                echo "Skipped \`${cast}\`: output below ${CAST_MIN_OUTPUT_BYTES} bytes, so agg was not run."
+              } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            fi
           done
 
       - name: Check for changes vs repo
