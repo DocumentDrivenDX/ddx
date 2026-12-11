@@ -140,7 +140,10 @@ func launchRealOrphanHarnessWithEnv(t *testing.T, worktree, script string, extra
 	childPath := filepath.Join(childDir, "claude")
 	require.NoError(t, os.Symlink("/bin/sh", childPath))
 
-	cmd := exec.Command(childPath, "-c", script)
+	// bash and dash replace the shell with a lone simple command, so
+	// `claude -c /bin/sleep 600` becomes `/bin/sleep` and no longer looks
+	// like a harness. A trailing wait keeps argv0 as the fixture binary.
+	cmd := exec.Command(childPath, "-c", script+"; wait")
 	cmd.Dir = worktree
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Env = os.Environ()
