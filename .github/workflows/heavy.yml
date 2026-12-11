@@ -112,7 +112,8 @@ jobs:
 
   frontend-e2e:
     name: Frontend Playwright E2E
-    runs-on: ubuntu-latest
+    # ubuntu-latest is 26.04. Playwright 1.59 cannot install Chromium there.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@v4

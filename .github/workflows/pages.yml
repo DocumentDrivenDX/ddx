@@ -20,7 +20,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # ubuntu-latest is 26.04. Playwright 1.59 cannot install Chromium there.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     if: >-
       github.event_name == 'workflow_dispatch' ||
