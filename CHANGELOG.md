@@ -4,6 +4,30 @@ All notable changes to DDx are documented in this file.
 
 ## [Unreleased]
 
+### Fixed: demo recordings that exit before they produce frames
+
+`scripts/demos/cast-guard.sh` retries an asciinema cast whose output events total under 64 bytes. The render step skips a cast that stays under that floor instead of failing the whole demos workflow.
+
+### Fixed: scratch cleanup when free inodes are scarce
+
+Before a claim, a temp root under the inode high-water mark reclaims `ddx-home-*`, `ddx-fixture-bin-*`, and `ddx-provider-shim-*` directories older than two minutes. Other scratch and registered worktrees keep the six-hour age. If the hard inode minimum is still not free, the worker reports `resource_exhausted` and does not claim.
+
+### Fixed: a preserved land whose merge does not build
+
+A dangling-success merge runs `go build` on the Go packages changed between the base and the result. A build failure drops the merge tip, records `post_land_build`, and does not close the bead.
+
+### Fixed: leftover worktree processes whose cwd cannot be read
+
+On Linux, execution cleanup attributes a process to a worktree from an open file under that worktree when cwd-based attribution is empty.
+
+### Fixed: package timing headroom
+
+`cli/tools/test-timing` reports package elapsed time and can exit non-zero when a package exceeds its timeout headroom. CI checks `internal/agent` against a 600-second timeout and 20% headroom.
+
+### Fixed: docs that advertised `ddx mcp` commands
+
+Docs and the command-doc lint no longer tell operators to run `ddx mcp list` or `ddx mcp install`.
+
 ### Added: `ddx artifact check-in` / `check-out` for external-tool artifacts
 
 The HELIX artifact schema defines `authoring.home: external-tool` with a
