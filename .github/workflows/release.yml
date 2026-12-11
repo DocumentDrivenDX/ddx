@@ -146,7 +146,9 @@ jobs:
   test:
     name: Test Release
     needs: [prepare, frontend]
-    runs-on: ubuntu-latest
+    # ubuntu-latest is 26.04, where the provider-child race tests fail.
+    # The last green release test job ran on the 24.04 image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
     - uses: actions/checkout@v4
