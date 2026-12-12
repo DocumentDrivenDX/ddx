@@ -226,7 +226,9 @@ Personas provide:
 Examples:
   ddx persona --list              # List available personas
   ddx persona --show reviewer     # Show persona details
-  ddx persona --bind strict-reviewer --role code-reviewer`,
+  ddx persona --bind strict-reviewer --role code-reviewer
+
+` + backupHelp,
 		RunE: f.runPersona,
 	}
 

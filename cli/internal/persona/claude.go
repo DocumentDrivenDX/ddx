@@ -3,9 +3,12 @@ package persona
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/DocumentDrivenDX/ddx/internal/safewrite"
 )
 
 // ClaudeInjectorImpl implements the ClaudeInjector interface
@@ -46,7 +49,7 @@ func (c *ClaudeInjectorImpl) InjectPersona(persona *Persona, role string) error 
 	return c.InjectMultiple(existingPersonas)
 }
 
-// InjectMultiple injects multiple personas into CLAUDE.md
+// InjectMultiple replaces the personas in CLAUDE.md, in one write
 func (c *ClaudeInjectorImpl) InjectMultiple(personas map[string]*Persona) error {
 	if personas == nil {
 		return NewPersonaError(ErrorValidation, "personas map cannot be nil", nil)
@@ -63,6 +66,12 @@ func (c *ClaudeInjectorImpl) InjectMultiple(personas map[string]*Persona) error 
 				fmt.Sprintf("persona content for role '%s' cannot be empty", role), nil)
 		}
 	}
+
+	files, err := lockFiles(filepath.Dir(c.claudeFilePath))
+	if err != nil {
+		return err
+	}
+	defer files.Close()
 
 	// Read existing content or create default if file doesn't exist
 	var content string
@@ -82,18 +91,23 @@ func (c *ClaudeInjectorImpl) InjectMultiple(personas map[string]*Persona) error 
 
 	// If no personas to inject, just save and return
 	if len(personas) == 0 {
-		return c.saveClaudeFile(content)
+		return c.saveClaudeFile(files, content)
 	}
 
 	// Add personas section
 	personasSection := c.buildPersonasSection(personas)
-	content = content + "\n\n" + personasSection
+	content = strings.TrimRight(content, " \t\n") + "\n\n" + personasSection
 
-	return c.saveClaudeFile(content)
+	return c.saveClaudeFile(files, content)
 }
 
 // RemovePersonas removes all personas from CLAUDE.md
 func (c *ClaudeInjectorImpl) RemovePersonas() error {
+	files, err := lockFiles(filepath.Dir(c.claudeFilePath))
+	if err != nil {
+		return err
+	}
+	defer files.Close()
 	if !fileExists(c.claudeFilePath) {
 		return nil // Nothing to remove
 	}
@@ -107,7 +121,7 @@ func (c *ClaudeInjectorImpl) RemovePersonas() error {
 	// Remove personas section
 	cleanContent := c.removePersonasSection(string(content))
 
-	return c.saveClaudeFile(cleanContent)
+	return c.saveClaudeFile(files, cleanContent)
 }
 
 // GetLoadedPersonas returns the currently loaded personas as role->persona map
@@ -258,7 +272,7 @@ func formatRoleDisplay(role string) string {
 }
 
 // saveClaudeFile saves content to the CLAUDE.md file
-func (c *ClaudeInjectorImpl) saveClaudeFile(content string) error {
+func (c *ClaudeInjectorImpl) saveClaudeFile(files *safewrite.Writer, content string) error {
 	// Clean up trailing whitespace but preserve structure
 	lines := strings.Split(content, "\n")
 	for i, line := range lines {
@@ -272,7 +286,7 @@ func (c *ClaudeInjectorImpl) saveClaudeFile(content string) error {
 
 	cleanContent := strings.Join(lines, "\n")
 
-	if err := os.WriteFile(c.claudeFilePath, []byte(cleanContent), 0644); err != nil {
+	if err := files.Write([]safewrite.File{{Path: c.claudeFilePath, Data: []byte(cleanContent)}}); err != nil {
 		return NewPersonaError(ErrorFileOperation,
 			fmt.Sprintf("failed to write CLAUDE.md file %s", c.claudeFilePath), err)
 	}

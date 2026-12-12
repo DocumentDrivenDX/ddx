@@ -542,6 +542,13 @@ foundPersona:
 		configPath = filepath.Join(workingDir, ".ddx/config.yaml")
 	}
 
+	// Lock before reading the settings that will be changed.
+	w, err := NewCommandFactory(workingDir).lockSettings(false)
+	if err != nil {
+		return err
+	}
+	defer w.Close()
+
 	// Read current config as raw YAML node to preserve structure
 	data, err := os.ReadFile(configPath)
 	if err != nil {
@@ -564,7 +571,7 @@ foundPersona:
 		return fmt.Errorf("failed to marshal config: %w", err)
 	}
 
-	if err := os.WriteFile(configPath, newData, 0644); err != nil {
+	if err := saveSettings(w, configPath, newData); err != nil {
 		return fmt.Errorf("failed to write config file %s: %w", configPath, err)
 	}
 
@@ -725,22 +732,15 @@ func personaLoad(workingDir string, personas ...string) ([]string, error) {
 
 	if len(loadedPersonas) > 0 {
 		injector := persona.NewClaudeInjectorWithPath(claudePath)
-		if err := injector.RemovePersonas(); err != nil {
-			return nil, err
-		}
-		switch {
-		case specificPersona != nil:
+		if specificPersona != nil {
 			role := specificPersona.Name
 			if len(specificPersona.Roles) > 0 && strings.TrimSpace(specificPersona.Roles[0]) != "" {
 				role = specificPersona.Roles[0]
 			}
-			if err := injector.InjectPersona(specificPersona, role); err != nil {
-				return nil, err
-			}
-		case len(boundPersonas) > 0:
-			if err := injector.InjectMultiple(boundPersonas); err != nil {
-				return nil, err
-			}
+			boundPersonas = map[string]*persona.Persona{role: specificPersona}
+		}
+		if err := injector.InjectMultiple(boundPersonas); err != nil {
+			return nil, err
 		}
 	}
 

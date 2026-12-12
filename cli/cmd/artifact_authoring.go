@@ -12,6 +12,7 @@ import (
 
 	"github.com/DocumentDrivenDX/ddx/internal/docconvert"
 	"github.com/DocumentDrivenDX/ddx/internal/docgraph"
+	"github.com/DocumentDrivenDX/ddx/internal/safewrite"
 	"github.com/spf13/cobra"
 )
 
@@ -44,7 +45,9 @@ The frontmatter is preserved; only the body and the authoring state change.
 ddx.authoring.origin remains the write surface: edits go to the tool, not to
 the Markdown.
 
-Supported export formats: ` + strings.Join(docconvert.SupportedExtensions(), ", ") + `.`,
+Supported export formats: ` + strings.Join(docconvert.SupportedExtensions(), ", ") + `.
+
+` + backupHelp,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return f.runArtifactCheckIn(cmd, strings.TrimSpace(args[0]))
@@ -63,7 +66,9 @@ func (f *CommandFactory) newArtifactCheckOutCommand() *cobra.Command {
 Checking out marks the body as not dependable while the document is edited in
 the tool at ddx.authoring.origin. It never deletes content the repository
 already has: the body and ddx.authoring.export from the previous check-in stay
-in place as the last known copy until the next check-in replaces them.`,
+in place as the last known copy until the next check-in replaces them.
+
+` + backupHelp,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return f.runArtifactCheckOut(cmd, strings.TrimSpace(args[0]))
@@ -74,6 +79,16 @@ in place as the last known copy until the next check-in replaces them.`,
 }
 
 func (f *CommandFactory) runArtifactCheckIn(cmd *cobra.Command, artifactID string) error {
+	// Lock before reading the document that will be rewritten.
+	w, err := safewrite.New(f.docRoot())
+	if err != nil {
+		return err
+	}
+	w.Notice = cmd.ErrOrStderr()
+	if err := w.Lock(); err != nil {
+		return err
+	}
+	defer w.Close()
 	artifact, err := f.loadExternalToolArtifact(artifactID)
 	if err != nil {
 		return err
@@ -111,7 +126,7 @@ func (f *CommandFactory) runArtifactCheckIn(cmd *cobra.Command, artifactID strin
 	}); err != nil {
 		return err
 	}
-	if err := artifact.write(body); err != nil {
+	if err := artifact.write(w, body); err != nil {
 		return err
 	}
 
@@ -132,6 +147,16 @@ func (f *CommandFactory) runArtifactCheckIn(cmd *cobra.Command, artifactID strin
 }
 
 func (f *CommandFactory) runArtifactCheckOut(cmd *cobra.Command, artifactID string) error {
+	// Lock before reading the document that will be rewritten.
+	w, err := safewrite.New(f.docRoot())
+	if err != nil {
+		return err
+	}
+	w.Notice = cmd.ErrOrStderr()
+	if err := w.Lock(); err != nil {
+		return err
+	}
+	defer w.Close()
 	artifact, err := f.loadExternalToolArtifact(artifactID)
 	if err != nil {
 		return err
@@ -144,7 +169,7 @@ func (f *CommandFactory) runArtifactCheckOut(cmd *cobra.Command, artifactID stri
 	}
 	// The body is written back unchanged: a checkout leaves the previous
 	// check-in in place as the last known copy.
-	if err := artifact.write(artifact.Body); err != nil {
+	if err := artifact.write(w, artifact.Body); err != nil {
 		return err
 	}
 
@@ -215,13 +240,13 @@ func (a *externalToolArtifact) resolve(relative string) (string, error) {
 }
 
 // write re-encodes the frontmatter and writes it back with the given body.
-func (a *externalToolArtifact) write(body string) error {
+func (a *externalToolArtifact) write(w *safewrite.Writer, body string) error {
 	frontmatterText, err := docgraph.EncodeFrontmatter(a.Frontmatter.Raw)
 	if err != nil {
 		return err
 	}
 	updated := "---\n" + frontmatterText + "\n---\n" + body
-	return os.WriteFile(a.AbsPath, []byte(updated), 0644)
+	return w.Write([]safewrite.File{{Path: a.AbsPath, Data: []byte(updated)}})
 }
 
 // loadExternalToolArtifact finds the artifact by its ddx.id and rejects

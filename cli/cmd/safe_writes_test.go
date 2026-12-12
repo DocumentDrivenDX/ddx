@@ -411,6 +411,92 @@ func TestConfigSet_TwoAtOnceKeepBoth(t *testing.T) {
 	}
 }
 
+func TestPersonaBind_TwoAtOnceKeepBothAndBackUp(t *testing.T) {
+	isolateHome(t)
+	te := NewTestEnvironment(t)
+	writeString(t, filepath.Join(te.Dir, ".ddx", "personas", "mine.md"), "---\nname: mine\n---\n")
+	path := filepath.Join(te.Dir, ".ddx", "config.yaml")
+	const old = "version: \"1.0\"\nlibrary:\n  path: lib\n  repository: {url: https://example.com/l, branch: main}\n"
+	writeString(t, path, old)
+	done := make(chan error, 10)
+	for i := range cap(done) {
+		go func() { done <- personaBind(te.Dir, fmt.Sprintf("role-%d", i), "mine") }()
+	}
+	for range cap(done) {
+		require.NoError(t, <-done)
+	}
+	cfg, err := config.LoadWithWorkingDir(te.Dir)
+	require.NoError(t, err)
+	assert.Len(t, cfg.PersonaBindings, cap(done))
+	saved := backupsOf(t, path)
+	assert.Len(t, saved, cap(done))
+	assert.Contains(t, saved, old)
+}
+
+func TestPersonaCommands_BackUpWhatTheyReplace(t *testing.T) {
+	const old = "---\nname: mine\nroles: [reviewer]\ndescription: d\n---\nold text\n"
+	for _, tt := range []struct {
+		file, want string
+		args       []string
+	}{
+		{".ddx/personas/mine.md", "new text", []string{"persona", "edit", "mine", "--body", "body.md"}},
+		{".ddx/personas/mine.md", "", []string{"persona", "delete", "mine"}},
+		{"CLAUDE.md", "### Reviewer: mine", []string{"persona", "load", "mine"}},
+	} {
+		t.Run(tt.args[1], func(t *testing.T) {
+			isolateHome(t)
+			te := NewTestEnvironment(t)
+			t.Chdir(te.Dir)
+			te.CreateDefaultConfig()
+			writeString(t, "body.md", strings.Replace(old, "old", "new", 1))
+			writeString(t, ".ddx/personas/mine.md", old)
+			writeString(t, "CLAUDE.md", "# Guide\n")
+			path := filepath.Join(te.Dir, tt.file)
+			before := readString(t, path)
+			output, err := te.RunCommand(tt.args...)
+			require.NoError(t, err, output)
+			if tt.want == "" {
+				assert.NoFileExists(t, path)
+			} else {
+				assert.Contains(t, readString(t, path), tt.want)
+			}
+			assert.Equal(t, []string{before}, backupsOf(t, path), "one write, one backup")
+		})
+	}
+}
+
+// TestPersonaNewAndFork_SameNameAtOnce: one run makes the file, the others
+// must see it and stop.
+func TestPersonaNewAndFork_SameNameAtOnce(t *testing.T) {
+	for name, create := range map[string]func(dir string) error{
+		"new":  func(dir string) error { _, err := personaNew(dir, "twin", ""); return err },
+		"fork": func(dir string) error { _, err := personaFork(dir, "shared", "twin"); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolateHome(t)
+			te := NewTestEnvironment(t)
+			te.CreateDefaultConfig()
+			cfg, err := config.LoadWithWorkingDir(te.Dir)
+			require.NoError(t, err)
+			writeString(t, filepath.Join(te.Dir, cfg.Library.Path, "personas", "shared.md"), "---\nname: shared\nroles: [a]\ndescription: d\n---\ntext\n")
+			done := make(chan error, 10)
+			for range cap(done) {
+				go func() { done <- create(te.Dir) }()
+			}
+			made := 0
+			for range cap(done) {
+				if err := <-done; err == nil {
+					made++
+				} else {
+					assert.ErrorContains(t, err, "already exists")
+				}
+			}
+			assert.Equal(t, 1, made)
+			assert.Empty(t, backupsOf(t, filepath.Join(te.Dir, ".ddx", "personas", "twin.md")))
+		})
+	}
+}
+
 // TestConfigSet_WritesNothingInGit saves settings of a project whose state
 // folder is outside the checkout and does not exist yet.
 func TestConfigSet_WritesNothingInGit(t *testing.T) {
@@ -583,9 +669,9 @@ func TestInitForce_KeepsOtherSettings(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// TestInitStampAndMigrate_UnderAFileSizeLimit runs the real program with a limit that
+// TestDocumentCommands_UnderAFileSizeLimit runs the real program with a limit that
 // the new file exceeds. The original must stay whole.
-func TestInitStampAndMigrate_UnderAFileSizeLimit(t *testing.T) {
+func TestDocumentCommands_UnderAFileSizeLimit(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no file size limit")
 	}
@@ -597,6 +683,7 @@ func TestInitStampAndMigrate_UnderAFileSizeLimit(t *testing.T) {
 		{"init", ".gitignore", big, "init"},
 		{"stamp", "docs/prd.md", "---\nddx:\n  id: helix.prd\n---\n" + big, "doc stamp docs/prd.md"},
 		{"migrate", "docs/prd.md", fmt.Sprintf("%-2048s", "---\ndun:\n id: helix.prd\n---\n"+big), "doc migrate"}, // the new indent adds a byte
+		{"check-out", "docs/deck.md", fmt.Sprintf("%.2048s", "---\nddx:\n  id: deck\n  authoring:\n    home: external-tool\n    state: checked-in\n---\n"+big+big), "artifact check-out deck"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

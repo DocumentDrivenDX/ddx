@@ -192,7 +192,7 @@ Desired behavior:
    - Cleanup must use `os.Lstat` and must not follow symlinked plugin roots into
      a developer checkout
 
-5d. **Safe Writes (`ddx init`, `ddx update`, `ddx plugin install`, `ddx doc stamp`, `ddx doc migrate`, `ddx config`)**
+5d. **Safe Writes (`ddx init`, `ddx update`, `ddx plugin install`, `ddx doc stamp`, `ddx doc migrate`, `ddx artifact check-in`, `ddx artifact check-out`, `ddx persona`, `ddx config`)**
    - One writer (`cli/internal/safewrite`) changes every file, with and without
      `--global`. It never asks git, never stops because of git, and never commits
    - It protects against an ordinary user's mistakes, two ddx commands at once, and
@@ -237,11 +237,15 @@ Desired behavior:
      `~/.local/share/ddx/backups/`). Only the user can read them, and they stay until
      the user deletes them. The command prints the folder when the first copy is
      done, so also when it fails later
-   - One lock serves every ddx command of a user that is listed above:
-     `~/.local/share/ddx/write.lock`, also when `XDG_DATA_HOME` is set. It must be a
-     regular file, never a link. A run waits up to 30 seconds
-   - The exception is the server (`ddx server`): its plugin and document actions do not take the
-     lock. Until the server is removed, do not use them while a ddx command runs
+   - One lock serves every ddx command of a user that changes project or settings
+     files: `~/.local/share/ddx/write.lock`, also when `XDG_DATA_HOME` is set. It must
+     be a regular file, never a link. A run waits up to 30 seconds
+   - The exception is the server (`ddx server`): its plugin, document and role binding
+     actions do not take the lock. Until the server is removed, do not use them while a
+     ddx command runs. `ddx artifact regenerate` does not take it either and goes too
+   - `ddx persona edit` without `--body` opens the file itself in the editor. What the
+     editor saves is not backed up and does not take the lock
+   - `ddx persona load` stops with an error when `CLAUDE.md` is a link
    - Refuses a backup folder or lock inside `.git` or inside a folder that the
      command writes to, also in `--check`. The home folder itself can therefore not
      be a DDx project

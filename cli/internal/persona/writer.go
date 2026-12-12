@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/DocumentDrivenDX/ddx/internal/safewrite"
 	"gopkg.in/yaml.v3"
 )
 
@@ -28,6 +29,29 @@ func NewProjectPersonaWriter(workingDir string) *ProjectPersonaWriter {
 	return &ProjectPersonaWriter{workingDir: workingDir, loader: loader}
 }
 
+// lock returns a locked writer for the project's persona folder. Take it before
+// looking at the files there.
+func (w *ProjectPersonaWriter) lock() (*safewrite.Writer, error) {
+	// The state folder, and the personas in it, can be outside the project.
+	outside := w.loader.projectDir
+	if rel, err := filepath.Rel(w.workingDir, outside); err == nil && filepath.IsLocal(rel) {
+		outside = ""
+	}
+	return lockFiles(w.workingDir, outside)
+}
+
+func lockFiles(project string, derived ...string) (*safewrite.Writer, error) {
+	files, err := safewrite.New(project, derived...)
+	if err == nil {
+		files.Notice = os.Stderr
+		err = files.Lock()
+	}
+	if err != nil {
+		return nil, NewPersonaError(ErrorFileOperation, "failed to prepare the write", err)
+	}
+	return files, nil
+}
+
 // Create writes a new project-local persona. Fails if a project persona
 // with the same name already exists. A library persona with the same name
 // is allowed (the project file will override it).
@@ -38,12 +62,12 @@ func (w *ProjectPersonaWriter) Create(name string, body string) (*Persona, error
 	if err := validateName(name); err != nil {
 		return nil, err
 	}
-	dir := w.loader.projectDir
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, NewPersonaError(ErrorFileOperation,
-			fmt.Sprintf("failed to create project personas directory %s", dir), err)
+	files, err := w.lock()
+	if err != nil {
+		return nil, err
 	}
-	filePath := filepath.Join(dir, name+PersonaFileExtension)
+	defer files.Close()
+	filePath := filepath.Join(w.loader.projectDir, name+PersonaFileExtension)
 	if fileExists(filePath) {
 		return nil, NewPersonaError(ErrorAlreadyExists,
 			fmt.Sprintf("persona '%s' already exists at %s", name, filePath), nil)
@@ -52,7 +76,7 @@ func (w *ProjectPersonaWriter) Create(name string, body string) (*Persona, error
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filePath, []byte(normalized), 0o644); err != nil {
+	if err := files.Write([]safewrite.File{{Path: filePath, Data: []byte(normalized)}}); err != nil {
 		return nil, NewPersonaError(ErrorFileOperation,
 			fmt.Sprintf("failed to write persona %s", filePath), err)
 	}
@@ -69,6 +93,11 @@ func (w *ProjectPersonaWriter) Update(name string, body string) (*Persona, error
 	if err := validateName(name); err != nil {
 		return nil, err
 	}
+	files, err := w.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer files.Close()
 	filePath := filepath.Join(w.loader.projectDir, name+PersonaFileExtension)
 	if !fileExists(filePath) {
 		// If a library persona exists, advise the user to fork first.
@@ -84,7 +113,7 @@ func (w *ProjectPersonaWriter) Update(name string, body string) (*Persona, error
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filePath, []byte(normalized), 0o644); err != nil {
+	if err := files.Write([]safewrite.File{{Path: filePath, Data: []byte(normalized)}}); err != nil {
 		return nil, NewPersonaError(ErrorFileOperation,
 			fmt.Sprintf("failed to write persona %s", filePath), err)
 	}
@@ -100,6 +129,11 @@ func (w *ProjectPersonaWriter) Delete(name string) error {
 	if err := validateName(name); err != nil {
 		return err
 	}
+	files, err := w.lock()
+	if err != nil {
+		return err
+	}
+	defer files.Close()
 	filePath := filepath.Join(w.loader.projectDir, name+PersonaFileExtension)
 	if !fileExists(filePath) {
 		libraryPath := filepath.Join(w.loader.personasDir, name+PersonaFileExtension)
@@ -110,7 +144,7 @@ func (w *ProjectPersonaWriter) Delete(name string) error {
 		return NewPersonaError(ErrorPersonaNotFound,
 			fmt.Sprintf("project persona '%s' not found", name), nil)
 	}
-	if err := os.Remove(filePath); err != nil {
+	if err := files.Write([]safewrite.File{{Path: filePath, Remove: true}}); err != nil {
 		return NewPersonaError(ErrorFileOperation,
 			fmt.Sprintf("failed to delete persona %s", filePath), err)
 	}
@@ -146,16 +180,17 @@ func (w *ProjectPersonaWriter) Fork(libraryName, newName string) (*Persona, erro
 		// filename and is discoverable under the new name.
 		content = []byte(rewriteFrontmatterName(string(content), targetName))
 	}
-	if err := os.MkdirAll(w.loader.projectDir, 0o755); err != nil {
-		return nil, NewPersonaError(ErrorFileOperation,
-			fmt.Sprintf("failed to create project personas directory %s", w.loader.projectDir), err)
+	files, err := w.lock()
+	if err != nil {
+		return nil, err
 	}
+	defer files.Close()
 	targetPath := filepath.Join(w.loader.projectDir, targetName+PersonaFileExtension)
 	if fileExists(targetPath) {
 		return nil, NewPersonaError(ErrorAlreadyExists,
 			fmt.Sprintf("persona '%s' already exists at %s", targetName, targetPath), nil)
 	}
-	if err := os.WriteFile(targetPath, content, 0o644); err != nil {
+	if err := files.Write([]safewrite.File{{Path: targetPath, Data: content}}); err != nil {
 		return nil, NewPersonaError(ErrorFileOperation,
 			fmt.Sprintf("failed to write forked persona %s", targetPath), err)
 	}

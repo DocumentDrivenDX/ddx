@@ -62,7 +62,6 @@ func keepPersonaReachability() {
 	})
 	_ = injector.extractRolePersonaPairs("<!-- PERSONAS:START -->\n## Active Personas\n\n### Code Reviewer: strict-reviewer\n# Strict Reviewer\n\nKeep reviews concise.\n\nWhen responding, adopt the appropriate persona based on the task.\n<!-- PERSONAS:END -->")
 	_ = formatRoleDisplay("code-reviewer")
-	_ = injector.saveClaudeFile("# CLAUDE.md")
 	_ = injector.getExistingPersonas()
 	_ = formatRoleFromDisplay("Code Reviewer")
 
