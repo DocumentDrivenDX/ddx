@@ -253,7 +253,7 @@ byte accounting on every review and grading attempt.
     emits a terminal `review-manual-required` event, blocks the bead for
     operator review, and stops review retries. A new `result_rev` (fresh primary
     attempt after manual operator action) resets the counter. Iterations that do not
-    produce a `result_rev` (e.g. `--no-merge` runs, execution-failed
+    produce a `result_rev` (e.g. preserved iterations, execution-failed
     outcomes) do not consume the review-retry budget; the counter is
     scoped strictly to reviewer attempts against a committed result.
     This bounds the cost-bleed pattern observed in the filed bug (same

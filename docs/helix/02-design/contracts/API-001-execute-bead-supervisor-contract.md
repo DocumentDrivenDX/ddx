@@ -261,8 +261,7 @@ history-preserving flow.
 - future multi-machine coordination, if enabled elsewhere, is governed by
   SD-020; this supervisor observes landed or preserved state rather than
   performing remote coordination itself
-- preserve the iteration under a hidden ref when the result cannot be landed or
-  `--no-merge` semantics apply
+- preserve the iteration under a hidden ref when the result cannot be landed
 
 On push rejection (another coordinator landed first), the losing coordinator
 preserves the iteration under `refs/ddx/iterations/` and unclaims the bead

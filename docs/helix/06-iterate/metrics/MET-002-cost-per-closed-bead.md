@@ -33,11 +33,11 @@ lifecycle data; this metric layers cost attribution on top so a reader
 can see whether closing more beads is getting cheaper or more
 expensive per unit.
 
-## How it is observed
+## How it would be observed
 
-`source: external`. A weekly ingestion job (`ingest-cost-report`)
-reads the upstream billing export, joins it against the bead store
-(see FEAT-016), and writes one row per closed bead into the
+`source: external`. The proposed weekly ingestion job (`ingest-cost-report`)
+would read the upstream billing export, join it against the bead store
+(see FEAT-016), and write one row per closed bead into the
 `exec-runs` collection with:
 
 - `labels: ["artifact:MET-002"]`
@@ -93,4 +93,4 @@ lower-is-better. Lower means a smaller number is better.
 
 ## Command
 
-No observation is recorded for this definition, so there is no last-verified date. The intended command for wall time is `cd cli && go test ./...`. A goal or budget in the metric block is a historical target, not a verified result.
+The external ingestion job has no recorded observations. The implemented `ddx metrics cost` report attributes available session cost through FEAT-016.

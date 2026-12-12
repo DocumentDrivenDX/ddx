@@ -122,9 +122,6 @@ The web UI is built with SvelteKit and Bun:
 # Install dependencies and start dev server
 cd cli/internal/server/frontend && bun install && bun run dev
 
-# Generate GraphQL types from schema
-bun run houdini:generate
-
 # Run unit tests
 bun run test
 
