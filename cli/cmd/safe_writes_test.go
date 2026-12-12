@@ -497,6 +497,17 @@ func TestPersonaNewAndFork_SameNameAtOnce(t *testing.T) {
 	}
 }
 
+func TestDoctorPermissionCheck_LeavesUserFilesAlone(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writeString(t, "ddx-test-permissions", "mine")
+	assert.True(t, checkPermissions())
+	assert.Equal(t, "mine", readString(t, "ddx-test-permissions"))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "the check must clean up after itself")
+}
+
 // TestConfigSet_WritesNothingInGit saves settings of a project whose state
 // folder is outside the checkout and does not exist yet.
 func TestConfigSet_WritesNothingInGit(t *testing.T) {

@@ -149,6 +149,10 @@ folders and is checked by a file list and a build.
   `shared_helpers.go`; command registration and a version helper in
   `command_factory.go`; two checks in `doctor.go`; one helper used by `bead.go`. A trial
   compile without the command files found no other caller.
+- **Left without a caller, so delete:** the binding manager in
+  `internal/persona/binding.go`, and `SaveState` and `UninstallPackage` in
+  `internal/registry`. All three write files without the safe writer. Tests in `cmd` and
+  `registry` that prepare an install record with `SaveState` need another way.
 - **Stays until F:** `internal/agent`, because `bead`, `exec` and `ac` still use it.
 - **Stubs:** FEAT-002, 008, 010, 013, 020, 021, 026, 029; ADR-005, 006, 007, 021, 022,
   028, 029; SD-013, 019 to 022, 025; TD-029, 035, 038, 039, 040; API-001, 002; TP-002,
@@ -176,6 +180,8 @@ folders and is checked by a file list and a build.
   `bead ac-check`. The first two need `internal/agent/preclaim_ac_quality.go` (164 lines);
   move it beside `internal/bead/accheck`. They go in G, after those skills have changed.
   If the skills have already changed when F starts, delete them here and skip the move.
+- **Left without a caller, so delete:** `Install` and its helpers in
+  `internal/skills/install.go`.
 - **Keep:** `ddx doc history`, `ddx doc diff`, `ddx doc changed`, `ddx artifact check-in`
   and `check-out`.
 - **Watch:** `command_factory.go:11-13` and `processmetrics` import the agent package in
@@ -200,6 +206,9 @@ folders and is checked by a file list and a build.
   changed and that change is published.
 - **Folders:** `cli/internal/bead`, `cmd/bead*.go`, `internal/gitlock`, `lockmetrics`,
   `jsonl`, the lock linter.
+- **First move the file lock.** The safe writer uses it and stays. `lock_unix.go` and
+  `lock_windows.go`, and `TryLock` with `errLockHeld` from `append.go`, move from
+  `internal/jsonl` into `internal/safewrite` before `jsonl` is deleted.
 - **Callers to change:** the `init` template and `AGENTS.md` block, `doctor`, the
   `.gitattributes` rules `init` writes, `bead` settings and `DDX_BEAD_BACKEND`, the DDx
   skill and its mirrored copies, the tracker hooks and scripts, the schema step in CI,

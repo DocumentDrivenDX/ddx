@@ -762,13 +762,12 @@ func checkNetwork() bool {
 // checkPermissions verifies file system permissions
 func checkPermissions() bool {
 	// Check if we can create files in the current directory
-	tempFile := "ddx-test-permissions"
-	file, err := os.Create(tempFile)
+	file, err := os.CreateTemp(".", "ddx-test-permissions-*")
 	if err != nil {
 		return false
 	}
 	_ = file.Close()
-	_ = os.Remove(tempFile)
+	_ = os.Remove(file.Name())
 	return true
 }
 

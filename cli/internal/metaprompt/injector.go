@@ -8,25 +8,8 @@ import (
 	"strings"
 )
 
-// MetaPromptInjector manages meta-prompt injection into CLAUDE.md
-type MetaPromptInjector interface {
-	// InjectMetaPrompt injects a meta-prompt from library into CLAUDE.md
-	// promptPath is relative to the library prompts/ dir (e.g., "claude/system-prompts/focused.md")
-	InjectMetaPrompt(promptPath string) error
-
-	// RemoveMetaPrompt removes the meta-prompt section from CLAUDE.md
-	RemoveMetaPrompt() error
-
-	// IsInSync checks if CLAUDE.md prompt matches library version
-	// Returns true if in sync, false if out of sync or not found
-	IsInSync() (bool, error)
-
-	// GetCurrentMetaPrompt returns the currently injected prompt source path
-	// Returns source path or error if not found
-	GetCurrentMetaPrompt() (string, error)
-}
-
-// MetaPromptInjectorImpl implements MetaPromptInjector
+// MetaPromptInjectorImpl renders the meta-prompt into CLAUDE.md content and
+// compares it with the library. It writes nothing.
 type MetaPromptInjectorImpl struct {
 	claudeFilePath string // Path to CLAUDE.md (typically "CLAUDE.md")
 	libraryPath    string // Path to library root (typically ".ddx/plugins/ddx")
@@ -41,21 +24,12 @@ const (
 )
 
 // NewMetaPromptInjectorWithPaths creates an injector with custom paths
-func NewMetaPromptInjectorWithPaths(claudeFile, libraryPath, workingDir string) MetaPromptInjector {
+func NewMetaPromptInjectorWithPaths(claudeFile, libraryPath, workingDir string) *MetaPromptInjectorImpl {
 	return &MetaPromptInjectorImpl{
 		claudeFilePath: claudeFile,
 		libraryPath:    libraryPath,
 		workingDir:     workingDir,
 	}
-}
-
-// InjectMetaPrompt injects a meta-prompt from library into CLAUDE.md
-func (m *MetaPromptInjectorImpl) InjectMetaPrompt(promptPath string) error {
-	content, err := m.render(promptPath)
-	if err != nil {
-		return err
-	}
-	return m.saveCLAUDEFile(content)
 }
 
 // Render returns the content of claudeFile with the meta-prompt in it. It
@@ -112,24 +86,6 @@ func (m *MetaPromptInjectorImpl) render(promptPath string) (string, error) {
 	return claudeContent, nil
 }
 
-// RemoveMetaPrompt removes the meta-prompt section from CLAUDE.md
-func (m *MetaPromptInjectorImpl) RemoveMetaPrompt() error {
-	claudeFullPath := filepath.Join(m.workingDir, m.claudeFilePath)
-	if !fileExists(claudeFullPath) {
-		return nil // Nothing to remove
-	}
-
-	content, err := os.ReadFile(claudeFullPath)
-	if err != nil {
-		return fmt.Errorf("failed to read CLAUDE.md: %w", err)
-	}
-
-	// Remove meta-prompt section
-	cleanContent := m.removeMetaPromptSection(string(content))
-
-	return m.saveCLAUDEFile(cleanContent)
-}
-
 // IsInSync checks if CLAUDE.md prompt matches library version
 func (m *MetaPromptInjectorImpl) IsInSync() (bool, error) {
 	// 1. Read CLAUDE.md
@@ -166,26 +122,6 @@ func (m *MetaPromptInjectorImpl) IsInSync() (bool, error) {
 	libraryNorm := normalizeWhitespace(string(libraryContent))
 
 	return currentNorm == libraryNorm, nil
-}
-
-// GetCurrentMetaPrompt returns the currently injected prompt source path
-func (m *MetaPromptInjectorImpl) GetCurrentMetaPrompt() (string, error) {
-	claudeFullPath := filepath.Join(m.workingDir, m.claudeFilePath)
-	if !fileExists(claudeFullPath) {
-		return "", fmt.Errorf("CLAUDE.md not found")
-	}
-
-	claudeContent, err := os.ReadFile(claudeFullPath)
-	if err != nil {
-		return "", fmt.Errorf("failed to read CLAUDE.md: %w", err)
-	}
-
-	_, sourcePath, err := m.extractCurrentMetaPrompt(string(claudeContent))
-	if err != nil {
-		return "", err
-	}
-
-	return sourcePath, nil
 }
 
 // removeMetaPromptSection removes the meta-prompt section from content
@@ -268,15 +204,6 @@ func (m *MetaPromptInjectorImpl) extractCurrentMetaPrompt(content string) (strin
 	promptContent := strings.TrimSpace(section[contentStart:])
 
 	return promptContent, sourcePath, nil
-}
-
-// saveCLAUDEFile saves content to CLAUDE.md with proper formatting
-func (m *MetaPromptInjectorImpl) saveCLAUDEFile(content string) error {
-	claudeFullPath := filepath.Join(m.workingDir, m.claudeFilePath)
-	if err := os.WriteFile(claudeFullPath, []byte(cleanLines(content)), 0644); err != nil {
-		return fmt.Errorf("failed to write CLAUDE.md: %w", err)
-	}
-	return nil
 }
 
 func cleanLines(content string) string {

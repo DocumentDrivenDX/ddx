@@ -360,19 +360,17 @@ func modeModeMatrixMetaPromptSync(t *testing.T, kind modeKind) {
 	// for convention mode the plugins live in ddxDir which may be outside projectRoot.
 	// Pass the full ddxDir plugin path as libraryPath with workingDir set to "".
 	libraryPath := filepath.Join(cfg.ddxDir, "plugins", "ddx")
+	claudePath := filepath.Join(cfg.projectRoot, claudeFile)
 	injector := metaprompt.NewMetaPromptInjectorWithPaths(
-		filepath.Join(cfg.projectRoot, claudeFile),
+		claudePath,
 		libraryPath,
 		"", // workingDir: empty because libraryPath is already absolute
 	)
 
-	require.NoError(t, injector.InjectMetaPrompt(promptRel))
-
-	// CLAUDE.md must have been created in the project root.
-	claudePath := filepath.Join(cfg.projectRoot, claudeFile)
-	data, err := os.ReadFile(claudePath)
-	require.NoError(t, err, "CLAUDE.md must exist in project root for mode %s", kind)
-	assert.Contains(t, string(data), "Matrix prompt", "CLAUDE.md must contain the injected prompt for mode %s", kind)
+	content, err := metaprompt.Render(claudePath, libraryPath, "", promptRel)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(claudePath, []byte(content), 0o644))
+	assert.Contains(t, content, "Matrix prompt", "CLAUDE.md must contain the injected prompt for mode %s", kind)
 
 	// IsInSync must return true after injection.
 	inSync, err := injector.IsInSync()

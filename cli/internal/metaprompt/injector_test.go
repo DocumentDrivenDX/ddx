@@ -9,8 +9,8 @@ import (
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 )
 
-// TestInjectMetaPrompt tests meta-prompt injection
-func TestInjectMetaPrompt(t *testing.T) {
+// TestRender tests meta-prompt rendering
+func TestRender(t *testing.T) {
 	tests := []struct {
 		name          string
 		existingFile  string
@@ -100,15 +100,7 @@ func TestInjectMetaPrompt(t *testing.T) {
 				}
 			}
 
-			// Create injector
-			injector := NewMetaPromptInjectorWithPaths(
-				"CLAUDE.md",
-				filepath.Join(ddxroot.DirName, "plugins", "ddx"),
-				testDir,
-			)
-
-			// Test injection
-			err := injector.InjectMetaPrompt(tt.promptPath)
+			content, err := Render("CLAUDE.md", filepath.Join(ddxroot.DirName, "plugins", "ddx"), testDir, tt.promptPath)
 
 			// Check error expectation
 			if tt.expectError && err == nil {
@@ -120,22 +112,17 @@ func TestInjectMetaPrompt(t *testing.T) {
 
 			// Verify content if no error expected
 			if !tt.expectError && tt.expectContent != "" {
-				content, err := os.ReadFile(claudePath)
-				if err != nil {
-					t.Fatalf("Failed to read CLAUDE.md: %v", err)
-				}
-				if !strings.Contains(string(content), tt.expectContent) {
-					t.Errorf("Expected content to contain %q, got:\n%s", tt.expectContent, string(content))
+				if !strings.Contains(content, tt.expectContent) {
+					t.Errorf("Expected content to contain %q, got:\n%s", tt.expectContent, content)
 				}
 			}
 
 			// Verify markers are present when successful
 			if !tt.expectError {
-				content, _ := os.ReadFile(claudePath)
-				if !strings.Contains(string(content), MetaPromptStartMarker) {
+				if !strings.Contains(content, MetaPromptStartMarker) {
 					t.Errorf("Missing start marker in CLAUDE.md")
 				}
-				if !strings.Contains(string(content), MetaPromptEndMarker) {
+				if !strings.Contains(content, MetaPromptEndMarker) {
 					t.Errorf("Missing end marker in CLAUDE.md")
 				}
 			}
@@ -164,7 +151,7 @@ func TestIsInSync(t *testing.T) {
 
 		// Create injector and inject
 		injector := NewMetaPromptInjectorWithPaths("CLAUDE.md", filepath.Join(ddxroot.DirName, "plugins", "ddx"), testDir)
-		if err := injector.InjectMetaPrompt(promptPath); err != nil {
+		if err := writeRendered(testDir, promptPath); err != nil {
 			t.Fatalf("Failed to inject: %v", err)
 		}
 
@@ -196,7 +183,7 @@ func TestIsInSync(t *testing.T) {
 
 		// Inject old content
 		injector := NewMetaPromptInjectorWithPaths("CLAUDE.md", filepath.Join(ddxroot.DirName, "plugins", "ddx"), testDir)
-		if err := injector.InjectMetaPrompt(promptPath); err != nil {
+		if err := writeRendered(testDir, promptPath); err != nil {
 			t.Fatalf("Failed to inject: %v", err)
 		}
 
@@ -250,7 +237,7 @@ func TestIsInSync(t *testing.T) {
 
 		// Inject
 		injector := NewMetaPromptInjectorWithPaths("CLAUDE.md", filepath.Join(ddxroot.DirName, "plugins", "ddx"), testDir)
-		if err := injector.InjectMetaPrompt(promptPath); err != nil {
+		if err := writeRendered(testDir, promptPath); err != nil {
 			t.Fatalf("Failed to inject: %v", err)
 		}
 
@@ -291,166 +278,57 @@ func TestIsInSync(t *testing.T) {
 	})
 }
 
-// TestRemoveMetaPrompt tests meta-prompt removal
-func TestRemoveMetaPrompt(t *testing.T) {
+// TestRemoveMetaPromptSection tests meta-prompt removal
+func TestRemoveMetaPromptSection(t *testing.T) {
 	tests := []struct {
 		name          string
 		input         string
 		expectContent string
-		expectError   bool
 	}{
 		{
 			name:          "remove existing section",
 			input:         "Before\n<!-- DDX-META-PROMPT:START -->\nPrompt\n<!-- DDX-META-PROMPT:END -->\nAfter",
 			expectContent: "Before\n\nAfter",
-			expectError:   false,
 		},
 		{
 			name:          "no section to remove",
 			input:         "# CLAUDE.md\n\nNo meta-prompt here",
 			expectContent: "# CLAUDE.md\n\nNo meta-prompt here",
-			expectError:   false,
 		},
 		{
 			name:          "malformed section (no end marker)",
 			input:         "Content\n<!-- DDX-META-PROMPT:START -->\nNo end marker",
 			expectContent: "Content",
-			expectError:   false,
 		},
 		{
 			name:          "section at start",
 			input:         "<!-- DDX-META-PROMPT:START -->\nPrompt\n<!-- DDX-META-PROMPT:END -->\nAfter",
 			expectContent: "After",
-			expectError:   false,
 		},
 		{
 			name:          "section at end",
 			input:         "Before\n<!-- DDX-META-PROMPT:START -->\nPrompt\n<!-- DDX-META-PROMPT:END -->",
 			expectContent: "Before",
-			expectError:   false,
-		},
-		{
-			name:          "file doesn't exist",
-			input:         "",
-			expectContent: "",
-			expectError:   false,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Setup test directory
-			testDir := t.TempDir()
-			claudePath := filepath.Join(testDir, "CLAUDE.md")
-
-			// Create CLAUDE.md if input provided
-			if tt.input != "" {
-				if err := os.WriteFile(claudePath, []byte(tt.input), 0644); err != nil {
-					t.Fatalf("Failed to create CLAUDE.md: %v", err)
-				}
-			}
-
-			// Create injector
-			injector := NewMetaPromptInjectorWithPaths(
-				"CLAUDE.md",
-				filepath.Join(ddxroot.DirName, "plugins", "ddx"),
-				testDir,
-			)
-
-			// Test removal
-			err := injector.RemoveMetaPrompt()
-
-			// Check error expectation
-			if tt.expectError && err == nil {
-				t.Errorf("Expected error but got none")
-			}
-			if !tt.expectError && err != nil {
-				t.Errorf("Unexpected error: %v", err)
-			}
-
-			// Verify content
-			if tt.expectContent != "" || tt.input != "" {
-				if fileExists(claudePath) {
-					content, err := os.ReadFile(claudePath)
-					if err != nil {
-						t.Fatalf("Failed to read CLAUDE.md: %v", err)
-					}
-					if strings.TrimSpace(string(content)) != strings.TrimSpace(tt.expectContent) {
-						t.Errorf("Expected content:\n%s\n\nGot:\n%s", tt.expectContent, string(content))
-					}
-				} else if tt.expectContent != "" {
-					t.Errorf("Expected file to exist with content, but it doesn't")
-				}
+			got := (&MetaPromptInjectorImpl{}).removeMetaPromptSection(tt.input)
+			if got != tt.expectContent {
+				t.Errorf("Expected content:\n%s\n\nGot:\n%s", tt.expectContent, got)
 			}
 		})
 	}
 }
 
-// TestGetCurrentMetaPrompt tests getting current prompt source
-func TestGetCurrentMetaPrompt(t *testing.T) {
-	tests := []struct {
-		name          string
-		claudeContent string
-		expectPath    string
-		expectError   bool
-	}{
-		{
-			name:          "valid meta-prompt",
-			claudeContent: buildCLAUDEWithPrompt("Content", "claude/system-prompts/focused.md"),
-			expectPath:    "claude/system-prompts/focused.md",
-			expectError:   false,
-		},
-		{
-			name:          "no meta-prompt section",
-			claudeContent: "# CLAUDE.md\n\nNo prompt",
-			expectPath:    "",
-			expectError:   true,
-		},
-		{
-			name:          "file doesn't exist",
-			claudeContent: "",
-			expectPath:    "",
-			expectError:   true,
-		},
+// writeRendered saves what ddx init would write to CLAUDE.md.
+func writeRendered(dir, promptPath string) error {
+	content, err := Render("CLAUDE.md", filepath.Join(ddxroot.DirName, "plugins", "ddx"), dir, promptPath)
+	if err != nil {
+		return err
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Setup test directory
-			testDir := t.TempDir()
-			claudePath := filepath.Join(testDir, "CLAUDE.md")
-
-			// Create CLAUDE.md if content provided
-			if tt.claudeContent != "" {
-				if err := os.WriteFile(claudePath, []byte(tt.claudeContent), 0644); err != nil {
-					t.Fatalf("Failed to create CLAUDE.md: %v", err)
-				}
-			}
-
-			// Create injector
-			injector := NewMetaPromptInjectorWithPaths(
-				"CLAUDE.md",
-				filepath.Join(ddxroot.DirName, "plugins", "ddx"),
-				testDir,
-			)
-
-			// Test getting current prompt
-			path, err := injector.GetCurrentMetaPrompt()
-
-			// Check error expectation
-			if tt.expectError && err == nil {
-				t.Errorf("Expected error but got none")
-			}
-			if !tt.expectError && err != nil {
-				t.Errorf("Unexpected error: %v", err)
-			}
-
-			// Check path
-			if !tt.expectError && path != tt.expectPath {
-				t.Errorf("Expected path %q, got %q", tt.expectPath, path)
-			}
-		})
-	}
+	return os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte(content), 0o644)
 }
 
 // Helper function to build CLAUDE.md with meta-prompt section
