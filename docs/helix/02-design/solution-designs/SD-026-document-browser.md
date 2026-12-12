@@ -196,6 +196,14 @@ A project's records are its nodes, the edges that start at them, its issues, and
 its referenced images. A document node carries path, title, frontmatter, body,
 and stale state, so the page needs nothing else.
 
+**Keys** are (project, id), the same from one refresh to the next, and never hold
+a snapshot or generation; the generation is only the store's position. The node
+ids above are that pair written together. An edge's project is its source's and
+its id a hash of from, type, to, origin, and kind; an issue's id hashes kind,
+path, and target; an image's is its path. In Truss all three edge types are
+association edges, the only ones with a key, neighbour reads, history, and
+changes.
+
 Rules:
 
 - **Document ids.** For a duplicate `ddx.id`, the first path in sorted order
@@ -240,7 +248,7 @@ runs at a time; a second gets 409.
 ```go
 package graphstore
 
-type Key struct { Kind, ID string }       // "node", "edge", "issue", "asset"
+type Key struct { Project, Kind, ID string } // Kind: "node", "edge", "issue", "asset"
 type Record struct { Key Key; Value json.RawMessage }
 type Project struct { Name, Commit string; Dirty bool; ScannedAt time.Time; Records []Record }
 type Position string                      // opaque to the page
@@ -324,8 +332,9 @@ Targets, both projects, desktop Chromium:
 | Search, document page, closure | 200 ms |
 | Browser storage used | under 100 MB |
 
-For slice 7 to meet them, Truss must replace both projects within 2 s
-and answer changes within 0.5 s; its trial load took 35 to 40 s.
+For slice 7 to meet them, Truss must replace both projects within 2 s and answer
+changes within 0.5 s. With a difference-only replace, 2 s is plausible for a
+refresh with few changes; for a first full load it is a target, not shown.
 
 ## Listener
 
@@ -424,11 +433,11 @@ tests green. No tracker items yet. Only slice 7 needs Truss.
 
 ### Slice 0: Packaging proof
 
-A throwaway Go program embeds the PostgreSQL 18.6 tree from the `pgserver-pg18`
-wheel, unpacks it, runs `initdb`, starts it on a Unix socket, and stops. It needs
+A throwaway Go program embeds a PostgreSQL 18.6 build from
+`DocumentDrivenDX/pgserver` (macOS arm64, Linux arm64 and amd64), unpacks it, runs `initdb`, starts it on a Unix socket, and stops. It needs
 no Truss. It is built by the release matrix and answers, in a short report:
 
-1. macOS arm64 and amd64: does the signed and notarized program start the
+1. macOS arm64: does the signed and notarized program start the
    unpacked server on a clean machine? (The owner supplies signing credentials.)
 2. Linux: does it run on the oldest supported distribution (proposed: Ubuntu
    22.04) and a current one; what happens on musl and on a `noexec` directory?
@@ -436,8 +445,8 @@ no Truss. It is built by the release matrix and answers, in a short report:
 4. Which licence notices must ship (PostgreSQL, PGlite, and every bundled
    library)?
 5. Does first start work with no network?
-6. Does killing the parent process (`SIGKILL`) also end the server, on each
-   system?
+6. After the parent is killed (`SIGKILL`), does the next start pick up the
+   running server, and the last close stop it?
 
 A failed check goes to the owner before slice 7.
 
@@ -716,7 +725,8 @@ Offline install and upgrade:
 
 Acceptance:
 
-1. `TestStore`, `TestSync`: token needed; another `format`, higher or lower, gets
+1. `TestStore`, `TestSync`: two scans of an unchanged checkout give identical
+   keys and record bytes; token needed; another `format`, higher or lower, gets
    409 and no records; a current position gets none; a reset equals the scan; a
    scan failing in a second project keeps the previous generation.
 2. `apply.test.ts`, `queries.test.ts`: a truncated or failing apply leaves the old
@@ -740,9 +750,10 @@ except to fix a defect, the sanitizer's rules.
 
 A data model was tried through Truss 0.0.58's Python host on the pinned corpora.
 It accepted all nodes and edges, including edges across projects, and refused
-every neighbour read. Loading Stemma took 35 to 40 seconds. The Truss team has
-both. The design no longer needs neighbour reads; slice 7 needs the change feed
-and the times in §Size and Speed. The Go module, embedding, and packaging are
+every neighbour read: a Truss fault (the read takes a row lock, refused in a
+read-only transaction; it works in a read-write one), with a fix meant for 0.1.0.
+Loading Stemma took 35 to 40 seconds. Slice 7 needs the change feed and the
+times in §Size and Speed. The Go module, embedding, and packaging are
 untested.
 
 Expected counts for any rerun: Stemma 300 nodes, 1,603 edges; `stemma.prd` has

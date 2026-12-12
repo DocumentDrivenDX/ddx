@@ -58,8 +58,9 @@ Truss today (0.0.58, read 2026-12-12):
 6. **Truss is a library inside `ddx`.** It starts and stops its private
    PostgreSQL as a subprocess, on a Unix socket, with no TCP and no external DSN;
    the user never installs or runs anything. Signing, Linux compatibility, size,
-   licence notices, and cleanup when `ddx` is killed are proven first (SD-026
-   slice 0). Windows has none and keeps ddx's own store.
+   licence notices, and recovery after `ddx` is killed are proven first (SD-026
+   slice 0). Windows and Intel Macs have no server build and keep ddx's own
+   store.
 7. **A separate loopback listener at a fixed address,** so browser storage has one
    origin; sign-in by a header token held in memory (SD-026 §Listener).
 8. **ddx deletes nothing on failure.** Any Truss error means "unavailable" and
@@ -70,14 +71,16 @@ Truss today (0.0.58, read 2026-12-12):
 Requirements on Truss, to be agreed with its maintainers.
 
 1. A Go package that opens on a directory, replaces all projects' records as one
-   generation or not at all, returns the changes after a position or says to
-   reset, and closes. Records may refer across projects.
+   generation or not at all (one call, or one transaction spanning per-project
+   replaces), returns the changes after a position or says to reset, and closes.
+   Records may refer across projects. Replace writes only differences (there is no
+   bulk load). `Links` and `Walk` go unused: the page queries its own copy.
 2. A change feed (CONTRACT-006) with an explicit epoch and retention-gap answer.
 3. Speed: HELIX and Stemma together (417 nodes, 1,750 edges) replaced within 2 s
-   (the trial load took 35 to 40 s) and changes answered within 0.5 s.
-4. The PostgreSQL lifecycle: atomic unpacking per digest; one owning process per
-   cluster, a second refused; the server ends when its owner ends, even if
-   killed; a new directory, rebuilt from the next replace, when the PostgreSQL
+   and changes answered within 0.5 s. Plausible for few changes; not shown for a
+   first full load (the trial took 35 to 40 s).
+4. The PostgreSQL lifecycle: atomic unpacking per digest; a server left running
+   is picked up by the next open and stopped by the last close; a new directory, rebuilt from the next replace, when the PostgreSQL
    major version or catalog is incompatible (the index is derived, so no
    `pg_upgrade`); no deletion on refusal.
 5. A build with no Rust toolchain or cgo in a DDx build, for example Weft as WASM
@@ -143,6 +146,7 @@ inside a repository; a DDx build step that needs Rust.
 ## Validation
 
 **Result:** partly tested. Truss 0.0.58 through its Python host accepted the real
-nodes and edges and loaded Stemma in 35 to 40 s (SD-026 §Trial). PGlite 0.6.3
+nodes and edges and loaded Stemma in 35 to 40 s; its refused neighbour reads are
+a Truss fault (SD-026 §Trial). PGlite 0.6.3
 under Node loaded both projects in 0.12 s (§Size and Speed). The Go module,
 packaging, sync, and PGlite in a browser are untested.

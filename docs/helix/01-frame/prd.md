@@ -524,7 +524,7 @@ FR-15 through FR-18 are demoted and have no P0 sketch.
 - **Key Libraries**: Cobra. The embedded UI, when present, is SvelteKit
 - **Data/Storage**: Files in the git checkout. Beads in `.ddx/beads.jsonl`. Attempt evidence in `.ddx/executions/<attempt-id>/`. The document browser keeps derived, rebuildable copies in browser storage and outside the repository (ADR-030)
 - **APIs**: Fizeau CONTRACT-003 is the session boundary. No DDx network API is P0. The document browser has its own read-only loopback listener, P1 (FEAT-030)
-- **Platform Targets**: macOS, Linux, and Windows for the CLI. The document-browser index needs Truss and its private PostgreSQL, carried in the binary and tested on Linux and macOS only; on Windows the CLI is unchanged and the browser runs without Truss
+- **Platform Targets**: macOS, Linux, and Windows for the CLI. The document-browser index needs Truss and its private PostgreSQL, carried in the binary and tested on Linux and macOS only; on Windows and Intel Macs the CLI is unchanged and the browser runs without Truss
 
 Stack choices are recorded in ADR-001 and ADR-002.
 

@@ -152,7 +152,8 @@ to the document that defines it.
 Non-functional, for HELIX and Stemma together (about 260 documents, 3 MB): first
 copy searchable within 10 seconds; a refresh in the page within 3 seconds; an
 existing copy open within 2 seconds; a page or search within 200 ms. The Truss
-store needs Linux or macOS; Windows uses ddx's own sync.
+store needs Linux or an Apple-silicon Mac; Windows and Intel Macs use ddx's own
+sync.
 
 ## User Stories
 
@@ -188,8 +189,7 @@ as inert text; no write route exists; a symlink out of the root is not read.
 - A rename keeps the id and changes the path; a changed id breaks links to the old id.
 - A document over 2 MiB is listed and not rendered.
 - Uncommitted edits are shown, flagged as uncommitted.
-- Truss cannot start or load (another process owns the database, incompatible
-  version, running as root): reported as unavailable; ddx syncs without it and
+- Truss cannot start or load (incompatible version, running as root): reported as unavailable; ddx syncs without it and
   files are left alone.
 - The port is taken: `ddx doc browse` stops and says so.
 - The first version works in one tab at a time; another tab says so.
