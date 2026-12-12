@@ -101,15 +101,25 @@ func New(project string, derived ...string) (*Writer, error) {
 
 // resolve follows links in path, which may not exist yet.
 func resolve(path string) (string, error) {
-	real, err := filepath.EvalSymlinks(path)
-	if !errors.Is(err, fs.ErrNotExist) || filepath.Dir(path) == path {
-		return real, err
+	var missing error
+	for range 5 {
+		real, err := filepath.EvalSymlinks(path)
+		if !errors.Is(err, fs.ErrNotExist) || filepath.Dir(path) == path {
+			return real, err
+		}
+		atStep("path missing")
+		info, lstatErr := os.Lstat(path)
+		if lstatErr != nil {
+			parent, err := resolve(filepath.Dir(path))
+			return filepath.Join(parent, filepath.Base(path)), err
+		}
+		missing = err
+		if info.Mode()&fs.ModeSymlink != 0 {
+			break // a link to nothing
+		}
+		// Another run has just created it. Look again.
 	}
-	if _, lstatErr := os.Lstat(path); lstatErr == nil {
-		return "", err // a link to nothing
-	}
-	parent, err := resolve(filepath.Dir(path))
-	return filepath.Join(parent, filepath.Base(path)), err
+	return "", missing
 }
 
 // inGit reports whether path has a .git folder in it.

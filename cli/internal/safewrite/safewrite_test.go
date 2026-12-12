@@ -311,6 +311,29 @@ func TestLock_RefusesALink(t *testing.T) {
 	}
 }
 
+// TestResolve_PathAppearsMeanwhile lets another run create the path between the
+// two looks at it.
+func TestResolve_PathAppearsMeanwhile(t *testing.T) {
+	t.Cleanup(func() { atStep = func(string) {} })
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	path := filepath.Join(dir, "lock")
+	atStep = func(string) { put(t, path, "") }
+	real, err := resolve(path)
+	require.NoError(t, err)
+	assert.Equal(t, path, real)
+
+	link, looks := filepath.Join(dir, "link"), 0
+	atStep = func(string) {
+		looks++
+		_ = os.Symlink(filepath.Join(dir, "nothing"), link)
+	}
+	_, err = resolve(link)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	assert.Equal(t, 1, looks, "a link to nothing is refused at once")
+}
+
 func TestLock_RefusesItsFoldersInTheWrongPlace(t *testing.T) {
 	project := t.TempDir()
 	path := filepath.Join(project, "a.md")
