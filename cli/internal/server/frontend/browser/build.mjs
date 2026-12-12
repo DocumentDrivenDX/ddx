@@ -1,4 +1,13 @@
-import { access, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import {
+	access,
+	copyFile,
+	mkdir,
+	readdir,
+	readFile,
+	stat,
+	unlink,
+	writeFile
+} from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -10,6 +19,13 @@ const compressible = new Set(['.js', '.css', '.wasm', '.data']);
 
 await build({ configFile });
 await access(join(outDir, 'index.html'));
+const weft = process.env.DDX_WEFT_WEB_DIR;
+if (weft) {
+	await mkdir(join(outDir, 'weft'));
+	for (const name of ['weft_wasm.js', 'weft_wasm_bg.wasm']) {
+		await copyFile(join(weft, name), join(outDir, 'weft', name));
+	}
+}
 for (const entry of await readdir(outDir, { recursive: true, withFileTypes: true })) {
 	if (!entry.isFile() || !compressible.has(extname(entry.name))) continue;
 	const path = join(entry.parentPath, entry.name);

@@ -45,7 +45,7 @@ func TestSync(t *testing.T) {
 		for _, endpoint := range []string{"/api/sync", "/api/refresh"} {
 			require.Equal(t, http.StatusUnauthorized, client.post(endpoint, []byte(`{"format":1}`), false).Code)
 		}
-		for _, version := range []int{syncFormat - 1, syncFormat + 1} {
+		for _, version := range []int{syncFormat - 1, copySyncFormat + 1} {
 			r := client.post("/api/sync", jsonBytes(t, syncRequest{Format: version}), true)
 			require.Equal(t, http.StatusConflict, r.Code)
 			require.JSONEq(t, fmt.Sprintf(`{"error":"format","format":%d}`, syncFormat), r.Body.String())

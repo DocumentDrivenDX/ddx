@@ -1,13 +1,7 @@
 import './style.css';
-import { applySync, maintainDocumentCopy } from '../src/browse/db/apply';
-import {
-	browseList,
-	copyStatus,
-	readDocument,
-	searchDocuments,
-	type Key
-} from '../src/browse/db/queries';
-import { format, openDocumentDatabase, schema } from '../src/browse/db/schema';
+import { openCopyWorker } from '../src/browse/db/client';
+import { post, RequestError } from '../src/browse/db/network';
+import type { Key } from '../src/browse/db/queries';
 import { createMarkdownParser, renderDocument } from '../src/browse/sanitize';
 
 function element<T extends HTMLElement>(id: string): T {
@@ -35,8 +29,8 @@ const signInHint = 'Not signed in. Open a new link from the ddx terminal.';
 const offline =
 	'ddx is not running or the connection was lost. You can still read this tab’s copy.';
 
-let database: Awaited<ReturnType<typeof openDocumentDatabase>> | undefined;
-let catalog: Awaited<ReturnType<typeof browseList>> | undefined;
+let database: ReturnType<typeof openCopyWorker> | undefined;
+let catalog: Awaited<ReturnType<ReturnType<typeof openCopyWorker>['list']>> | undefined;
 let token: string | undefined;
 let exchange = 0;
 let pending: Promise<void> | undefined;
@@ -50,33 +44,6 @@ let searchSequence = 0;
 const searches = new Map<string, string>();
 const blobs = new Set<string>();
 const parseMarkdown = createMarkdownParser();
-
-class RequestError extends Error {
-	constructor(
-		readonly status: number,
-		message: string
-	) {
-		super(message);
-	}
-}
-
-async function post(path: string, credential: string, body?: unknown) {
-	const response = await fetch(path, {
-		method: 'POST',
-		credentials: 'omit',
-		cache: 'no-store',
-		headers: {
-			Authorization: 'Bearer ' + credential,
-			...(body ? { 'Content-Type': 'application/json' } : {})
-		},
-		body: body ? JSON.stringify(body) : undefined
-	});
-	if (!response.ok) {
-		const problem = await response.json().catch(() => null);
-		throw new RequestError(response.status, problem?.message ?? problem?.error ?? '');
-	}
-	return response;
-}
 
 function displayError(err: unknown) {
 	if (err instanceof RequestError) {
@@ -215,7 +182,7 @@ async function showDocument(key: Key, preserve = false) {
 	if (Array.from(project.options).some((option) => option.value === key[0])) project.value = key[0];
 	updateNavigation();
 	if (!preserve) view.replaceChildren(text('p', 'Opening document…'));
-	const result = await readDocument(database, key);
+	const result = await database.document(key);
 	if (viewID !== current) return;
 	if (!result) {
 		releaseImages();
@@ -334,7 +301,7 @@ async function showSearch(query: string) {
 	const current = clearView();
 	selected = undefined;
 	updateNavigation();
-	const results = await searchDocuments(database, query);
+	const results = await database.search(query);
 	if (current !== viewID) return;
 	document.title = 'Search results · DDx Documents';
 	view.replaceChildren(
@@ -405,11 +372,7 @@ async function synchronize(refresh: boolean) {
 	pending = (async () => {
 		try {
 			status.textContent = refresh ? 'Refreshing…' : (lastRefreshFailure ?? 'Syncing documents…');
-			if (!database) {
-				database = await openDocumentDatabase();
-				await database.exec(schema);
-			}
-			const before = await copyStatus(database);
+			database ??= openCopyWorker();
 			if (refresh) {
 				try {
 					await post('/api/refresh', credential);
@@ -420,16 +383,15 @@ async function synchronize(refresh: boolean) {
 					throw err;
 				}
 			}
-			const answer = await (
-				await post('/api/sync', credential, { format, position: before?.position ?? '' })
-			).json();
-			await applySync(database, answer);
-			const copy = await copyStatus(database);
-			if ('reset' in answer) {
-				await maintainDocumentCopy(database).catch((err: unknown) =>
-					console.warn('Document copy maintenance failed', err)
+			const { reset, copy } = await database.sync(credential);
+			if (reset) {
+				catalog = await database.list();
+				catalog.documents.sort(
+					(a, b) =>
+						a.key[0].localeCompare(b.key[0]) ||
+						a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) ||
+						a.key[1].localeCompare(b.key[1])
 				);
-				catalog = await browseList(database);
 				const previous = project.value;
 				project.replaceChildren(
 					...catalog.projects.map((item) => {
@@ -453,7 +415,7 @@ async function synchronize(refresh: boolean) {
 				consent.hidden = true;
 				await showRoute(true);
 			}
-			if (refresh || 'reset' in answer) lastRefreshFailure = undefined;
+			if (refresh || reset) lastRefreshFailure = undefined;
 			status.textContent =
 				lastRefreshFailure ??
 				(copy

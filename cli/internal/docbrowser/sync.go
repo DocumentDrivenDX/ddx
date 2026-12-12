@@ -19,6 +19,7 @@ import (
 )
 
 const syncFormat = 1
+const copySyncFormat = 2
 
 var errRefreshBusy = errors.New("refresh already running")
 
@@ -163,18 +164,23 @@ func (s *Sync) handleSync(w http.ResponseWriter, r *http.Request) {
 		writeRequestError(w, err)
 		return
 	}
-	if request.Format != syncFormat {
+	if request.Format != syncFormat && request.Format != copySyncFormat {
 		writeSyncError(w, http.StatusConflict, syncError{Error: "format", Format: syncFormat})
 		return
 	}
-	answer, err := s.syncAnswer(r.Context(), request.Position)
+	copy := request.Format == copySyncFormat
+	answer, err := s.syncAnswerFor(r.Context(), request.Position, copy)
 	switch {
 	case errors.Is(err, graphstore.ErrNotReady):
 		writeSyncError(w, http.StatusServiceUnavailable, syncError{Error: "not_ready"})
 	case err != nil:
 		writeSyncError(w, http.StatusInternalServerError, syncError{Error: "store"})
 	default:
-		w.Header().Set("Content-Type", "application/json")
+		if copy {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+		} else {
+			w.Header().Set("Content-Type", "application/json")
+		}
 		_, _ = w.Write(answer)
 	}
 }
@@ -191,9 +197,9 @@ func (s *Sync) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Sync) syncAnswer(ctx context.Context, position string) ([]byte, error) {
+func (s *Sync) syncAnswerFor(ctx context.Context, position string, copy bool) ([]byte, error) {
 	s.mu.RLock()
-	answer, err := s.syncAnswerLocked(ctx, position)
+	answer, err := s.syncAnswerLocked(ctx, position, copy)
 	canFallback := s.truss != nil && s.generation != 0
 	s.mu.RUnlock()
 	if err == nil || !canFallback || ctx.Err() != nil {
@@ -212,21 +218,21 @@ func (s *Sync) syncAnswer(ctx context.Context, position string) ([]byte, error) 
 		}
 		s.generation++
 	}
-	return s.syncAnswerLocked(ctx, "")
+	return s.syncAnswerLocked(ctx, "", copy)
 }
 
-func (s *Sync) syncAnswerLocked(ctx context.Context, position string) ([]byte, error) {
+func (s *Sync) syncAnswerLocked(ctx context.Context, position string, copy bool) ([]byte, error) {
 	if s.generation == 0 {
 		return nil, graphstore.ErrNotReady
 	}
 
 	generation := strconv.FormatUint(s.generation, 10)
 	after := storePosition(position, s.run, generation)
-	result, err := s.readGraph(ctx, after)
+	result, err := s.readGraph(ctx, after, copy)
 	reset := after == ""
 	// Slice 3 never sends deltas, even if a store returns changes for a cursor.
 	if errors.Is(err, graphstore.ErrStartOver) || (err == nil && !reset && result.changed) {
-		result, err = s.readGraph(ctx, "")
+		result, err = s.readGraph(ctx, "", copy)
 		reset = true
 	}
 	if err != nil {
@@ -234,6 +240,9 @@ func (s *Sync) syncAnswerLocked(ctx context.Context, position string) ([]byte, e
 	}
 
 	cursor := positionAnswer{Position: fmt.Sprintf("%s.%s.%s", s.run, generation, result.position)}
+	if copy {
+		return s.copyAnswer(cursor, reset, result.items)
+	}
 	if !reset {
 		return json.Marshal(cursor)
 	}
@@ -261,10 +270,20 @@ type graphChanges struct {
 	changed  bool
 	nodes    []graphstore.Node
 	links    []graphstore.Link
+	items    []json.RawMessage
 }
 
-func (s *Sync) readGraph(ctx context.Context, after graphstore.Position) (graphChanges, error) {
+func (s *Sync) readGraph(ctx context.Context, after graphstore.Position, copy bool) (graphChanges, error) {
 	result := graphChanges{nodes: []graphstore.Node{}, links: []graphstore.Link{}}
+	if copy {
+		position, err := graphstore.CopyChanges(ctx, s.store, after, func(item json.RawMessage) error {
+			result.changed = true
+			result.items = append(result.items, item)
+			return nil
+		})
+		result.position = position
+		return result, err
+	}
 	position, err := s.store.Changes(ctx, after, func(change graphstore.Change) error {
 		result.changed = true
 		if after != "" {

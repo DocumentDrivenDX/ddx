@@ -28,6 +28,9 @@ test('T-UI-1: consent, inert Markdown, local reads, search, refresh and an offli
 		throw new Error('Set DDX_BROWSER_BINARY to a ddx binary with the embedded browser build');
 	const root = await mkdtemp(join(tmpdir(), 'ddx-browser-test-'));
 	const projects = ['a', 'b'];
+	const weft = process.env.DDX_EXPECT_WEFT_SYNC === '1';
+	const home = join(root, 'home');
+	await mkdir(home);
 	for (const name of projects) {
 		await mkdir(join(root, name, 'docs'), { recursive: true });
 		await writeFile(join(root, name, '.helix.yml'), 'flows: [{root: docs}]\n');
@@ -80,10 +83,15 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		String(port),
 		...projects.flatMap((name) => ['--project', name + '=' + join(root, name)])
 	];
-	const start = () => {
-		const proc = spawn(binary, args, {
+	const start = (...extra: string[]) => {
+		const proc = spawn(binary, [...args, ...extra], {
 			cwd: root,
-			env: { ...process.env, DDX_DISABLE_UPDATE_CHECK: '1' }
+			env: {
+				...process.env,
+				HOME: home,
+				XDG_STATE_HOME: join(root, 'state'),
+				DDX_DISABLE_UPDATE_CHECK: '1'
+			}
 		});
 		let stderr = '';
 		proc.stderr.on('data', (chunk) => {
@@ -125,7 +133,7 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		};
 	});
 	const requests: string[] = [];
-	page.on('request', (request) => {
+	page.context().on('request', (request) => {
 		const url = new URL(request.url());
 		if (url.protocol === 'http:' || url.protocol === 'https:') requests.push(url.pathname);
 	});
@@ -145,6 +153,7 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		await expect(page.getByText('docs/review-nul.md', { exact: false })).toContainText('a\\0b');
 		await expect(page.getByText('docs/id-nul.md', { exact: false })).toBeVisible();
 		await expect(page.getByText('docs/long.md', { exact: false })).toBeVisible();
+		if (weft) await expect(page.getByRole('status')).toContainText('truss 0.1.0-dev');
 		const baseline = requests.length;
 		const main = page.getByRole('main');
 		await page.getByRole('link', { name: 'Introduction' }).click();
@@ -181,11 +190,36 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		await page.goForward();
 		await expect(main.getByRole('heading', { name: 'Search results' })).toBeVisible();
 
+		if (weft) {
+			await page.context().route(
+				'**/api/sync',
+				async (route) => {
+					const response = await route.fetch();
+					expect(response.headers()['content-type']).toBe('application/x-ndjson');
+					const lines = (await response.text()).trimEnd().split('\n');
+					expect(lines.length).toBeGreaterThan(2);
+					lines.pop();
+					await route.fulfill({
+						status: 200,
+						contentType: 'application/x-ndjson',
+						body: lines.join('\n') + '\n'
+					});
+				},
+				{ times: 1 }
+			);
+			await page.getByRole('button', { name: 'Refresh' }).click();
+			await expect(page.getByRole('status')).toContainText('Could not load the document copy');
+			await expect(main.getByText('A searchable term.', { exact: false })).toBeVisible();
+			await page.getByRole('button', { name: 'Refresh' }).click();
+			await expect(page.getByRole('status')).toContainText('Synced');
+		}
 		for (const name of projects) await rename(join(root, name, 'docs'), join(root, name, 'temp'));
 		await page.getByRole('button', { name: 'Refresh' }).click();
 		await expect(page.getByRole('status')).toContainText('Refresh failed.');
 		await Promise.all([
-			page.waitForResponse('**/api/sync'),
+			page.context().waitForEvent('response', {
+				predicate: (response) => new URL(response.url()).pathname === '/api/sync'
+			}),
 			page.evaluate(() => (window as unknown as { runPeriodicSync: () => void }).runPeriodicSync())
 		]);
 		await expect(page.getByRole('status')).toContainText('Refresh failed.');
@@ -214,12 +248,13 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		await expect(main.getByText('Updated searchable text.')).toBeVisible();
 
 		await rename(join(root, 'b/docs'), join(root, 'b/away'));
-		server = start();
+		server = start('--no-truss');
 		const url = new URL(await server.url);
 		await page.evaluate((hash) => {
 			location.hash = hash;
 		}, url.hash);
 		await expect(page.getByText('document root does not exist', { exact: false })).toBeVisible();
+		if (weft) await expect(page.getByRole('status')).toContainText('· ddx ·');
 		await page.getByLabel('Project', { exact: true }).selectOption('a');
 		await page.getByRole('navigation').getByRole('link', { name: 'Introduction' }).click();
 		await expect(

@@ -23,7 +23,6 @@ import (
 //go:embed truss.catalog
 var trussCatalog []byte
 
-const catalogDocument = "ddx-doc-browser"
 const TrussEnabled = true
 
 var (
@@ -90,6 +89,26 @@ func (s *trussStore) Replace(ctx context.Context, projects []Project) error {
 }
 
 func (s *trussStore) Changes(ctx context.Context, after Position, each func(Change) error) (Position, error) {
+	return s.nativeChanges(ctx, after, func(item truss.Change) error {
+		change, err := decodeChange(item)
+		if err != nil {
+			return err
+		}
+		return each(change)
+	})
+}
+
+func (s *trussStore) copyChanges(ctx context.Context, after Position, each func(json.RawMessage) error) (Position, error) {
+	return s.nativeChanges(ctx, after, func(item truss.Change) error {
+		raw, err := json.Marshal(item)
+		if err != nil {
+			return err
+		}
+		return each(raw)
+	})
+}
+
+func (s *trussStore) nativeChanges(ctx context.Context, after Position, each func(truss.Change) error) (Position, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
@@ -110,13 +129,7 @@ func (s *trussStore) Changes(ctx context.Context, after Position, each func(Chan
 	var next string
 	err := s.local.Read(ctx, func(tx pgx.Tx) error {
 		var err error
-		next, err = s.local.Graph().Changes(ctx, tx, cursor, func(item truss.Change) error {
-			change, err := decodeChange(item)
-			if err != nil {
-				return err
-			}
-			return each(change)
-		})
+		next, err = s.local.Graph().Changes(ctx, tx, cursor, each)
 		return err
 	})
 	var startOver *truss.StartOverError

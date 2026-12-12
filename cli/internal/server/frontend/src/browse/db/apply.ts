@@ -113,7 +113,7 @@ export async function applySync(db: PGlite, answer: unknown): Promise<void> {
 			[JSON.stringify(data.projects)]
 		);
 		await tx.query(
-			`INSERT INTO content SELECT * FROM jsonb_to_recordset($1::jsonb)
+			`INSERT INTO content (key, frontmatter, body) SELECT * FROM jsonb_to_recordset($1::jsonb)
 			AS x(key jsonb, frontmatter text, body text)`,
 			[JSON.stringify(data.content)]
 		);

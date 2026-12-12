@@ -3,8 +3,11 @@
 package docbrowser
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -60,6 +63,15 @@ func TestTrussReal(t *testing.T) {
 			}
 			require.ElementsMatch(t, nodes, reply.Nodes)
 			require.ElementsMatch(t, links, reply.Links)
+			wire := client.post("/api/sync", jsonBytes(t, syncRequest{Format: copySyncFormat}), true)
+			require.Equal(t, http.StatusOK, wire.Code)
+			require.Equal(t, "application/x-ndjson", wire.Header().Get("Content-Type"))
+			lines := bytes.Split(bytes.TrimSpace(wire.Body.Bytes()), []byte("\n"))
+			require.Len(t, lines, len(nodes)+len(links)+2)
+			var finish struct{ Items int }
+			require.NoError(t, json.Unmarshal(lines[len(lines)-1], &finish))
+			require.Equal(t, len(nodes)+len(links), finish.Items)
+
 			t.Logf("%s: open=%v replace=%v full sync=%v nodes=%d links=%d", phase, elapsed, replace, sync, len(nodes), len(links))
 
 			if phase == "warm graph" {

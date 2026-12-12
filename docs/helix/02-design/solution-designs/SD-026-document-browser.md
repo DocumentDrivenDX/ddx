@@ -378,6 +378,34 @@ with `go build -tags truss`. The checked-in `truss.catalog` is generated
 from `truss.umf.json` with the matching Truss `scripts/build-go-catalog.py`
 and document revision `r1`.
 
+### Weft browser copy
+
+An opt-in frontend build sets `DDX_WEFT_WEB_DIR` to a directory containing
+`weft_wasm.js` and `weft_wasm_bg.wasm` from Weft's copy-only browser build at
+`42c96665` or a compatible release. These files are staged into the generated
+bundle. The ordinary build keeps its existing copy and needs neither file.
+
+A Weft page requests sync format 2. A full answer starts with the project,
+content, asset, and issue records in one NDJSON message. The following lines
+are native `copy.apply` items from Truss. Memory emits the same item form.
+The server finishes with the position and item count after the store read
+commits. An unchanged answer consists only of that final line with a zero count.
+Sync still sends full generations and unchanged replies.
+
+The page owns a single PGlite worker for the life of the tab. It applies graph
+items in batches of at most 256 KiB, with a larger item sent to Weft alone.
+The worker checks the final position, item count, and response end before
+committing the graph and local records in the same transaction. A cut-off
+response rolls back the transaction. On a full copy the worker carries forward
+nodes and links belonging to failed projects whose snapshots were omitted,
+keeping links only if both endpoints still exist.
+
+The library reads all `copy.list` pages in one transaction and orders titles
+in the page. Document graph details come from `copy.node` and
+`copy.neighborhood`. Body search uses ddx's local content records, with title
+and path derived from the graph records in the same transaction. Format 2
+requires a fresh database when the copy schema differs.
+
 ## Local Copy
 
 Slice 3 currently keeps the copy only in the open tab, pending the storage
