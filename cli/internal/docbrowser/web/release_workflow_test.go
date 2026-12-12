@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	ddxgit "github.com/DocumentDrivenDX/ddx/internal/git"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -232,8 +231,7 @@ func TestReleaseBaselineScriptPrefersPreviousPublishedRelease(t *testing.T) {
 }
 
 func TestReleaseBaselineFixtureIgnoresHookGitEnvironment(t *testing.T) {
-	outerRepo := t.TempDir()
-	runGitFixture(t, outerRepo, "init", "--quiet")
+	outerRepo := newReleaseTestRepo(t)
 	outerGitDir := filepath.Join(outerRepo, ".git")
 	outerIndex := filepath.Join(outerGitDir, "index")
 	configBefore, err := os.ReadFile(filepath.Join(outerGitDir, "config"))
@@ -241,8 +239,15 @@ func TestReleaseBaselineFixtureIgnoresHookGitEnvironment(t *testing.T) {
 	t.Setenv("GIT_DIR", outerGitDir)
 	t.Setenv("GIT_WORK_TREE", outerRepo)
 	t.Setenv("GIT_INDEX_FILE", outerIndex)
+	t.Setenv("GIT_AUTHOR_NAME", "Outside Fixture")
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "user.name")
+	t.Setenv("GIT_CONFIG_VALUE_0", "Outside Fixture")
 
 	fixture := newReleaseBaselineFixture(t)
+	assert.Equal(t, "Release Test", strings.TrimSpace(runGitFixture(
+		t, fixture.repo, "log", "-1", "--format=%an",
+	)))
 	baseline, _, err := runReleaseBaselineScript(t, fixture.repo,
 		"v0.6.2-alpha105", fixture.commits["alpha105"],
 		`[{"tag_name":"v0.6.2-alpha104","draft":false,"published_at":"2026-07-13T12:00:00Z"}]`)
@@ -254,6 +259,17 @@ func TestReleaseBaselineFixtureIgnoresHookGitEnvironment(t *testing.T) {
 	assert.Equal(t, configBefore, configAfter)
 	assert.NoFileExists(t, outerIndex)
 	assert.Empty(t, runGitFixture(t, outerRepo, "for-each-ref"))
+}
+
+func TestReleaseFixtureRefusesRepositoryDiscoveredOutsideItsDirectory(t *testing.T) {
+	outer := newReleaseTestRepo(t)
+	nested := filepath.Join(outer, "nested")
+	require.NoError(t, os.Mkdir(nested, 0o755))
+
+	require.ErrorContains(t, checkReleaseGitInit(t, nested), "already resolves to Git repository")
+	require.ErrorContains(t, checkReleaseGitRepo(t, nested), "outside the fixture repository")
+	assert.NoDirExists(t, filepath.Join(nested, ".git"))
+	assert.Empty(t, runGitFixture(t, outer, "for-each-ref"))
 }
 
 func TestReleaseChangelogIncludesCommitsBehindUnpublishedTags(t *testing.T) {
@@ -269,10 +285,7 @@ func TestReleaseChangelogIncludesCommitsBehindUnpublishedTags(t *testing.T) {
 		t, fixture.repo, "rev-parse", "v0.6.2-alpha102^{commit}",
 	)))
 
-	cmd := ddxgit.Command(t.Context(), fixture.repo, "log", originalBaseline+".."+fixture.commits["alpha105"], "--format=%s", "--no-merges")
-	out, err := cmd.CombinedOutput()
-	require.NoError(t, err, "%s", out)
-	changelog := string(out)
+	changelog := runGitFixture(t, fixture.repo, "log", originalBaseline+".."+fixture.commits["alpha105"], "--format=%s", "--no-merges")
 	assert.Contains(t, changelog, "feat: unpublished alpha103")
 	assert.Contains(t, changelog, "fix: unpublished alpha104")
 	assert.Contains(t, changelog, "docs: change after alpha104 without its own tag")
@@ -499,14 +512,12 @@ func TestReleaseWorkflowFreshCheckoutCannotShipGitkeepOnlyBundle(t *testing.T) {
 	require.ErrorContains(t, validateReleaseFrontendConsumer("test", testJob), "verify")
 
 	gitkeepOnly := t.TempDir()
-	gitkeepCmd := ddxgit.Command(t.Context(), repoRoot(t), "show", ":"+releaseFrontendPath+"/.gitkeep")
-	gitkeep, err := gitkeepCmd.Output()
-	require.NoError(t, err, "fresh checkout must contain the tracked build/.gitkeep fallback")
+	gitkeep, err := os.ReadFile(filepath.Join(repoRoot(t), releaseFrontendPath, ".gitkeep"))
+	require.NoError(t, err, "checkout must contain the build/.gitkeep fallback")
 	require.NoError(t, os.WriteFile(filepath.Join(gitkeepOnly, ".gitkeep"), gitkeep, 0o644))
 	browser := t.TempDir()
-	browserGitkeepCmd := ddxgit.Command(t.Context(), repoRoot(t), "show", ":"+releaseBrowserPath+"/.gitkeep")
-	browserGitkeep, err := browserGitkeepCmd.Output()
-	require.NoError(t, err, "fresh checkout must contain the tracked browser build/.gitkeep")
+	browserGitkeep, err := os.ReadFile(filepath.Join(repoRoot(t), releaseBrowserPath, ".gitkeep"))
+	require.NoError(t, err, "checkout must contain the browser build/.gitkeep")
 	require.NoError(t, os.WriteFile(filepath.Join(browser, ".gitkeep"), browserGitkeep, 0o644))
 	verifyFrontendFixture(t, gitkeepOnly, browser, "index.html is missing or empty")
 
@@ -682,6 +693,7 @@ func verifyFrontendFixture(t *testing.T, frontendDir, browserDir, wantError stri
 	cmd := exec.Command("make", "--no-print-directory", "frontend-verify",
 		"FRONTEND_VERIFY_DIR="+frontendDir, "DOCBROWSER_WEB_VERIFY_DIR="+browserDir)
 	cmd.Dir = filepath.Join(repoRoot(t), "cli")
+	cmd.Env = releaseTestEnv()
 	out, err := cmd.CombinedOutput()
 	if wantError == "" {
 		require.NoError(t, err, "%s", out)
@@ -704,8 +716,7 @@ type releaseBaselineSelection struct {
 
 func newReleaseBaselineFixture(t *testing.T) releaseBaselineFixture {
 	t.Helper()
-	repo := t.TempDir()
-	runGitFixture(t, repo, "init", "--quiet")
+	repo := newReleaseTestRepo(t)
 	runGitFixture(t, repo, "config", "user.name", "Release Test")
 	runGitFixture(t, repo, "config", "user.email", "release-test@example.com")
 
@@ -750,6 +761,7 @@ func runReleaseBaselineScript(
 	t *testing.T, repo, releaseTag, releaseCommit, metadata string,
 ) (releaseBaselineSelection, string, error) {
 	t.Helper()
+	require.NoError(t, checkReleaseGitRepo(t, repo))
 	metadataPath := filepath.Join(t.TempDir(), "github-releases.json")
 	require.NoError(t, os.WriteFile(metadataPath, []byte(metadata), 0o644))
 	cmd := exec.Command(
@@ -760,7 +772,8 @@ func runReleaseBaselineScript(
 		"--release-commit", releaseCommit,
 		"--releases-json", metadataPath,
 	)
-	cmd.Env = ddxgit.CleanEnv()
+	cmd.Dir = repo
+	cmd.Env = releaseTestEnv()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -779,8 +792,74 @@ func runReleaseBaselineScript(
 
 func runGitFixture(t *testing.T, repo string, args ...string) string {
 	t.Helper()
-	cmd := ddxgit.Command(t.Context(), repo, args...)
-	out, err := cmd.CombinedOutput()
+	require.NoError(t, checkReleaseGitRepo(t, repo))
+	out, err := releaseGitCommand(t, repo, args...).CombinedOutput()
 	require.NoError(t, err, "git %s: %s", strings.Join(args, " "), out)
 	return string(out)
+}
+
+func newReleaseTestRepo(t *testing.T) string {
+	t.Helper()
+	repo := t.TempDir()
+	require.NoError(t, checkReleaseGitInit(t, repo))
+	out, err := releaseGitCommand(t, repo, "init", "--quiet", "--template=").CombinedOutput()
+	require.NoError(t, err, "git init: %s", out)
+	require.NoError(t, checkReleaseGitRepo(t, repo))
+	return repo
+}
+
+func checkReleaseGitInit(t *testing.T, repo string) error {
+	t.Helper()
+	out, err := releaseGitCommand(t, repo, "rev-parse", "--absolute-git-dir").CombinedOutput()
+	if err == nil {
+		return fmt.Errorf("%q already resolves to Git repository %q", repo, strings.TrimSpace(string(out)))
+	}
+	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 128 &&
+		strings.HasPrefix(string(out), "fatal: not a git repository") {
+		return nil
+	}
+	return fmt.Errorf("check Git repository before init in %q: %w: %s", repo, err, out)
+}
+
+func checkReleaseGitRepo(t *testing.T, repo string) error {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		return err
+	}
+	out, err := releaseGitCommand(t, repo, "rev-parse", "--path-format=absolute",
+		"--show-toplevel", "--absolute-git-dir", "--git-common-dir").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("resolve Git repository in %q: %w: %s", repo, err, out)
+	}
+	paths := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	wanted := []string{root, filepath.Join(root, ".git"), filepath.Join(root, ".git")}
+	if len(paths) != len(wanted) {
+		return fmt.Errorf("unexpected Git repository paths in %q: %q", repo, paths)
+	}
+	for i, path := range paths {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil || resolved != wanted[i] {
+			return fmt.Errorf("Git resolved %q outside the fixture repository %q (expected %q)", path, root, wanted[i])
+		}
+	}
+	return nil
+}
+
+func releaseGitCommand(t *testing.T, repo string, args ...string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...)
+	cmd.Dir = repo
+	cmd.Env = releaseTestEnv()
+	return cmd
+}
+
+func releaseTestEnv() []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "GIT_") {
+			env = append(env, entry)
+		}
+	}
+	return append(env, "LC_ALL=C")
 }
