@@ -1,13 +1,20 @@
 import './style.css';
-import { applySync, maintainDocumentCopy } from '../src/browse/db/apply';
+import { clearOffline, enableOffline, hasOfflineCache } from './offline';
+import { openCopyWorker } from '../src/browse/db/client';
 import {
-	browseList,
-	copyStatus,
-	readDocument,
-	searchDocuments,
-	type Key
-} from '../src/browse/db/queries';
-import { format, openDocumentDatabase, schema } from '../src/browse/db/schema';
+	post,
+	RequestError,
+	RequestTimeoutError,
+	withRequestTimeout
+} from '../src/browse/db/network';
+import type { Key, copyStatus } from '../src/browse/db/queries';
+import {
+	copyChannel,
+	copyLock,
+	CopyStorageError,
+	deleteSavedCopy,
+	readSavedCopy
+} from '../src/browse/db/storage';
 import { createMarkdownParser, renderDocument } from '../src/browse/sanitize';
 
 function element<T extends HTMLElement>(id: string): T {
@@ -24,6 +31,7 @@ function text<K extends keyof HTMLElementTagNameMap>(tag: K, value = '', css?: s
 const status = element('status');
 const consent = element('consent');
 const copyButton = element<HTMLButtonElement>('copy');
+const clearButton = element<HTMLButtonElement>('clear');
 const refreshButton = element<HTMLButtonElement>('refresh');
 const searchForm = element<HTMLFormElement>('search-form');
 const searchInput = element<HTMLInputElement>('search');
@@ -32,12 +40,18 @@ const project = element<HTMLSelectElement>('project');
 const navigation = element('documents');
 const view = element('view');
 const signInHint = 'Not signed in. Open a new link from the ddx terminal.';
-const offline =
-	'ddx is not running or the connection was lost. You can still read this tab’s copy.';
+const offline = 'ddx is not running or the connection was lost.';
+const copies = new BroadcastChannel(copyChannel);
 
-let database: Awaited<ReturnType<typeof openDocumentDatabase>> | undefined;
-let catalog: Awaited<ReturnType<typeof browseList>> | undefined;
+let database: ReturnType<typeof openCopyWorker> | undefined;
+let catalog: Awaited<ReturnType<ReturnType<typeof openCopyWorker>['list']>> | undefined;
 let token: string | undefined;
+let copy: Awaited<ReturnType<typeof copyStatus>> | undefined;
+let saved = false;
+let restorePending = false;
+let copyEpoch = 0;
+let clearing = false;
+let syncAbort: AbortController | undefined;
 let exchange = 0;
 let pending: Promise<void> | undefined;
 let viewID = 0;
@@ -51,50 +65,52 @@ const searches = new Map<string, string>();
 const blobs = new Set<string>();
 const parseMarkdown = createMarkdownParser();
 
-class RequestError extends Error {
-	constructor(
-		readonly status: number,
-		message: string
-	) {
-		super(message);
-	}
-}
-
-async function post(path: string, credential: string, body?: unknown) {
-	const response = await fetch(path, {
-		method: 'POST',
-		credentials: 'omit',
-		cache: 'no-store',
-		headers: {
-			Authorization: 'Bearer ' + credential,
-			...(body ? { 'Content-Type': 'application/json' } : {})
-		},
-		body: body ? JSON.stringify(body) : undefined
-	});
-	if (!response.ok) {
-		const problem = await response.json().catch(() => null);
-		throw new RequestError(response.status, problem?.message ?? problem?.error ?? '');
-	}
-	return response;
+function age() {
+	if (!copy || !saved) return '';
+	const minutes = Math.max(
+		0,
+		Math.floor((Date.now() - new Date(copy.synced_at).getTime()) / 60_000)
+	);
+	if (minutes < 1) return 'Saved copy from less than a minute ago.';
+	const [count, unit] =
+		minutes < 60
+			? [minutes, 'minute']
+			: minutes < 24 * 60
+				? [Math.floor(minutes / 60), 'hour']
+				: [Math.floor(minutes / (24 * 60)), 'day'];
+	return 'Saved copy from ' + count + ' ' + unit + (count === 1 ? '' : 's') + ' ago.';
 }
 
 function displayError(err: unknown) {
-	if (err instanceof RequestError) {
+	if (err instanceof CopyStorageError) {
+		status.textContent = saved
+			? err.message + ' You can still read the saved copy. ' + age()
+			: err.message;
+	} else if (err instanceof RequestTimeoutError) {
+		status.textContent = catalog
+			? 'ddx took too long to respond. Try Refresh. ' + age()
+			: 'ddx took too long to respond. Try loading the documents again.';
+	} else if (err instanceof RequestError) {
 		if (err.status === 401) {
 			token = undefined;
-			status.textContent = signInHint;
+			status.textContent = copy ? age() + ' ' + signInHint : signInHint;
 		} else if (err.status === 503) status.textContent = 'ddx is preparing the copy. Try Refresh.';
 		else if (err.status === 409 && err.message === 'format')
-			status.textContent = 'ddx was updated. Open a new sign-in link.';
+			status.textContent = 'ddx was updated. Reload this page and open a new sign-in link.';
 		else if (err.status === 409 && err.message === 'busy')
 			status.textContent = 'Another refresh is running. Try Refresh again shortly.';
 		else status.textContent = err.message || 'ddx could not complete the request.';
 	} else if (err instanceof TypeError) {
 		status.textContent = catalog
-			? offline
+			? offline +
+				(saved
+					? ' You can still read the saved copy. ' + age()
+					: ' You can still read documents for this visit. They are not saved.')
 			: 'Could not reach ddx. Start it and open a new sign-in link.';
 	} else {
-		status.textContent = 'Could not load the document copy. Try Refresh.';
+		status.textContent = catalog
+			? 'Could not load the document copy. Try Refresh.'
+			: 'Could not load the document copy. Start ddx and open a new sign-in link.';
 	}
 	refreshButton.disabled = !token;
 }
@@ -113,10 +129,11 @@ async function signIn() {
 		if (current !== exchange) return;
 		if (typeof session.token !== 'string' || !session.token)
 			throw new Error('Missing session token');
+		await initialCopy;
 		if (pending) await pending;
 		if (current !== exchange) return;
 		token = session.token;
-		status.textContent = 'Signed in. The copy stays in this tab while it is open.';
+		status.textContent = 'Signed in. Load the documents to save a copy for offline reading.';
 		if (confirmed) await synchronize(false);
 		else consent.hidden = false;
 	} catch (err) {
@@ -215,7 +232,7 @@ async function showDocument(key: Key, preserve = false) {
 	if (Array.from(project.options).some((option) => option.value === key[0])) project.value = key[0];
 	updateNavigation();
 	if (!preserve) view.replaceChildren(text('p', 'Opening document…'));
-	const result = await readDocument(database, key);
+	const result = await database.document(key);
 	if (viewID !== current) return;
 	if (!result) {
 		releaseImages();
@@ -334,7 +351,7 @@ async function showSearch(query: string) {
 	const current = clearView();
 	selected = undefined;
 	updateNavigation();
-	const results = await searchDocuments(database, query);
+	const results = await database.search(query);
 	if (current !== viewID) return;
 	document.title = 'Search results · DDx Documents';
 	view.replaceChildren(
@@ -398,85 +415,246 @@ async function showRoute(preserve = false) {
 	else showLibrary();
 }
 
+function worker() {
+	return (database ??= openCopyWorker(() => (database = undefined)));
+}
+
+async function displayCopy() {
+	if (!database) return;
+	const epoch = copyEpoch;
+	const next = await database.list();
+	if (epoch !== copyEpoch) return;
+	catalog = next;
+	catalog.documents.sort(
+		(a, b) =>
+			a.key[0].localeCompare(b.key[0]) ||
+			a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) ||
+			a.key[1].localeCompare(b.key[1])
+	);
+	const previous = project.value;
+	project.replaceChildren(
+		...catalog.projects.map((item) => {
+			const option = text('option', item.name);
+			option.value = item.name;
+			return option;
+		})
+	);
+	if (catalog.projects.some((item) => item.name === previous)) project.value = previous;
+	element('failures').replaceChildren(
+		...catalog.failures.map((issue) =>
+			text(
+				'li',
+				[issue.project, issue.path === '.' ? '' : issue.path, issue.message]
+					.filter(Boolean)
+					.join(' · ')
+			)
+		)
+	);
+	library.hidden = searchForm.hidden = refreshButton.hidden = clearButton.hidden = false;
+	refreshButton.disabled = !token;
+	consent.hidden = true;
+	await showRoute(true);
+}
+
+async function restoreCopy() {
+	const epoch = copyEpoch;
+	// Do not start the worker or fetch PGlite before consent on a fresh profile.
+	const disk = await readSavedCopy();
+	if (epoch !== copyEpoch || clearing) return;
+	if (!disk) {
+		if ((await hasOfflineCache()) && epoch === copyEpoch && !clearing) clearButton.hidden = false;
+		return;
+	}
+	clearButton.hidden = false;
+	const result = await worker().restore();
+	if (epoch !== copyEpoch) return;
+	if (result.problem) {
+		status.textContent = result.problem + ' ' + signInHint;
+		return;
+	}
+	if (!result.copy) return;
+	copy = result.copy;
+	saved = confirmed = true;
+	await displayCopy();
+	if (epoch !== copyEpoch) return;
+	status.textContent = token ? age() : age() + ' ' + signInHint;
+	// Reading an existing archive should not wait on repairing its shell. If
+	// part of the cache was evicted, make it available again while ddx is up.
+	void navigator.locks
+		.request(copyLock, { ifAvailable: true }, (lock) => {
+			if (lock && epoch === copyEpoch && !clearing) return enableOffline();
+		})
+		.catch((err: unknown) => {
+			if (epoch === copyEpoch && !pending && !clearing) displayError(err);
+		});
+}
+
 async function synchronize(refresh: boolean) {
-	if (!token || !confirmed || pending) return pending;
+	if (!token || !confirmed || pending || clearing) return pending;
 	const credential = token;
+	const epoch = copyEpoch;
+	const abort = new AbortController();
+	syncAbort = abort;
 	refreshButton.disabled = true;
 	pending = (async () => {
 		try {
 			status.textContent = refresh ? 'Refreshing…' : (lastRefreshFailure ?? 'Syncing documents…');
-			if (!database) {
-				database = await openDocumentDatabase();
-				await database.exec(schema);
+			let shellProblem = '';
+			try {
+				clearButton.hidden = false;
+				await navigator.locks.request(copyLock, { signal: abort.signal }, enableOffline);
+			} catch (err) {
+				if (!(err instanceof CopyStorageError)) throw err;
+				shellProblem = err.message;
 			}
-			const before = await copyStatus(database);
+			if (epoch !== copyEpoch) return;
 			if (refresh) {
 				try {
-					await post('/api/refresh', credential);
+					await withRequestTimeout(
+						(signal) => post('/api/refresh', credential, undefined, signal),
+						abort.signal
+					);
 				} catch (err) {
-					if (err instanceof RequestError && err.status === 500) {
+					if (
+						epoch === copyEpoch &&
+						err instanceof RequestError &&
+						(err.status === 500 || err.status === 504)
+					) {
 						lastRefreshFailure = 'Refresh failed. ' + err.message;
 					}
 					throw err;
 				}
 			}
-			const answer = await (
-				await post('/api/sync', credential, { format, position: before?.position ?? '' })
-			).json();
-			await applySync(database, answer);
-			const copy = await copyStatus(database);
-			if ('reset' in answer) {
-				await maintainDocumentCopy(database).catch((err: unknown) =>
-					console.warn('Document copy maintenance failed', err)
-				);
-				catalog = await browseList(database);
-				const previous = project.value;
-				project.replaceChildren(
-					...catalog.projects.map((item) => {
-						const option = text('option', item.name);
-						option.value = item.name;
-						return option;
-					})
-				);
-				if (catalog.projects.some((item) => item.name === previous)) project.value = previous;
-				element('failures').replaceChildren(
-					...catalog.failures.map((issue) =>
-						text(
-							'li',
-							[issue.project, issue.path === '.' ? '' : issue.path, issue.message]
-								.filter(Boolean)
-								.join(' · ')
-						)
-					)
-				);
-				library.hidden = searchForm.hidden = refreshButton.hidden = false;
-				consent.hidden = true;
-				await showRoute(true);
+			if (epoch !== copyEpoch) return;
+			let result = await worker().sync(credential, !shellProblem);
+			if (epoch !== copyEpoch) return;
+			copy = result.copy;
+			saved = result.saved;
+			if (result.reset || result.adopted || !catalog) await displayCopy();
+			if (epoch !== copyEpoch) return;
+			if (result.adopted && refresh) {
+				// An explicit refresh also checks the server after displaying a
+				// newer archive that was committed by another tab.
+				result = await worker().sync(credential, !shellProblem);
+				if (epoch !== copyEpoch) return;
+				copy = result.copy;
+				saved = result.saved;
+				if (result.reset || result.adopted) await displayCopy();
 			}
-			if (refresh || 'reset' in answer) lastRefreshFailure = undefined;
+			if (epoch !== copyEpoch) return;
+			if (result.reset && saved) copies.postMessage('updated');
+			if (refresh || result.reset) lastRefreshFailure = undefined;
 			status.textContent =
 				lastRefreshFailure ??
-				(copy
-					? 'Synced ' +
-						new Date(copy.synced_at).toLocaleTimeString() +
-						' · ' +
-						copy.source +
-						' · In this tab only'
-					: 'No copy yet');
+				(copy && saved
+					? 'Synced ' + new Date(copy.synced_at).toLocaleTimeString() + ' · ' + copy.source
+					: copy
+						? 'Documents are available for this visit and are not saved. ' +
+							(result.storageProblem || shellProblem)
+						: 'No copy yet');
 		} catch (err) {
+			if (epoch !== copyEpoch) return;
 			displayError(err);
 			if (lastRefreshFailure) status.textContent = lastRefreshFailure;
 		} finally {
-			refreshButton.disabled = !token;
-			copyButton.disabled = false;
+			if (epoch === copyEpoch) {
+				refreshButton.disabled = !token;
+				copyButton.disabled = false;
+			}
 		}
 	})();
 	try {
 		await pending;
 	} finally {
 		pending = undefined;
+		syncAbort = undefined;
+		if (restorePending && !clearing) {
+			restorePending = false;
+			void restoreCopy().catch(displayError);
+		}
 	}
 }
+
+function forgetCopy() {
+	++copyEpoch;
+	++exchange;
+	syncAbort?.abort();
+	database?.close();
+	database = undefined;
+	copy = catalog = token = undefined;
+	confirmed = saved = restorePending = false;
+	requestedRoute = '';
+	lastRefreshFailure = undefined;
+	searches.clear();
+	searchInput.value = '';
+	clearView();
+	selected = undefined;
+	view.replaceChildren();
+	document.title = 'DDx Document Browser';
+	element('project-info').textContent = '';
+	project.replaceChildren();
+	navigation.replaceChildren();
+	element('failures').replaceChildren();
+	library.hidden = searchForm.hidden = refreshButton.hidden = consent.hidden = true;
+	copyButton.disabled = false;
+	history.replaceState(null, '', location.pathname);
+}
+
+function beginClear() {
+	clearing = true;
+	forgetCopy();
+	clearButton.disabled = true;
+	status.textContent = 'Clearing the saved copy…';
+}
+
+function endClear() {
+	forgetCopy();
+	clearing = false;
+	clearButton.hidden = true;
+	clearButton.disabled = false;
+	status.textContent = 'Saved copy cleared. ' + signInHint;
+}
+
+clearButton.addEventListener('click', async () => {
+	if (clearing) return;
+	beginClear();
+	copies.postMessage('clearing');
+	try {
+		await navigator.locks.request(copyLock, async () => {
+			await deleteSavedCopy();
+			await clearOffline();
+		});
+		endClear();
+		copies.postMessage('cleared');
+	} catch {
+		clearing = false;
+		clearButton.disabled = false;
+		status.textContent = 'Could not clear all saved data. Try Clear the copy again.';
+		copies.postMessage('clear failed');
+	}
+});
+
+copies.onmessage = ({ data }) => {
+	switch (data) {
+		case 'clearing':
+			beginClear();
+			break;
+		case 'cleared':
+			endClear();
+			break;
+		case 'clear failed':
+			clearing = false;
+			clearButton.disabled = false;
+			status.textContent = 'Could not clear all saved data. Try Clear the copy again.';
+			break;
+		case 'updated':
+			if (!clearing && catalog) {
+				if (pending) restorePending = true;
+				else void restoreCopy().catch(displayError);
+			}
+			break;
+	}
+};
 
 copyButton.addEventListener('click', () => {
 	confirmed = true;
@@ -504,4 +682,8 @@ window.setInterval(() => {
 	if (!document.hidden && database) void synchronize(false);
 }, 30_000);
 status.textContent = signInHint;
+const initialCopy = restoreCopy().catch(async (err: unknown) => {
+	displayError(err);
+	if (await hasOfflineCache().catch(() => false)) clearButton.hidden = false;
+});
 void signIn();

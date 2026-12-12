@@ -98,8 +98,8 @@ jobs:
 
   # Build the frontend once, verify the complete static bundle, and share that
   # exact output with every Go binary build below. A fresh checkout contains
-  # only frontend/build/.gitkeep, which is sufficient for go:embed to compile
-  # but is not a usable application.
+  # only frontend/build/.gitkeep and web/build/.gitkeep, which let go:embed
+  # compile before the applications are built.
   frontend:
     name: Build Verified Frontend
     needs: prepare
@@ -120,6 +120,7 @@ jobs:
       run: |
         bun install --frozen-lockfile
         bun run build
+        (cd ../../docbrowser/web && bun install --frozen-lockfile && bun run build)
 
     - name: Verify frontend bundle
       working-directory: cli
@@ -129,7 +130,9 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: verified-frontend-bundle
-        path: cli/internal/server/frontend/build/
+        path: |
+          cli/internal/server/frontend/build/
+          cli/internal/docbrowser/web/build/
         if-no-files-found: error
         retention-days: 1
 
@@ -159,7 +162,7 @@ jobs:
       uses: actions/download-artifact@v4
       with:
         name: verified-frontend-bundle
-        path: cli/internal/server/frontend/build
+        path: cli/internal
 
     - name: Verify downloaded frontend bundle
       working-directory: cli
@@ -217,7 +220,7 @@ jobs:
       uses: actions/download-artifact@v4
       with:
         name: verified-frontend-bundle
-        path: cli/internal/server/frontend/build
+        path: cli/internal
 
     - name: Verify downloaded frontend bundle
       working-directory: cli

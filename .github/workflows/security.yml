@@ -16,6 +16,7 @@ on:
       - 'cli/go.mod'
       - 'cli/go.sum'
       - 'cli/internal/server/frontend/**'
+      - 'cli/internal/docbrowser/web/**'
       - '.github/workflows/security.yml'
   workflow_dispatch:  # Manual trigger
 
@@ -133,7 +134,9 @@ jobs:
 
     - name: Bun audit
       working-directory: cli/internal/server/frontend
-      run: bun audit --audit-level high
+      run: |
+        bun audit --audit-level high
+        (cd ../../docbrowser/web && bun audit --audit-level high)
     
     - name: License check
       run: |

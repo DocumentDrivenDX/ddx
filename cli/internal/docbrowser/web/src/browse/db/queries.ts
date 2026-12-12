@@ -3,15 +3,17 @@ import { format } from './schema';
 
 export type Key = [project: string, id: string];
 export type DocumentRow = { key: Key; title: string; path: string };
-type Project = { name: string; revision: string; dirty: boolean; scanned_at: Date };
-type Issue = { project: string; path: string; kind: string; message: string };
+export type Project = { name: string; revision: string; dirty: boolean; scanned_at: Date };
+export type Issue = { project: string; path: string; kind: string; message: string };
 type Copy = { position: string; source: string; synced_at: Date };
-type Relation = DocumentRow & { origin: string; kind: string; direction: 'out' | 'in' };
+export type Relation = DocumentRow & { origin: string; kind: string; direction: 'out' | 'in' };
 const documentFields = "n.key, n.fields->>'title' AS title, n.fields->>'path' AS path";
 
-export async function copyStatus(db: PGlite) {
+export async function copyStatus(db: PGlite, selectedFormat = format) {
 	return (
-		await db.query<Copy>('SELECT position, source, synced_at FROM sync WHERE format = $1', [format])
+		await db.query<Copy>('SELECT position, source, synced_at FROM sync WHERE format = $1', [
+			selectedFormat
+		])
 	).rows[0];
 }
 
@@ -71,7 +73,7 @@ export function readDocument(db: PGlite, key: Key) {
 	});
 }
 
-export async function searchDocuments(db: PGlite, query: string) {
+export async function searchDocuments(db: PGlite, query: string, fromCopy = false) {
 	if (!query.trim()) return [];
 	return (
 		await db.query<
@@ -83,10 +85,15 @@ export async function searchDocuments(db: PGlite, query: string) {
 			}
 		>(
 			`
-		WITH matches AS (
-			SELECT ${documentFields}, c.body, strpos(lower(c.body), lower($1)) AS hit,
-				strpos(lower(n.fields->>'title'), lower($1)) AS title_hit
-			FROM content c JOIN node n USING(key) WHERE n.type = 'document'
+		WITH documents AS (
+			${
+				fromCopy
+					? 'SELECT key, title, path, body FROM content'
+					: `SELECT ${documentFields}, c.body FROM content c JOIN node n USING(key) WHERE n.type = 'document'`
+			}
+		), matches AS (
+			SELECT *, strpos(lower(body), lower($1)) AS hit, strpos(lower(title), lower($1)) AS title_hit
+			FROM documents
 		)
 		SELECT key, title, path, coalesce(h.heading, title) AS heading,
 		CASE WHEN hit > 0 THEN substring(body FROM greatest(1, hit-45) FOR 150) ELSE title END AS snippet,

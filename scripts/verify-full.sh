@@ -30,18 +30,21 @@ if [[ "${1:-}" == "--hash-only" ]]; then content_hash; exit 0; fi
 
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
 
-COMMAND='(cd cli && make test-full) && (cd cli && go build -o ../bin/ddx . && go test ./cmd -run TestE2ESmokeJourney -count=1) && (cd cli/internal/server/frontend && bun install --frozen-lockfile && bun run build) && (cd cli && make build) && (cd cli/internal/server/frontend && bunx playwright install --with-deps chromium && bun run test:unit -- --run && bun run test:e2e:functional)'
+COMMAND='(cd cli && make test-full) && (cd cli && go build -o ../bin/ddx . && go test ./cmd -run TestE2ESmokeJourney -count=1) && (cd cli && make frontend-rebuild && make build) && (cd cli/internal/docbrowser/web && bun run test:unit -- --run) && (cd cli/internal/server/frontend && bunx playwright install --with-deps chromium && bun run test:unit -- --run && bun run test:e2e:functional)'
 
 run_suite() {
   (cd cli && make test-full)
   (cd cli && go build -o ../bin/ddx . && go test ./cmd -run TestE2ESmokeJourney -count=1)
-  (cd cli/internal/server/frontend && bun install --frozen-lockfile && bun run build)
-  (cd cli && make build)
+  (cd cli && make frontend-rebuild && make build)
+  (cd cli/internal/docbrowser/web && bun run test:unit -- --run)
   (cd cli/internal/server/frontend && bunx playwright install --with-deps chromium && bun run test:unit -- --run && bun run test:e2e:functional)
 }
 
 echo ">> running full suite: ddx-heavy"
-run_suite
+(
+  . scripts/clear-git-local-env.sh
+  run_suite
+)
 
 mkdir -p .ci/evidence
 tools=$( { go version; bun --version; uname -sm; } 2>/dev/null | jq -R -s -c 'split("\n") | map(select(length>0))' )

@@ -52,6 +52,7 @@ func TestExecuteLoopLanding_AttachmentsCommittedUnderIndexLockContention(t *test
 
 	env, beadID, head := seedTryAttachmentCommitRepo(t)
 	plantStaleLock(t, env.Dir)
+	installFakeLsofNoOwner(t)
 
 	factory := NewCommandFactory(env.Dir)
 	factory.AgentRunnerOverride = &tryHookRunnerStub{t: t}

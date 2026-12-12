@@ -67,10 +67,10 @@ func TestMakefileTestFullSetsCGOForRace(t *testing.T) {
 // fixture repositories.
 func TestMakefileTestFullScrubsGitLocalEnv(t *testing.T) {
 	section := loadMakefileTestFullSection(t)
-	scrubIdx := strings.Index(section, "git rev-parse --local-env-vars")
+	scrubIdx := strings.Index(section, "$(TEST_ENV)")
 	testIdx := strings.Index(section, "go test -race")
 
-	require.NotEqual(t, -1, scrubIdx, "test-full must enumerate Git-local environment variables")
+	require.NotEqual(t, -1, scrubIdx, "test-full must use the shared Git environment cleanup")
 	require.NotEqual(t, -1, testIdx, "test-full must invoke go test -race")
 	assert.Less(t, scrubIdx, testIdx, "Git-local environment must be scrubbed before go test runs")
 }

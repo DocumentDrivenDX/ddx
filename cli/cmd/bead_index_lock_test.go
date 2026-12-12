@@ -34,6 +34,17 @@ func plantStaleLock(t *testing.T, repoDir string) {
 	require.NoError(t, os.Chtimes(lockPath, old, old))
 }
 
+// installFakeLsofNoOwner makes stale-lock recovery deterministic under load.
+// The gitlock package has separate coverage for its lsof timeout behavior.
+func installFakeLsofNoOwner(t *testing.T) {
+	t.Helper()
+
+	binDir := t.TempDir()
+	lsofPath := filepath.Join(binDir, "lsof")
+	require.NoError(t, os.WriteFile(lsofPath, []byte("#!/bin/sh\nexit 1\n"), 0o755))
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 // TestBeadCreateAutoCommitRecoversStaleIndexLock asserts that ddx bead create against
 // a worktree with a stale .git/index.lock (mtime > gitlock.StaleAge, no owner)
 // succeeds without operator intervention.
@@ -43,6 +54,7 @@ func TestBeadCreateAutoCommitRecoversStaleIndexLock(t *testing.T) {
 	gitAddAndCommit(t, env.Dir, "track ddx config", ".ddx/config.yaml")
 
 	plantStaleLock(t, env.Dir)
+	installFakeLsofNoOwner(t)
 
 	rootCmd := NewCommandFactory(env.Dir).NewRootCommand()
 	out, err := executeCommand(rootCmd, "bead", "create", "Stale lock self-heal test")
@@ -67,6 +79,7 @@ func TestBeadUpdateAutoCommitRecoversStaleIndexLock(t *testing.T) {
 	id := strings.TrimSpace(out)
 
 	plantStaleLock(t, env.Dir)
+	installFakeLsofNoOwner(t)
 
 	rootCmd = NewCommandFactory(env.Dir).NewRootCommand()
 	_, err = executeCommand(rootCmd, "bead", "update", id, "--notes", "updated via stale-lock test")
@@ -89,6 +102,7 @@ func TestBeadCloseAutoCommitRecoversStaleIndexLock(t *testing.T) {
 	id := strings.TrimSpace(out)
 
 	plantStaleLock(t, env.Dir)
+	installFakeLsofNoOwner(t)
 
 	rootCmd = NewCommandFactory(env.Dir).NewRootCommand()
 	_, err = executeCommand(rootCmd, "bead", "close", id)

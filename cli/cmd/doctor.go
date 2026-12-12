@@ -1129,7 +1129,7 @@ type packageJSONCheck struct {
 
 // knownPackageJSONDirs are the subdirectories (relative to workingDir) that
 // may contain a package.json. "" means the repo root itself.
-var knownPackageJSONDirs = []string{"", "website", "cli/internal/server/frontend"}
+var knownPackageJSONDirs = []string{"", "website", "cli/internal/server/frontend", "cli/internal/docbrowser/web"}
 
 // checkPackageJSONLocations scans the known package.json locations under
 // workingDir and returns a DiagnosticIssue for each location where

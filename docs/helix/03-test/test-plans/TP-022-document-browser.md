@@ -103,12 +103,15 @@ While working, run only what covers the slice:
 ```bash
 cd cli && go test ./internal/docbrowser/...
 cd cli && go test ./internal/docgraph/... ./cmd/...
-cd cli/internal/server/frontend && bun run test:unit -- --run src/browse
-cd cli/internal/server/frontend && bunx playwright test -c browser/playwright.config.ts   # by hand; adding it to CI needs the owner
+(cd cli && make build)
+(cd cli/internal/docbrowser/web && bun run test:unit -- --run)
+# By hand. Adding these Playwright tests to CI needs the owner.
+export DDX_BROWSER_BINARY="$PWD/cli/build/ddx"
+export DDX_BROWSER_ORDINARY_BINARY="$DDX_BROWSER_BINARY"
+(cd cli/internal/docbrowser/web && bun run test:e2e --grep-invert '\(Truss\)')
 # slice 7, needs the Truss module:
 cd cli && go test -tags truss ./internal/docbrowser/... -run 'TrussReal|TestStore'
 ```
 
-Before review, once: `cd cli && go test ./...` and `bun run test` in the
-frontend, then `lefthook run pre-commit`. CI runs the full suite on push; do not
+Before review, once: `cd cli && go test ./...` and the browser unit and Playwright commands above, then `lefthook run pre-commit`. CI runs the full suite on push; do not
 start it by hand or rerun it to get green.

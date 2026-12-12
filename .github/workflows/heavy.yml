@@ -149,7 +149,9 @@ jobs:
 
     - name: Run frontend unit tests
       working-directory: cli/internal/server/frontend
-      run: bun run test:unit -- --run
+      run: |
+        bun run test:unit -- --run
+        (cd ../../docbrowser/web && bun run test:unit -- --run)
 
     - name: Run frontend Playwright E2E tests
       working-directory: cli/internal/server/frontend

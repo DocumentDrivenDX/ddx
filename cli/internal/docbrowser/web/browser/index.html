@@ -22,13 +22,15 @@
 				<button>Search</button>
 			</form>
 			<button id="refresh" hidden>Refresh</button>
+			<button id="clear" hidden>Clear the copy</button>
 		</header>
 		<p id="status" role="status"></p>
 		<section id="consent" class="consent" aria-labelledby="consent-title" hidden>
-			<h1 id="consent-title">Open documents in this tab</h1>
+			<h1 id="consent-title">Save a copy of the documents</h1>
 			<p>
-				Copy the selected projects’ full document text and images into this tab’s memory. Anyone
-				with access to this tab can read the copy. Closing or reloading the tab releases it.
+				DDx stores the selected projects’ full document text and images on this computer without
+				encryption. Anyone who can use this browser profile can read the copy, including when ddx is
+				stopped. If ddx stops, another program that uses this port can read the saved copy.
 			</p>
 			<button id="copy">Load documents</button>
 		</section>

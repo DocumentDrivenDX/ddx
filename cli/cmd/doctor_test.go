@@ -312,25 +312,23 @@ func TestCheckPackageJSONLocations_StaleNodeModules(t *testing.T) {
 
 // TestCheckPackageJSONLocations_SubdirDetected verifies detection in known subdirs.
 func TestCheckPackageJSONLocations_SubdirDetected(t *testing.T) {
-	workDir := t.TempDir()
+	for _, location := range []string{"website", "cli/internal/docbrowser/web"} {
+		t.Run(location, func(t *testing.T) {
+			workDir := t.TempDir()
+			subdir := filepath.Join(workDir, filepath.FromSlash(location))
+			if err := os.MkdirAll(subdir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(subdir, "package.json"), []byte(`{}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
 
-	subdir := filepath.Join(workDir, "website")
-	if err := os.MkdirAll(subdir, 0o755); err != nil {
-		t.Fatalf("mkdir website: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(subdir, "package.json"), []byte(`{}`), 0o644); err != nil {
-		t.Fatalf("write package.json: %v", err)
-	}
-
-	issues := checkPackageJSONLocations(workDir)
-	if len(issues) != 1 {
-		t.Fatalf("expected 1 issue for website/, got %d: %v", len(issues), issues)
-	}
-	if issues[0].Type != "node_modules_missing" {
-		t.Errorf("expected node_modules_missing, got %s", issues[0].Type)
-	}
-	if !strings.Contains(issues[0].Description, "website") {
-		t.Errorf("expected description to mention 'website', got: %s", issues[0].Description)
+			issues := checkPackageJSONLocations(workDir)
+			if len(issues) != 1 || issues[0].Type != "node_modules_missing" ||
+				!strings.Contains(issues[0].Description, location) {
+				t.Fatalf("expected missing node_modules for %s, got %v", location, issues)
+			}
+		})
 	}
 }
 

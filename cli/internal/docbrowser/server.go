@@ -56,6 +56,9 @@ func Listen(o Options) (*Server, error) {
 	return s, nil
 }
 
+// Close releases a listener that was reserved before Serve.
+func (s *Server) Close() error { return s.listener.Close() }
+
 // HandleAPI registers a handler under /api/. The listener enforces session
 // authentication before calling it.
 func (s *Server) HandleAPI(pattern string, h http.Handler) {
