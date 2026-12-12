@@ -38,18 +38,18 @@ ddx:
 | Source A | `e096a49ff7` | Outside trim. Executable wiring for the absent commanddoclint package. |
 | Source A | `afd936cf35` | On main. `a433cd4b6a` removes MCP CLI examples and directs readers to the catalog via `ddx list`. |
 | Source A | `6dfb629808` | On main. `684fe83ecf` computes package elapsed time and enforces the headroom threshold. |
-| Source A | `dd676354bb` | Missing and wanted in docs. Removed the phantom templates examples in `17e8793792`; skipped the separate lint engine. |
+| Source A | `dd676354bb` | Missing and wanted in docs. Removed the phantom templates examples in `15f07a1db3`; skipped the separate lint engine. |
 | Source A | `2a60a01f94` | On main by stronger scope cut. FEAT-008 is demoted, FEAT-019 is deferred, and SD-023 is superseded. |
-| Source A | `ed2711aac7` | Missing and wanted in docs. Fixed the stale frontend and CLI examples in `17e8793792`; the stranded linter is absent from main. |
+| Source A | `ed2711aac7` | Missing and wanted in docs. Fixed the stale frontend and CLI examples in `15f07a1db3`; the stranded linter is absent from main. |
 | Source A | `609f6e6ae2` | Outside trim. Adds a parser and tests for the old contradiction ledger and evaluation route taxonomy. |
 | Source A | `2590a7691b` | Outside trim. Implements hub-managed remote claims in FEAT-026. |
 | Source A | `7fe9453a52` | Mixed. `c2663bdd57` already fixes the Claude fixture's process name and main isolates the other reaper fixture. The Fizeau 0.17.4 routing fixes remain a dependency upgrade candidate; main pins 0.17.3. |
 | Source A | `4d17f93d23` | On main. The Linux test invokes the reaper under the dedicated fixture PID and has no package-runner provider skip. |
 | Source A | `13ce9c1569` | Outside trim. August statuses include registry and coordination artifacts whose dispositions changed December 3. |
 | Source A | `deffe93d98` | Missing and wanted in principle. The AST guard rejects keepalive anchors, which still exist on main. Its bundled production rewiring requires a separate reachability cleanup and deadcode gate on a build host. |
-| Source A | `69ad542cb6` | Missing and wanted in docs. Ported MET-002's aspirational wording and documented the implemented cost reader, without transplanting host-specific observations, in `1b4203207c`. |
+| Source A | `69ad542cb6` | Missing and wanted in docs. Ported MET-002's aspirational wording and documented the implemented cost reader, without transplanting host-specific observations, in `15f07a1db3`. |
 | Source A | `ebd0bbb3e6` | Outside trim. Changes bookkeeping about an unfiled July cost ingestion follow-up. |
-| Source A | `35cd688ddb` | Missing and wanted. Removed the false CLI flag from operator docs in `17e8793792`; trial examples now call for a disposable project. |
+| Source A | `35cd688ddb` | Missing and wanted. Removed the false CLI flag from operator docs in `15f07a1db3`; trial examples now call for a disposable project. |
 | Source A | `eeb28b8058` | On main. `e3c7628aca` verifies builds on dangling recovery and preserves failed candidates. |
 | Source A | `cc4f4e2e33` | Missing as a general cleanup guard. Shared cache paths address the known read-only module-cache leak. The broad chmod walkers and permission-dependent cleanup tests need their own isolated validation if other leaks recur. |
 | Source A | `1a90165720` | Outside trim. Generic owner routing for federation mutations. |
@@ -60,22 +60,22 @@ ddx:
 | Source A | `3a04d30f3f` | Outside trim. Federation lease fencing and release wired to local try. |
 | Source A | `2269eb9ae2` | Outside trim. Dead field cleanup in the stranded federation lease implementation. |
 | Source A | `0bdcf58ce8` | Outside trim. Federation forwarded write replay and idempotency. |
-| Source A | `52231ae2ee` | Missing and wanted in part. Adapted root-field withdrawal in `5168181301`, adding both queued mutations and retaining the six document browser candidates. |
+| Source A | `52231ae2ee` | Missing and wanted in part. Adapted root-field withdrawal in `34aa7c39be`, adding both queued mutations and retaining the six document browser candidates. |
 | Source A | `f33191f78a` | Mixed. The concrete Claude/Sonnet pin is outside FEAT-006. Reducing watch's attempted window to just the previous bead could reintroduce retry churn; evaluate fairness together with typed retry and parking policy. |
-| Source A | `a263362e52` | Missing and wanted. Ported the TestMain cache policy to cmd, agent and server. The runner fixture now uses that shared policy in `e1af6e34d1`. |
+| Source A | `a263362e52` | Missing and wanted. Ported the TestMain cache policy to cmd, agent and server. The runner fixture now uses that shared policy in `34aa7c39be`. |
 | Source A | `b63b7de6c7` | Outside trim for this pass. Expands the document API and adds a process-global per-root metadata cache with no eviction. The browser design owns search and its caching contract. |
 | Source A | `df8f896565` | On main by stronger implementation. `e5a66ddb69` removes unsupported controls and asserts their absence, while this version documents a queued placeholder. |
 | Source A | `966163bcda` | Outside trim. Promotes the July contradiction ledger and route-neutral evaluation design since superseded by the December scope cut. |
 | Source A | `8d536efb61` | Missing and wanted as an independent dependency candidate. 0.17.5 includes upstream trust-dialog and keyboard handling. Revalidate the current Go module graph and Fizeau public contract before changing the pin. |
-| Source A | `cb5946f173` | Missing and wanted. Both command paths dropped the duration and explicit-zero bit before constructing the worker runtime. Adapted the fix and both tests in `0f291594cb`. |
+| Source A | `cb5946f173` | Missing and wanted. Both command paths dropped the duration and explicit-zero bit before constructing the worker runtime. Adapted the fix and both tests in `34aa7c39be`. |
 | Source A | `8849124d94` | Mixed. Main bounds retries inside the attempt and preserves large-deletion cases. Parking after exhausted pre-land empty reviews and additional failed gate outcomes is still missing. Port using typed outcomes and test watch-mode reclaim and evidence on a build host. |
 | Source A | `8367399c7b` | Additional merge resolution. Artifact behavior is on main. The resolution also keeps the stranded Fizeau 0.17.5 and associated dependency selections, so it belongs to the separate module upgrade. |
 | Source B | `c1b268a3da` | On main. `684fe83ecf` adds timing and headroom. |
-| Source B | `48bdc1bf01` | Missing and wanted in docs. Removed templates examples in `17e8793792`; left the standalone lint package out. |
+| Source B | `48bdc1bf01` | Missing and wanted in docs. Removed templates examples in `15f07a1db3`; left the standalone lint package out. |
 | Source B | `0023c46bed` | On main. `3a80c02b1c` implements inode high-water cleanup. |
-| Source B | `07414010dc` | Missing and wanted. Ported doctor and manifest support with tests in `e3ee9fd2e6`. The follow-up checks requirements declared in the first readable manifest and stays silent when it declares none. It uses DDx, HELIX, and easel-skills as defaults only when no manifest can be read. |
+| Source B | `07414010dc` | Missing and wanted. Ported doctor and manifest support with tests in `34aa7c39be`. The follow-up in `e96e413711` checks requirements declared in the first readable manifest and stays silent when it declares none. It uses DDx, HELIX, and easel-skills as defaults only when no manifest can be read. |
 | Source B | `9b2c5d5192` | Outside trim as a separate lint package. Main already removed the phantom MCP examples in `a433cd4b6a`. |
-| Source B | `ce4f7380cf` | Missing and wanted in active command docs. Adapted README, developer and HELIX examples in `17e8793792`. The published replay workflow and its bundled copies still teach the unsupported `--no-merge` option. Follow-up is tracked by `tracker-edit-3c66977c`. |
+| Source B | `ce4f7380cf` | Missing and wanted in active command docs. Adapted README, developer and HELIX examples in `15f07a1db3`. The published replay workflow and its bundled copies still teach the unsupported `--no-merge` option. Follow-up is tracked by `tracker-edit-3c66977c`. |
 | Source B | `d7e0f22bec` | Outside trim. Revives a CI gate for the pre-consolidation skill copies. |
 
 ## Tracker and GraphQL disposition
@@ -123,7 +123,7 @@ If gqlgen reports a diff, review and commit its canonical output before running 
 
 ## Local queue gate on December 12
 
-The run started from `a3ff4a4e2f` and used `da1e52ad49` as the main baseline. The full runs used Go 1.27.5, Bun 1.4.5, Node 24.24.0, and Playwright's pinned Chromium 147 on the Linux build host. Scratch stayed on disk. The final pass used a private disk-backed mount for `/tmp` so the browser fixtures could resolve their own project roots. Playwright used two workers and Go used four package jobs in the final pass.
+The run started from the December queue snapshot and used `da1e52ad49` as the main baseline. The full runs used Go 1.27.5, Bun 1.4.5, Node 24.24.0, and Playwright's pinned Chromium 147 on the Linux build host. Scratch stayed on disk. The final pass used a private disk-backed mount for `/tmp` so the browser fixtures could resolve their own project roots. Playwright used two workers and Go used four package jobs in the final pass.
 
 | Gate | Initial result | Final result |
 | --- | --- | --- |
@@ -138,12 +138,15 @@ A browser attempt that pointed TMPDIR directly inside the checkout selected the 
 
 ### Fixes verified
 
-- `b1e95e8140` regenerated the trimmed GraphQL bindings and restored the unrelated ready-field complexity hooks.
-- `2b896ae2fe` moved the Go analyzers to the first checked x/tools release that decodes Go 1.27.5 export data.
-- `a965514043` decoded the GraphQL validation response before asserting its error code and field name.
-- `6c7ad4c134` gave the bead ID and wrapping actions separate header space with scoped styles.
-- `c1099b7e6b` isolated worker dispatch fixtures from host load backoff and stopped workers before releasing their test stubs.
-- `077debfccf` and `2d2a6847de` recorded and blocked the cascade follow-up `queue-411a1b59` pending design approval.
+The code split carries these gate fixes in `34aa7c39be`.
+
+- Regenerated the trimmed GraphQL bindings and restored the unrelated ready-field complexity hooks.
+- Moved the Go analyzers to the first checked x/tools release that decodes Go 1.27.5 export data.
+- Decoded the GraphQL validation response before asserting its error code and field name.
+- Gave the bead ID and wrapping actions separate header space with scoped styles.
+- Isolated worker dispatch fixtures from host load backoff and stopped workers before releasing their test stubs.
+
+The tracker split records the cascade follow-up `queue-411a1b59` as blocked pending a design decision.
 
 ### Main comparison and release decisions
 
@@ -173,4 +176,4 @@ Go test processes now release their fixture roots on exit or a catchable interru
 
 Peak disk use was sampled every 0.3 seconds in disk-backed scratch. The baseline browser failure probe reused a warmed copy of the baseline build cache. The after runs used two Go package jobs. Both browser probes recorded two DDx builds before the cleanup and one afterward. The SIGTERM probe exited with status 143 after test setup and left zero fixture folders. The server cache check and frontend type check passed. Verification used focused cases after the cleanup.
 
-The separate provider tripwire cherry-pick `c8050890d5` passed its one targeted race-enabled `TestServerNeverSignalsProviderProcess` run in 11.35s.
+The separate provider tripwire cherry-pick `e80c333ede` passed its one targeted race-enabled `TestServerNeverSignalsProviderProcess` run in 11.35s.

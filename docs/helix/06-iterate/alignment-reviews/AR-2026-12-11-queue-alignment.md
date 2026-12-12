@@ -48,7 +48,7 @@ Code and test names identify landed evidence. Runtime verification is pending wh
 | ddx-1436e204 | Open | Already implemented. `TestAttemptWorkspaceReuseTelemetryRecordsHitsMissesAndSavingsPayload`. |
 | ddx-1766b79f | Closed | Duplicate of ddx-388ca2af’s local-clone sequential reuse slice. `TestExecuteBeadPreservationBranchesDoNotReleaseReusableSlot` covers the KeepOnError path. |
 | ddx-20ba3464 | Open | Still needed for explicit on-disk repository identity mismatch coverage. `TestReusableAttemptWorkspaceQuarantinesFailedIntegrityCheck` covers quarantine. |
-| ddx-20e2148b | Open | `e1af6e34d1` shares Go cache paths across TestMain and nested runner homes. Keep the bead open for direct checks that both embedded fixtures avoid private module caches and global DDx homes. |
+| ddx-20e2148b | Open | `34aa7c39be` shares Go cache paths across TestMain and nested runner homes. Keep the bead open for direct checks that both embedded fixtures avoid private module caches and global DDx homes. |
 | ddx-23dbbcee | Open | Already implemented. `TestAttemptWorkspaceReuseCombinedTelemetryReusedEventName` and the equivalent payload-shape test. |
 | ddx-28e969b1 | Open | Already implemented. `TestExecuteBeadReleasesHealthySlotInsteadOfDeleting` and `TestExecuteBeadPreservationBranchesDoNotReleaseReusableSlot`. |
 | ddx-2a6ecafa | Open | Already implemented in `97a148e6c7`. `TestWorkInterrupt_InFlightAttemptUnclaimsBead` uses private fixture roots. |
@@ -109,8 +109,8 @@ Code and test names identify landed evidence. Runtime verification is pending wh
 
 1. Finish the Playwright release repair, then run the Playwright and Go release gates on a build host.
 2. Remove unsupported GraphQL fields and UI entry points in trim §5.1. Preserve the document browser design candidates above.
-3. Close the attempt correctness gaps in ddx-20ba3464, ddx-2d76a4bb, and ddx-43ff3705.
-4. Fix isolated runner home/cache behavior in ddx-20e2148b before running broad validation.
+3. Close the remaining attempt correctness gaps in ddx-20ba3464 and ddx-2d76a4bb.
+4. Add direct checks for ddx-20e2148b that both embedded runner fixtures avoid private Go module caches and global DDx homes.
 5. Verify reuse and runtime measurement for ddx-388ca2af, ddx-0db70a1c, and ddx-a819bece.
 6. Finish the mode matrix citations and targeted doctor behavior in ddx-43b6b5fe and ddx-39b8b2fd.
 
