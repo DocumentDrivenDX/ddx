@@ -50,6 +50,15 @@ func ExistingPath(ctx context.Context, projectRoot string) (string, bool) {
 	return "", false
 }
 
+// Location returns the DDx state root for projectRoot, whether or not it
+// exists. Unlike Path, it never creates a folder or a git repository.
+func Location(ctx context.Context, projectRoot string) string {
+	if root, ok := ExistingPath(ctx, projectRoot); ok {
+		return root
+	}
+	return cachedConventionRoot(ctx, projectRoot)
+}
+
 func ExistingJoinProject(ctx context.Context, projectRoot string, elems ...string) (string, bool) {
 	root, ok := ExistingPath(ctx, projectRoot)
 	if !ok {
@@ -199,6 +208,12 @@ func projectsRoot() string {
 // GlobalDir returns the DDx global state root: ${XDG_DATA_HOME}/ddx/global.
 func GlobalDir() string {
 	return filepath.Join(xdgDataHome(), "ddx", "global")
+}
+
+// DataDir returns a folder for data that belongs to no single project:
+// ${XDG_DATA_HOME}/ddx/<name>.
+func DataDir(name string) string {
+	return filepath.Join(xdgDataHome(), "ddx", name)
 }
 
 func xdgDataHome() string {
