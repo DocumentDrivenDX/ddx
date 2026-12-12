@@ -25,7 +25,7 @@ export function fullCopy(projects: string[], position = 'run.1.store') {
 		})),
 		failed_projects: [] as { name: string; reason: string }[],
 		issues: [] as { project: string; path: string; kind: string; message: string }[],
-		assets: [] as { project: string; path: string; data: string }[],
+		assets: [] as { project: string; path: string; data: string; documents: string[] }[],
 		links: [] as {
 			type: string;
 			key: string[];

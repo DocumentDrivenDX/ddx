@@ -22,7 +22,18 @@ it('retains a project named after restart, removes absent projects, and advances
 		kind: 'unresolved',
 		message: 'x: not found'
 	});
-	first.assets.push({ project: 'b', path: 'docs/image.png', data: 'AAE=' });
+	first.assets.push({
+		project: 'b',
+		path: 'docs/unused.png',
+		data: 'AQI=',
+		documents: ['docs/other.md']
+	});
+	first.assets.push({
+		project: 'b',
+		path: 'docs/image.png',
+		data: 'AAE=',
+		documents: ['docs/doc.md']
+	});
 	first.links.push({
 		type: 'depends_on',
 		key: ['b', 'link'],
@@ -45,6 +56,7 @@ it('retains a project named after restart, removes absent projects, and advances
 	const retained = await readDocument(db, ['b', 'doc']);
 	expect(retained?.doc.body).toContain('Reference for b');
 	expect(retained?.issues[0].message).toBe('x: not found');
+	expect(retained?.assets.map((asset) => asset.path)).toEqual(['docs/image.png']);
 	expect(retained?.assets[0].data).toEqual(Uint8Array.of(0, 1));
 	expect(retained?.relations).toEqual([]);
 	await applySync(db, fullCopy(['a', 'b']));
@@ -54,7 +66,12 @@ it('retains a project named after restart, removes absent projects, and advances
 it('preserves the previous view and cursor when a full transaction fails', async () => {
 	await applySync(db, fullCopy(['a']));
 	const invalid = fullCopy(['b'], 'restart.1.store');
-	invalid.assets.push({ project: 'b', path: 'invalid.png', data: '???' });
+	invalid.assets.push({
+		project: 'b',
+		path: 'invalid.png',
+		data: '???',
+		documents: ['docs/doc.md']
+	});
 	await expect(applySync(db, invalid)).rejects.toThrow();
 	await expect(applySync(db, { position: 'truncated', reset: true })).rejects.toThrow();
 	expect((await browseList(db)).projects.map((project) => project.name)).toEqual(['a']);

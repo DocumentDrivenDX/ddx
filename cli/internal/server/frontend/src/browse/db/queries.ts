@@ -24,7 +24,9 @@ export function browseList(db: PGlite) {
 		).rows,
 		failures: (
 			await tx.query<Issue>(
-				"SELECT * FROM issue WHERE kind = 'project_scan_error' ORDER BY project"
+				`SELECT * FROM issue i WHERE NOT EXISTS (
+					SELECT FROM node n WHERE n.type='document' AND n.key->>0=i.project AND n.fields->>'path'=i.path
+				) ORDER BY project, path, kind, message`
 			)
 		).rows
 	}));
@@ -61,8 +63,8 @@ export function readDocument(db: PGlite, key: Key) {
 		).rows;
 		const assets = (
 			await tx.query<{ path: string; data: Uint8Array }>(
-				'SELECT path, data FROM asset WHERE project=$1',
-				[key[0]]
+				'SELECT path, data FROM asset WHERE project=$1 AND documents ? $2',
+				[key[0], doc.path]
 			)
 		).rows;
 		return { doc, relations, issues, assets };
@@ -72,7 +74,14 @@ export function readDocument(db: PGlite, key: Key) {
 export async function searchDocuments(db: PGlite, query: string) {
 	if (!query.trim()) return [];
 	return (
-		await db.query<DocumentRow & { heading: string; snippet: string }>(
+		await db.query<
+			DocumentRow & {
+				heading: string;
+				snippet: string;
+				clipped_start: boolean;
+				clipped_end: boolean;
+			}
+		>(
 			`
 		WITH matches AS (
 			SELECT ${documentFields}, c.body, strpos(lower(c.body), lower($1)) AS hit,
@@ -80,7 +89,8 @@ export async function searchDocuments(db: PGlite, query: string) {
 			FROM content c JOIN node n USING(key) WHERE n.type = 'document'
 		)
 		SELECT key, title, path, coalesce(h.heading, title) AS heading,
-			CASE WHEN hit > 0 THEN substring(body FROM greatest(1, hit-45) FOR 150) ELSE title END AS snippet
+		CASE WHEN hit > 0 THEN substring(body FROM greatest(1, hit-45) FOR 150) ELSE title END AS snippet,
+		hit > 46 AS clipped_start, hit > 0 AND greatest(1, hit-45)+149 < length(body) AS clipped_end
 		FROM matches m LEFT JOIN LATERAL (
 			SELECT parts[1] AS heading
 			FROM regexp_matches(

@@ -3,7 +3,9 @@ import { PGlite } from '@electric-sql/pglite';
 export const format = 1;
 
 export function openDocumentDatabase(): Promise<PGlite> {
-	return PGlite.create('memory://');
+	return PGlite.create('memory://', {
+		startParams: [...PGlite.defaultStartParams, '-c', 'shared_buffers=16MB']
+	});
 }
 
 export const schema = `
@@ -24,5 +26,7 @@ CREATE TABLE IF NOT EXISTS project (
 );
 CREATE TABLE IF NOT EXISTS content (key jsonb PRIMARY KEY, frontmatter text, body text);
 CREATE TABLE IF NOT EXISTS issue (project text, path text, kind text, message text);
-CREATE TABLE IF NOT EXISTS asset (project text, path text, data bytea, PRIMARY KEY (project, path));
+CREATE TABLE IF NOT EXISTS asset (
+	project text, path text, data bytea, documents jsonb, PRIMARY KEY (project, path)
+);
 `;

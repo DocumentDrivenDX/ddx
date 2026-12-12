@@ -2,6 +2,7 @@
 package scan
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -28,6 +29,7 @@ const (
 	maxScanBytes     = 32 * 1024 * 1024
 	maxReferenceWork = 500_000_000
 	maxTitleBytes    = 4096
+	maxIDBytes       = 512
 )
 
 var errReferenceBudget = errors.New("Markdown reference search exceeded the document budget")
@@ -67,8 +69,9 @@ type Document struct {
 }
 type Link struct{ Origin, Kind, Raw, Project, ID, Key, State string }
 type Image struct {
-	Path  string
-	Bytes []byte
+	Path      string
+	Bytes     []byte
+	Documents []string
 }
 type Issue struct{ Kind, Path, ID, Message string }
 
@@ -199,7 +202,7 @@ func configureProjects(configs []Config) ([]Config, error) {
 			}
 			config.Name = name
 		}
-		if !docgraph.ValidProjectName(config.Name) {
+		if len(config.Name) > maxIDBytes || !docgraph.ValidProjectName(config.Name) {
 			return nil, fmt.Errorf("invalid project name %q", config.Name)
 		}
 		if names[config.Name] {
@@ -267,12 +270,14 @@ func scanProject(ctx context.Context, config Config, recheck bool, candidates []
 	}
 	var previousPath string
 	var imageErr error
+	imageIndex := -1
 	for _, candidate := range candidates {
 		if err := ctx.Err(); err != nil {
 			return Project{}, s, nil, err
 		}
 		if candidate.path != previousPath {
 			previousPath = candidate.path
+			imageIndex = -1
 			var data []byte
 			data, imageErr = readImage(root, project.Path, candidate.path)
 			switch {
@@ -283,9 +288,14 @@ func scanProject(ctx context.Context, config Config, recheck bool, candidates []
 			default:
 				s.images[candidate.path] = sha256.Sum256(data)
 				if !recheck {
+					imageIndex = len(project.Images)
 					project.Images = append(project.Images, Image{Path: candidate.path, Bytes: data})
 				}
 			}
+		}
+		if imageIndex >= 0 {
+			image := &project.Images[imageIndex]
+			image.Documents = append(image.Documents, candidate.document)
 		}
 		if imageErr != nil && !recheck {
 			project.Issues = append(project.Issues, Issue{
@@ -376,15 +386,33 @@ func walkDocuments(ctx context.Context, projectRoot *os.Root, relativeRoot strin
 }
 
 func recordDocument(project *Project, path string, raw []byte, images map[imageCandidate]bool) {
+	addIssue := func(kind, id, message string) {
+		project.Issues = append(project.Issues, Issue{Kind: kind, Path: path, ID: id, Message: message})
+	}
+	if bytes.IndexByte(raw, 0) >= 0 {
+		addIssue("parse_error", "", "document contains a NUL byte")
+		return
+	}
 	parsed, err := docgraph.ParseContent(path, raw)
 	if errors.Is(err, docgraph.ErrNotDocGraphDocument) {
 		return
 	}
 	if err != nil {
-		project.Issues = append(project.Issues, Issue{Kind: "parse_error", Path: path, Message: err.Error()})
+		addIssue("parse_error", "", err.Error())
 		return
 	}
 	doc := parsed.Document
+	if len(doc.ID) > maxIDBytes || strings.IndexByte(doc.ID, 0) >= 0 {
+		addIssue("parse_error", "", fmt.Sprintf("document id must fit in %d bytes and contain no NUL", maxIDBytes))
+		return
+	}
+	refs := slices.DeleteFunc(parsed.Refs, func(ref docgraph.Ref) bool {
+		if strings.IndexByte(ref.Raw, 0) < 0 && strings.IndexByte(ref.Target, 0) < 0 && strings.IndexByte(ref.Kind, 0) < 0 {
+			return false
+		}
+		addIssue("parse_error", doc.ID, "reference contains a NUL: "+fmt.Sprintf("%q", ref.Raw))
+		return true
+	})
 	title := doc.Title
 	if len(title) > maxTitleBytes {
 		end := maxTitleBytes
@@ -402,7 +430,7 @@ func recordDocument(project *Project, path string, raw []byte, images map[imageC
 	project.Documents = append(project.Documents, Document{
 		ID: doc.ID, Path: path, Title: title, Status: doc.Status,
 		Frontmatter: frontmatter, Body: body, ContentHash: doc.ContentHash(),
-		Review: doc.Review, Oversize: oversize, refs: parsed.Refs,
+		Review: doc.Review, Oversize: oversize, refs: refs,
 	})
 	if !oversize {
 		if err := collectImagePaths(path, body, images); err != nil {

@@ -132,9 +132,13 @@ aside label {
 	border-radius: 0.35rem;
 	text-decoration: none;
 }
-#documents a:hover,
+#documents a:hover {
+	background: #eef1e7;
+	text-decoration: underline;
+}
 #documents a[aria-current] {
 	background: #e3ebdc;
+	box-shadow: inset 3px 0 var(--green);
 }
 #view {
 	min-width: 0;

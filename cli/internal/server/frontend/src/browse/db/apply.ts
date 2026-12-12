@@ -125,8 +125,8 @@ export async function applySync(db: PGlite, answer: unknown): Promise<void> {
 			[JSON.stringify(data.issues), JSON.stringify(data.failed_projects)]
 		);
 		await tx.query(
-			`INSERT INTO asset SELECT project, path, decode(data, 'base64')
-			FROM jsonb_to_recordset($1::jsonb) AS x(project text, path text, data text)`,
+			`INSERT INTO asset SELECT project, path, decode(data, 'base64'), documents
+			FROM jsonb_to_recordset($1::jsonb) AS x(project text, path text, data text, documents jsonb)`,
 			[JSON.stringify(data.assets)]
 		);
 		await tx.exec('DELETE FROM sync');
@@ -136,4 +136,10 @@ export async function applySync(db: PGlite, answer: unknown): Promise<void> {
 			data.source
 		]);
 	});
+}
+
+export async function maintainDocumentCopy(db: PGlite): Promise<void> {
+	// Reuse pages and recycle the WAL after replacing a full copy in memory.
+	await db.exec('VACUUM');
+	await db.exec('CHECKPOINT');
 }

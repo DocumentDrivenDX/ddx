@@ -84,7 +84,10 @@ that declares none refuses to load and names both files. An unreadable or
 out-of-project root is an issue and is skipped. If no declared root can be
 read, that project fails. A readable empty root is valid. Unreadable documents
 or folders and broken local image references become issues while the scan keeps
-the other documents. Documents over 32 MiB are listed as issues without reading
+the other documents. The project displays the path and reason for any issue
+that has no document row in the copy. A file with a NUL byte or an id with a NUL
+or more than 512 UTF-8 bytes is omitted with an issue. A reference containing a
+NUL is omitted with an issue on its document. Documents over 32 MiB are listed as issues without reading
 their contents. HELIX and Stemma each declare one (`docs/helix/`, `docs/stemma/`).
 
 The scanner reuses `docgraph.ParseDocument` per file, not `BuildGraph`, because
@@ -269,7 +272,7 @@ runs at a time.
  "failed_projects": [{"name": "b", "reason": "no readable document root: \"docs\": document root does not exist"}],
  "content": [{"key": ["a","FEAT-1"], "frontmatter": "ddx:\n  id: FEAT-1\n", "body": "# Login\n"}],
  "issues": [{"project": "a", "path": "docs/feat.md", "kind": "unresolved", "message": "c:X: project \"c\" is not loaded"}],
- "assets": [{"project": "a", "path": "docs/img/p.png", "data": "iVBORw0KGgo="}]}
+ "assets": [{"project": "a", "path": "docs/img/p.png", "data": "iVBORw0KGgo=", "documents": ["docs/feat.md"]}]}
 ```
 
   All these arrays are present, empty or not. Slice 4 adds
@@ -277,7 +280,9 @@ runs at a time.
 - **Errors** carry `{"error": code}`. For example another `format`, higher or
   lower, is 409 `{"error":"format","format":2}`; 503 is `not_ready`.
   `POST /api/refresh` answers 204, 409 `busy`, or 500 `scan` with a `message`.
-  401 and 403 are the listener's (job A).
+  401 and 403 are the listener's (job A). A failed refresh stays visible when
+  polling confirms only the same generation. A new published copy or successful
+  refresh clears the failure.
 - **Lock.** A sync holds one read lock across the generation check, every store
   read and retry, and the copy of the ddx-only data. It answers 503 until this
   run has published its first generation, whatever the store already holds.
@@ -380,7 +385,7 @@ sync(format integer, position text, source text, synced_at timestamptz)  -- one 
 project(name text primary key, revision text, dirty boolean, scanned_at timestamptz)
 content(key jsonb primary key, frontmatter text, body text)  -- a document's node key
 issue(project text, path text, kind text, message text)
-asset(project text, path text, data bytea, primary key (project, path))
+asset(project text, path text, data bytea, documents jsonb, primary key (project, path))
 ```
 
 - **One tab.** A tab takes the Web Lock `ddx-copy` when it loads and holds it
@@ -528,7 +533,11 @@ browser profile.
 - **History and diff** (server): one document in its own project, resolved commit
   ids only.
 - **Search** (page): case-insensitive substring over every copied project; each
-  result names its project, document, and heading.
+  result names its project, document, and heading. Search terms stay in tab
+  memory. History entries use an opaque search id and the field disables
+  autofill. Known limit in Chromium: main-thread search paused the page for
+  1.2 seconds with 2,000 8 KB documents and 3.7 seconds with ten 1.9 MB
+  documents made of headings. HELIX and Stemma were below those sizes.
 
 ## Slices
 

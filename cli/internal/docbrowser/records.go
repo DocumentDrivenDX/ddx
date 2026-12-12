@@ -38,9 +38,10 @@ type issueRecord struct {
 }
 
 type assetRecord struct {
-	Project string `json:"project"`
-	Path    string `json:"path"`
-	Data    []byte `json:"data"`
+	Project   string   `json:"project"`
+	Path      string   `json:"path"`
+	Data      []byte   `json:"data"`
+	Documents []string `json:"documents"`
 }
 
 type localRecords struct {
@@ -95,7 +96,7 @@ func scanRecords(set *scan.Set) ([]graphstore.Project, localRecords, error) {
 		}
 		for _, asset := range project.Images {
 			local.Assets = append(local.Assets, assetRecord{
-				Project: project.Name, Path: asset.Path, Data: append([]byte{}, asset.Bytes...),
+				Project: project.Name, Path: asset.Path, Data: append([]byte{}, asset.Bytes...), Documents: asset.Documents,
 			})
 		}
 	}

@@ -1,9 +1,10 @@
-import { expect, test } from '@playwright/test';
+import { chromium, expect, test } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { mkdtemp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 async function availablePort(): Promise<number> {
 	const socket = createServer();
@@ -53,11 +54,19 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 	);
 	await writeFile(
 		join(root, 'a/docs/guide.md'),
-		'---\nddx: {id: GUIDE}\n---\n# Guide\nA searchable term.'
+		'---\nddx: {id: GUIDE}\n---\n# Guide\nA searchable term.\n' +
+			'\nA paragraph for the scroll check.\n'.repeat(120)
 	);
 	await writeFile(
 		join(root, 'b/docs/target.md'),
 		'---\nddx: {id: TARGET}\n---\n# Cross-project target'
+	);
+	await writeFile(join(root, 'b/docs/nul.md'), '---\nddx: {id: NUL}\n---\ncontent\0');
+	await writeFile(join(root, 'b/docs/id-nul.md'), '---\nddx: {id: "nul\\0id"}\n---\n');
+	await writeFile(join(root, 'b/docs/long.md'), '---\nddx: {id: ' + 'x'.repeat(5000) + '}\n---\n');
+	await writeFile(
+		join(root, 'b/docs/ref-nul.md'),
+		'---\nddx: {id: REF, depends_on: ["bad\\0ref"]}\n---\n# Reference fixture'
 	);
 	const port = await availablePort();
 	const args = [
@@ -95,6 +104,11 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		await exit;
 	};
 	await page.addInitScript(() => {
+		const schedule = window.setInterval;
+		window.setInterval = ((callback: () => void, delay?: number) => {
+			if (delay === 30_000) Object.assign(window, { runPeriodicSync: callback });
+			return schedule(callback, delay);
+		}) as typeof window.setInterval;
 		const NativeWorker = Worker;
 		window.Worker = class extends NativeWorker {
 			override postMessage(message: string) {
@@ -123,10 +137,13 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		await page.getByRole('button', { name: 'Load documents' }).click();
 		await expect(page.getByRole('heading', { name: 'Document library' })).toBeVisible();
 		await expect(page.getByRole('status')).toContainText('Synced');
+		await expect(page.getByText('b · docs/nul.md · document contains a NUL byte')).toBeVisible();
+		await expect(page.getByText('docs/id-nul.md', { exact: false })).toBeVisible();
+		await expect(page.getByText('docs/long.md', { exact: false })).toBeVisible();
 		const baseline = requests.length;
 		const main = page.getByRole('main');
 		await page.getByRole('link', { name: 'Introduction' }).click();
-		await expect(main.getByRole('heading', { name: 'Introduction' })).toBeVisible();
+		await expect(main.getByRole('heading', { name: 'Introduction' })).toBeFocused();
 		await expect(main.locator('script')).toHaveCount(0);
 		await expect(main.getByRole('img', { name: 'dot' })).toHaveJSProperty('complete', true);
 		await expect(main.getByText('project "missing" is not loaded', { exact: false })).toBeVisible();
@@ -143,6 +160,31 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		await page.getByRole('button', { name: 'Search' }).click();
 		await expect(main.getByText('A searchable term.', { exact: false })).toBeVisible();
 		expect(requests.slice(baseline)).toEqual([]);
+		expect(page.url()).not.toContain('SEARCHABLE');
+		await main.getByRole('link', { name: 'Guide' }).click();
+		await expect(main.getByRole('heading', { name: 'Guide' })).toBeVisible();
+		await page.goBack();
+		await expect(main.getByRole('heading', { name: 'Search results' })).toBeVisible();
+		await page.goBack();
+		await expect(main.getByRole('heading', { name: 'Guide' })).toBeVisible();
+		await main.evaluate((view) => {
+			view.scrollTop = 400;
+		});
+		await page.getByRole('button', { name: 'Refresh' }).click();
+		await expect(page.getByRole('status')).toContainText('Synced');
+		await expect.poll(() => main.evaluate((view) => view.scrollTop)).toBe(400);
+		await page.goForward();
+		await expect(main.getByRole('heading', { name: 'Search results' })).toBeVisible();
+
+		for (const name of projects) await rename(join(root, name, 'docs'), join(root, name, 'temp'));
+		await page.getByRole('button', { name: 'Refresh' }).click();
+		await expect(page.getByRole('status')).toContainText('Refresh failed.');
+		await Promise.all([
+			page.waitForResponse('**/api/sync'),
+			page.evaluate(() => (window as unknown as { runPeriodicSync: () => void }).runPeriodicSync())
+		]);
+		await expect(page.getByRole('status')).toContainText('Refresh failed.');
+		for (const name of projects) await rename(join(root, name, 'temp'), join(root, name, 'docs'));
 
 		await writeFile(
 			join(root, 'a/docs/guide.md'),
@@ -150,6 +192,15 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		);
 		await page.getByRole('button', { name: 'Refresh' }).click();
 		await expect(main.getByText('Updated searchable text.', { exact: false })).toBeVisible();
+		await expect(page.getByRole('status')).toContainText('Synced');
+		await page.getByLabel('Project', { exact: true }).selectOption('b');
+		await page.getByRole('navigation').getByRole('link', { name: 'Reference fixture' }).click();
+		await expect(main.getByText('reference contains a NUL', { exact: false })).toBeVisible();
+		await writeFile(join(root, 'b/docs/ref-nul.md'), '---\nddx: [\n');
+		await page.getByRole('button', { name: 'Refresh' }).click();
+		await expect(page.getByText('docs/ref-nul.md', { exact: false })).toBeVisible();
+		await page.goBack();
+		await expect(main.getByRole('heading', { name: 'Search results' })).toBeVisible();
 		await stop(server);
 		await page.getByRole('button', { name: 'Refresh' }).click();
 		await expect(page.getByRole('status')).toContainText('ddx is not running');
@@ -164,6 +215,12 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 			location.hash = hash;
 		}, url.hash);
 		await expect(page.getByText('document root does not exist', { exact: false })).toBeVisible();
+		await page.getByLabel('Project', { exact: true }).selectOption('a');
+		await page.getByRole('navigation').getByRole('link', { name: 'Introduction' }).click();
+		await expect(
+			main.getByText('project "b" could not be read in the last refresh', { exact: false })
+		).toBeVisible();
+
 		await page.getByLabel('Project', { exact: true }).selectOption('b');
 		await page.getByRole('link', { name: 'Cross-project target' }).click();
 		await expect(main.getByRole('heading', { name: 'Cross-project target' })).toBeVisible();
@@ -178,6 +235,45 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		await page.reload();
 		await expect(page.getByRole('status')).toContainText('Not signed in');
 		await expect(page.getByRole('main')).toBeHidden();
+		const nextLink = new Promise<string>((resolve) => {
+			server.proc.stdout.on('data', (chunk) => {
+				const token = String(chunk).match(/http:\/\/127\.0\.0\.1:\d+\/#t=[^\s]+/);
+				if (token) resolve(token[0]);
+			});
+		});
+		server.proc.stdin.write('\n');
+
+		const profile = join(root, 'chrome-profile');
+		const context = await chromium.launchPersistentContext(profile, {
+			executablePath: process.env.DDX_BROWSER_CHROMIUM
+		});
+		const term = 'ddx-private-autofill-probe-4187';
+		try {
+			const persisted = context.pages()[0];
+			const launch = new URL(await nextLink);
+			const direct = encodeURIComponent(JSON.stringify(['a', 'GUIDE']));
+			await persisted.goto(launch.origin + '/#doc=' + direct);
+			await expect(persisted.getByRole('status')).toContainText('Not signed in');
+			await persisted.evaluate((hash) => {
+				location.hash = hash;
+			}, launch.hash);
+			await persisted.getByRole('button', { name: 'Load documents' }).click();
+			await expect(persisted.getByRole('heading', { name: 'Guide' })).toBeVisible();
+			const search = persisted.getByRole('searchbox');
+			await expect(search).toHaveAttribute('autocomplete', 'off');
+			await search.pressSequentially(term);
+			await search.press('Enter');
+			await expect(persisted.getByRole('heading', { name: 'Search results' })).toBeVisible();
+			expect(persisted.url()).not.toContain(term);
+		} finally {
+			await context.close();
+		}
+		const webData = new DatabaseSync(join(profile, 'Default', 'Web Data'), { readOnly: true });
+		try {
+			expect(webData.prepare('SELECT value FROM autofill WHERE value = ?').all(term)).toEqual([]);
+		} finally {
+			webData.close();
+		}
 	} finally {
 		await stop(server);
 		await rm(root, { recursive: true, force: true });

@@ -37,6 +37,10 @@ func (s *Set) RetainFailedProjects(previous *Set) {
 
 func resolve(set *Set) {
 	set.Unresolved = nil
+	failed := make(map[string]bool, len(set.Failures))
+	for _, failure := range set.Failures {
+		failed[failure.Name] = true
+	}
 	index := make(documentIndex, len(set.Projects))
 	for i := range set.Projects {
 		project := &set.Projects[i]
@@ -64,6 +68,9 @@ func resolve(set *Set) {
 			doc.Links = nil
 			for _, ref := range doc.refs {
 				link, reason := index.resolve(project.Name, ref)
+				if link.State == "unloaded" && failed[link.Project] {
+					reason = fmt.Sprintf("project %q could not be read in the last refresh", link.Project)
+				}
 				if link.Project == project.Name && link.ID == doc.ID {
 					continue
 				}

@@ -65,6 +65,7 @@ func TestSync(t *testing.T) {
 		require.Len(t, initial.Content, len(initial.Nodes))
 		require.Len(t, initial.Assets, 1)
 		require.Equal(t, "docs/img/p.png", initial.Assets[0].Path)
+		require.Equal(t, []string{"docs/feat.md"}, initial.Assets[0].Documents)
 		require.Contains(t, initial.BodyFor("a", "FEAT-1"), "# A Feature")
 
 		nodes := make(map[graphstore.Ref]bool)
