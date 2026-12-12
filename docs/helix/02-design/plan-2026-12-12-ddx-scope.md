@@ -261,6 +261,11 @@ folders and is checked by a file list and a build.
   folder: after G nothing calls `Path` and `JoinProject`, which create them), `doctor`, `evidence` (one constant moves to `docgraph`), unused parts of
   `internal/git`; hooks and scripts that guard deleted code; README, website,
   library skills and prompts.
+- **Release blockers.** Remove server guidance in `website/content/docs/concepts/_index.md`,
+  `website/content/docs/concepts/architecture.md`, `website/content/docs/concepts/software-factory.md`
+  and `website/content/docs/ecosystem/_index.md`. Update the recording at
+  `website/static/demos/08-helix-quickstart.cast` and update the shipped skills
+  that teach `ddx run`, `ddx try` or `ddx work` before release.
 - **Keep:** `internal/git/exec.go`, the repository lookup, and the `merge-policy` hook.
 - **Proof:** the site builds and has no command page for a removed command. The three trial projects below pass.
 

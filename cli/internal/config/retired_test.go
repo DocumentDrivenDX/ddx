@@ -19,12 +19,27 @@ func retireSettings(t *testing.T) {
 	t.Cleanup(func() { *schema = saved })
 	var parsed map[string]any
 	require.NoError(t, json.Unmarshal(saved, &parsed))
+	properties := parsed["properties"].(map[string]any)
 	for _, key := range retirableKeys {
-		delete(parsed["properties"].(map[string]any), key)
+		if key == "server" {
+			require.NotContains(t, properties, key, "the retired server setting must stay out of the schema")
+		} else {
+			require.Contains(t, properties, key, "every other retirable key must still be in the schema")
+		}
+		delete(properties, key)
 	}
 	var err error
 	*schema, err = json.Marshal(parsed)
 	require.NoError(t, err)
+}
+
+func TestRetiredSettings_ServerCompatibility(t *testing.T) {
+	text := []byte("version: \"1.0\"\n" + library + "server:\n  tsnet:\n    enabled: true\n")
+	_, err := ParseSettings("config.yaml", text)
+	require.NoError(t, err)
+	reset, err := ResetSettings(text)
+	require.NoError(t, err)
+	assert.Equal(t, decode(t, text)["server"], decode(t, reset)["server"])
 }
 
 func decode(t *testing.T, data []byte) map[string]any {

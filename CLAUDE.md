@@ -65,7 +65,8 @@ make -C cli build
 cd cli/internal/docbrowser/web
 bun install --frozen-lockfile
 bun run test:unit -- --run
-DDX_BROWSER_BINARY="$PWD/../../../build/ddx" bun run test:e2e
+bunx playwright install chromium
+DDX_BROWSER_ORDINARY_BINARY="$PWD/../../../build/ddx" bun run test:e2e --grep-invert '\(Truss\)'
 ```
 
 ### Project Structure Navigation

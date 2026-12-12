@@ -1582,9 +1582,6 @@ triage it without tailing JSONL agent-logs for empty harness/route fields.`,
 	return cmd
 }
 
-// collectOperatorAttentionReleases scans every bead's event stream for the
-// operator_attention events emitted by the wedge-release primitives and returns
-// them oldest-first.
 func dashIfEmpty(s string) string {
 	if s == "" {
 		return "-"
@@ -1592,6 +1589,9 @@ func dashIfEmpty(s string) string {
 	return s
 }
 
+// collectOperatorAttentionReleases scans every bead's event stream for the
+// operator_attention events emitted by the wedge-release primitives and returns
+// them oldest-first.
 func (f *CommandFactory) collectOperatorAttentionReleases() ([]beadOperatorAttentionRow, error) {
 	s := f.beadStore()
 	beads, err := s.ReadAll(context.Background())

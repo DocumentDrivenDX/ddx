@@ -3,8 +3,13 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { mkdtemp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+
+const ordinaryBinary =
+	process.env.DDX_BROWSER_ORDINARY_BINARY ??
+	resolve(dirname(fileURLToPath(import.meta.url)), '../../../../../build/ddx');
 
 async function availablePort(): Promise<number> {
 	const socket = createServer();
@@ -23,9 +28,7 @@ async function availablePort(): Promise<number> {
 test('T-UI-1: consent, inert Markdown, local reads, search, refresh and an offline open tab', async ({
 	page
 }) => {
-	const binary = process.env.DDX_BROWSER_BINARY;
-	if (!binary)
-		throw new Error('Set DDX_BROWSER_BINARY to a ddx binary with the embedded browser build');
+	const binary = process.env.DDX_BROWSER_BINARY ?? ordinaryBinary;
 	const root = await mkdtemp(join(tmpdir(), 'ddx-browser-test-'));
 	const projects = ['a', 'b'];
 	const weft = process.env.DDX_EXPECT_WEFT_SYNC === '1';
@@ -295,7 +298,8 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 
 		const profile = join(root, 'chrome-profile');
 		const context = await chromium.launchPersistentContext(profile, {
-			executablePath: process.env.DDX_BROWSER_CHROMIUM
+			executablePath: process.env.DDX_BROWSER_CHROMIUM,
+			channel: process.env.DDX_BROWSER_CHROMIUM ? undefined : 'chromium'
 		});
 		const term = 'ddx-private-autofill-probe-4187';
 		try {

@@ -91,10 +91,18 @@ for (const [kind, binary] of [
 	['Truss', trussBinary]
 ] as const) {
 	test(`clear and load again restores offline navigation (${kind})`, async ({ page, context }) => {
-		test.skip(!binary, 'Set the browser binary');
+		test.skip(
+			!binary || (kind === 'Truss' && process.env.DDX_EXPECT_WEFT_SYNC !== '1'),
+			kind === 'Truss'
+				? 'Requires the Truss build and DDX_EXPECT_WEFT_SYNC=1'
+				: 'Set DDX_BROWSER_ORDINARY_BINARY'
+		);
 		const server = await browserServer(binary!);
 		try {
 			await firstCopy(page, await server.firstLink);
+			await expect(page.getByRole('status')).toHaveText(
+				kind === 'Truss' ? /· truss / : /· ddx$/
+			);
 			await page.getByRole('button', { name: 'Clear the copy' }).click();
 			await expect(page.getByRole('status')).toContainText('Saved copy cleared');
 			const launch = new URL(await server.newLink());

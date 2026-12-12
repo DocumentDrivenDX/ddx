@@ -101,7 +101,7 @@ func writeIndex(outDir string, root *cobra.Command) error {
 		if sub.Hidden {
 			continue
 		}
-		if sub.Name() == "agent" {
+		if sub.Name() == "agent" || sub.Name() == "help" {
 			continue
 		}
 		name := sub.Name()

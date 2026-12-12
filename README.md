@@ -33,10 +33,27 @@ ddx doc browse
 
 ## Upgrading from a release with the server
 
-If you installed the DDx background service, run `ddx server uninstall` with
-the old binary before upgrading. If that host has `.ddx/tsnet`, remove its
-node from your network as well. Browse documents with `ddx doc browse` and run
-agents directly.
+Remove any installed DDx background service to stop its automatic restarts.
+Before upgrading, run `ddx server uninstall` with the old binary. After upgrading,
+use the steps for your platform.
+
+**macOS**
+
+```bash
+launchctl bootout "gui/$(id -u)/com.documentdrivendx.ddx-server"
+rm -f "$HOME/Library/LaunchAgents/com.documentdrivendx.ddx-server.plist"
+```
+
+**Linux**
+
+```bash
+systemctl --user disable --now ddx-server.service
+rm -f "$HOME/.config/systemd/user/ddx-server.service"
+systemctl --user daemon-reload
+```
+
+If the host has `.ddx/tsnet`, remove its node from your network as well.
+Browse documents with `ddx doc browse` and run agents directly.
 
 ## Development
 
@@ -70,7 +87,8 @@ make -C cli build
 cd cli/internal/docbrowser/web
 bun install --frozen-lockfile
 bun run test:unit -- --run
-DDX_BROWSER_BINARY="$PWD/../../../build/ddx" bun run test:e2e
+bunx playwright install chromium
+DDX_BROWSER_ORDINARY_BINARY="$PWD/../../../build/ddx" bun run test:e2e --grep-invert '\(Truss\)'
 ```
 
 ## Key Commands

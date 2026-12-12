@@ -28,6 +28,7 @@ type providerCLIDescendant struct {
 	Comm string
 }
 
+// TestMain uses this guard to catch provider processes left by the command tests.
 func ensureNoRealProviderCLIDescendants(rootPID int) error {
 	if runtime.GOOS == "windows" {
 		return nil

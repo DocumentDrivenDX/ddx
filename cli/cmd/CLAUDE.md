@@ -4,22 +4,17 @@ Developer guidance for DDx command-line interface and frontend development.
 
 ## Development Commands
 
-### Frontend Development (SvelteKit)
+### Document Browser Development
 
-The web UI is a SvelteKit application built with Bun:
+Run these commands from the repository root. The CLI build embeds the browser.
 
 ```bash
-# Install dependencies and start dev server
-cd cli/internal/server/frontend && bun install && bun run dev
-
-# Run unit tests
-bun run test
-
-# Run e2e tests with Playwright
-bun run test:e2e
+make -C cli build
+cd cli/internal/docbrowser/web
+bun run test:unit -- --run
+bunx playwright install chromium
+DDX_BROWSER_ORDINARY_BINARY="$PWD/../../../build/ddx" bun run test:e2e --grep-invert '\(Truss\)'
 ```
-
-Frontend build output is embedded into the Go binary.
 
 ### CLI Development
 

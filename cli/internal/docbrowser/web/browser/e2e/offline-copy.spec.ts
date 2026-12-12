@@ -27,8 +27,10 @@ for (const [variant, selectedBinary] of variants) {
 		context
 	}) => {
 		test.skip(
-			!selectedBinary || process.env.DDX_EXPECT_WEFT_SYNC !== '1',
-			'Set both build binaries'
+			!selectedBinary || (variant === 'Truss' && process.env.DDX_EXPECT_WEFT_SYNC !== '1'),
+			variant === 'Truss'
+				? 'Requires the Truss build and DDX_EXPECT_WEFT_SYNC=1'
+				: 'Set DDX_BROWSER_ORDINARY_BINARY'
 		);
 		const root = await mkdtemp(join(tmpdir(), 'ddx-offline-test-'));
 		const home = join(root, 'home');

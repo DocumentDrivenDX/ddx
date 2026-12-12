@@ -30,14 +30,14 @@ if [[ "${1:-}" == "--hash-only" ]]; then content_hash; exit 0; fi
 
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
 
-COMMAND='(cd cli && make test-full) && (cd cli && go build -o ../bin/ddx . && go test ./cmd -run TestE2ESmokeJourney -count=1) && (cd cli && make frontend-rebuild && make build) && (cd cli/internal/docbrowser/web && bun run test:unit -- --run) && (cd cli/internal/docbrowser/web && bunx playwright install --with-deps chromium && DDX_BROWSER_BINARY="$PWD/../../../build/ddx" DDX_BROWSER_ORDINARY_BINARY="$PWD/../../../build/ddx" bun run test:e2e)'
+COMMAND='(cd cli && make test-full) && (cd cli && go build -o ../bin/ddx . && go test ./cmd -run TestE2ESmokeJourney -count=1) && (cd cli && make frontend-rebuild && make build) && (cd cli/internal/docbrowser/web && bun run test:unit -- --run) && (cd cli/internal/docbrowser/web && bunx playwright install --with-deps chromium && env -u DDX_BROWSER_BINARY -u DDX_EXPECT_WEFT_SYNC DDX_BROWSER_ORDINARY_BINARY="$PWD/../../../build/ddx" bun run test:e2e --grep-invert "\(Truss\)")'
 
 run_suite() {
   (cd cli && make test-full)
   (cd cli && go build -o ../bin/ddx . && go test ./cmd -run TestE2ESmokeJourney -count=1)
   (cd cli && make frontend-rebuild && make build)
   (cd cli/internal/docbrowser/web && bun run test:unit -- --run)
-  (cd cli/internal/docbrowser/web && bunx playwright install --with-deps chromium && DDX_BROWSER_BINARY="$PWD/../../../build/ddx" DDX_BROWSER_ORDINARY_BINARY="$PWD/../../../build/ddx" bun run test:e2e)
+  (cd cli/internal/docbrowser/web && bunx playwright install --with-deps chromium && env -u DDX_BROWSER_BINARY -u DDX_EXPECT_WEFT_SYNC DDX_BROWSER_ORDINARY_BINARY="$PWD/../../../build/ddx" bun run test:e2e --grep-invert "\(Truss\)")
 }
 
 echo ">> running full suite: ddx-heavy"

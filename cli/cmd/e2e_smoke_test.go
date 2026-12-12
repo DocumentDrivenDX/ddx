@@ -19,7 +19,7 @@ func TestRetiredCommandsPrintOneLineAndFail(t *testing.T) {
 		args []string
 		hint string
 	}{
-		{[]string{"server", "start", "--tsnet"}, "Use ddx doc browse"},
+		{[]string{"server", "start", "--tsnet"}, "Remove any installed background service using the README"},
 		{[]string{"worker", "enable"}, "Run your agent directly"},
 		{[]string{"try", "ddx-example"}, "Run your agent directly"},
 		{[]string{"work", "--watch"}, "Run your agent directly"},
@@ -29,7 +29,14 @@ func TestRetiredCommandsPrintOneLineAndFail(t *testing.T) {
 		require.NotZero(t, code, "%v: %s", tc.args, out)
 		assert.Contains(t, out, "ddx "+tc.args[0]+" was removed")
 		assert.Contains(t, out, tc.hint)
+		if tc.args[0] == "server" {
+			assert.Contains(t, out, "#upgrading-from-a-release-with-the-server")
+			assert.Contains(t, out, "Use ddx doc browse")
+		}
 		assert.Equal(t, 1, strings.Count(out, "\n"), "%v: %s", tc.args, out)
+		help, helpCode := runInDir(t, binary, dir, "help", tc.args[0])
+		assert.Equal(t, code, helpCode, "%s help exit code", tc.args[0])
+		assert.Equal(t, out, help, "%s help text", tc.args[0])
 	}
 }
 

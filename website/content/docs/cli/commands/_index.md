@@ -17,7 +17,6 @@ Auto-generated reference for every `ddx` command.
 | [`ddx doc`](/docs/cli/commands/ddx_doc/) | Document dependency graph and staleness tracking |
 | [`ddx doctor`](/docs/cli/commands/ddx_doctor/) | Check installation health and diagnose issues |
 | [`ddx exec`](/docs/cli/commands/ddx_exec/) | Validate and run DDx execution definitions |
-| [`ddx help`](/docs/cli/commands/ddx_help/) | Help about any command |
 | [`ddx init`](/docs/cli/commands/ddx_init/) | Initialize DDx in current project |
 | [`ddx jq`](/docs/cli/commands/ddx_jq/) | Process JSON with jq expressions |
 | [`ddx list`](/docs/cli/commands/ddx_list/) | List available DDx resources |
