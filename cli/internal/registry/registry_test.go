@@ -190,7 +190,7 @@ func TestExpandHome(t *testing.T) {
 func TestLoadSaveState(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Override HOME so LoadState/SaveState use our temp dir.
+	// Override HOME so the installed state use our temp dir.
 	orig := os.Getenv("HOME")
 	t.Setenv("HOME", tmpDir)
 	defer func() { _ = os.Setenv("HOME", orig) }()
@@ -208,8 +208,15 @@ func TestLoadSaveState(t *testing.T) {
 		Installed: []InstalledEntry{entry},
 	}
 
-	if err := SaveState(state); err != nil {
-		t.Fatalf("SaveState: %v", err)
+	file, err := state.File(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(file.Path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file.Path, file.Data, 0o644); err != nil {
+		t.Fatal(err)
 	}
 
 	loaded, err := LoadState()

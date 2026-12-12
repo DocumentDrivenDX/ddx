@@ -20,7 +20,7 @@ import (
 func writeRegistryInstalled(t *testing.T, entries []registry.InstalledEntry) {
 	t.Helper()
 	state := &registry.InstalledState{Installed: entries}
-	require.NoError(t, registry.SaveState(state))
+	saveInstalledFixture(t, state, false)
 }
 
 type updateInstallCall struct {
@@ -29,10 +29,10 @@ type updateInstallCall struct {
 	skillTargets []string
 }
 
-// saveGlobalInstalled writes the machine-wide install record.
-func saveGlobalInstalled(t *testing.T, state *registry.InstalledState) {
+// saveInstalledFixture writes a test install record.
+func saveInstalledFixture(t *testing.T, state *registry.InstalledState, global bool) {
 	t.Helper()
-	f, err := state.File(true)
+	f, err := state.File(global)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Dir(f.Path), 0o755))
 	require.NoError(t, os.WriteFile(f.Path, f.Data, 0o644))
@@ -108,13 +108,13 @@ func TestUpdateGlobal_UpdatesGlobalNotProject(t *testing.T) {
 	globalSentinel := filepath.Join(globalPluginDir, "root-sentinel.txt")
 	require.NoError(t, os.WriteFile(globalSentinel, []byte("global-side"), 0o644))
 
-	saveGlobalInstalled(t, &registry.InstalledState{
+	saveInstalledFixture(t, &registry.InstalledState{
 		Installed: []registry.InstalledEntry{{
 			Name:    "helix",
 			Version: "0.1.0",
 			Type:    registry.PackageTypeWorkflow,
 		}},
-	})
+	}, true)
 
 	call := &updateInstallCall{}
 	factory := NewCommandFactory(workDir)
@@ -181,13 +181,13 @@ func TestUpdate_RespectsConventionVsInTreeMode(t *testing.T) {
 		globalSentinel := filepath.Join(globalPluginDir, "root-sentinel.txt")
 		require.NoError(t, os.WriteFile(globalSentinel, []byte("global-side"), 0o644))
 
-		require.NoError(t, registry.SaveState(&registry.InstalledState{
+		saveInstalledFixture(t, &registry.InstalledState{
 			Installed: []registry.InstalledEntry{{
 				Name:    "helix",
 				Version: "0.1.0",
 				Type:    registry.PackageTypeWorkflow,
 			}},
-		}))
+		}, false)
 
 		call := &updateInstallCall{}
 		factory := NewCommandFactory(workDir)
@@ -250,13 +250,13 @@ func TestUpdate_RespectsConventionVsInTreeMode(t *testing.T) {
 		globalSentinel := filepath.Join(globalPluginDir, "root-sentinel.txt")
 		require.NoError(t, os.WriteFile(globalSentinel, []byte("global-side"), 0o644))
 
-		require.NoError(t, registry.SaveState(&registry.InstalledState{
+		saveInstalledFixture(t, &registry.InstalledState{
 			Installed: []registry.InstalledEntry{{
 				Name:    "helix",
 				Version: "0.1.0",
 				Type:    registry.PackageTypeWorkflow,
 			}},
-		}))
+		}, false)
 
 		call := &updateInstallCall{}
 		factory := NewCommandFactory(workDir)
@@ -306,13 +306,13 @@ func TestUpdateGlobal_RefreshesAgentTierLinks(t *testing.T) {
 	env := NewTestEnvironment(t, WithGitInit(false))
 	workDir := env.Dir
 
-	saveGlobalInstalled(t, &registry.InstalledState{
+	saveInstalledFixture(t, &registry.InstalledState{
 		Installed: []registry.InstalledEntry{{
 			Name:    "helix",
 			Version: "0.1.0",
 			Type:    registry.PackageTypeWorkflow,
 		}},
-	})
+	}, true)
 
 	call := &updateInstallCall{}
 	factory := NewCommandFactory(workDir)

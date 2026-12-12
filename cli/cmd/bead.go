@@ -367,8 +367,8 @@ func (f *CommandFactory) beadStoreRoot() string {
 }
 
 // beadStatusBackend is the narrowest sub-interface that satisfies both
-// `ddx bead status`'s own counts query and collectActiveWorkSnapshot's
-// activeWorkStore requirement (ClaimLease is not part of bead.Backend).
+// `ddx bead status`'s own counts query and activework.Collect's
+// lease lookup requirement (ClaimLease is not part of bead.Backend).
 type beadStatusBackend interface {
 	bead.Backend
 	ClaimLease(id string) (bead.ClaimLeaseRecord, bool, error)
@@ -1591,6 +1591,13 @@ triage it without tailing JSONL agent-logs for empty harness/route fields.`,
 // collectOperatorAttentionReleases scans every bead's event stream for the
 // operator_attention events emitted by the wedge-release primitives and returns
 // them oldest-first.
+func dashIfEmpty(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
 func (f *CommandFactory) collectOperatorAttentionReleases() ([]beadOperatorAttentionRow, error) {
 	s := f.beadStore()
 	beads, err := s.ReadAll(context.Background())
@@ -1976,7 +1983,7 @@ func (f *CommandFactory) newBeadStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			activeWork, err := collectActiveWorkSnapshot(projectRoot, s, time.Now().UTC())
+			activeWork, err := activework.Collect(projectRoot, s, time.Now().UTC())
 			if err != nil {
 				return err
 			}

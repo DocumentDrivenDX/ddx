@@ -270,6 +270,16 @@ func formattedVersion(version string) string {
 	return version
 }
 
+func normalizeVersionCommit(commit string) string {
+	commit = strings.TrimSpace(commit)
+	switch strings.ToLower(commit) {
+	case "", "unknown", "dev", "none":
+		return ""
+	default:
+		return commit
+	}
+}
+
 func (f *CommandFactory) versionOutput() string {
 	return fmt.Sprintf("DDx %s\nCommit: %s\nBuilt: %s\n", formattedVersion(f.Version), f.Commit, f.Date)
 }

@@ -521,7 +521,7 @@ func TestPluginListGlobal_EnumeratesFromGlobalTier(t *testing.T) {
 			{Name: "helix", Version: "1.0.0", Type: registry.PackageTypeWorkflow},
 		},
 	}
-	saveGlobalInstalled(t, globalState)
+	saveInstalledFixture(t, globalState, true)
 
 	factory := NewCommandFactory(workDir)
 
@@ -593,7 +593,7 @@ func TestPluginShowGlobal_ReportsFromGlobalTier(t *testing.T) {
 			{Name: "helix", Version: "2.0.0", Type: registry.PackageTypeWorkflow, Source: "https://example.com/helix"},
 		},
 	}
-	saveGlobalInstalled(t, globalState)
+	saveInstalledFixture(t, globalState, true)
 
 	factory := NewCommandFactory(workDir)
 

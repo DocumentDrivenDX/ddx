@@ -67,16 +67,6 @@ func parseDDXVersionCommit(output string) string {
 	return normalizeVersionCommit(matches[1])
 }
 
-func normalizeVersionCommit(commit string) string {
-	commit = strings.TrimSpace(commit)
-	switch strings.ToLower(commit) {
-	case "", "unknown", "dev", "none":
-		return ""
-	default:
-		return commit
-	}
-}
-
 // binarySnapshot captures the on-disk identity of an executable so tests can
 // verify reinstall detection behavior independently from the refresh hook.
 type binarySnapshot struct {

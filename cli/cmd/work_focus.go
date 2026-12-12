@@ -384,10 +384,3 @@ func printWorkFocusText(cmd *cobra.Command, r WorkFocusReport) error {
 
 	return nil
 }
-
-func dashIfEmpty(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
-}
