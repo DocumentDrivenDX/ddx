@@ -132,7 +132,8 @@ to the document that defines it.
    stale, and search from it, including with the server stopped. The first
    version copies all projects as one generation each time; change-by-change
    sync comes later. Each sync applies a complete generation atomically. On a
-   failed sync or version mismatch the last readable copy stays.
+   failed sync or refused storage leaves the last readable copy intact. A new
+   page discards a copy made in an incompatible format and downloads it after sign-in.
    A refresh removes projects the user no longer lists. A listed project that
    cannot be read keeps its last good scan and shows an issue while other
    projects update. A reference to a missing, unloaded, or
@@ -196,8 +197,10 @@ as inert text; no write route exists; a symlink out of the root is not read.
 - Truss cannot start or load (incompatible version, running as root): reported as unavailable; ddx syncs without it and
   files are left alone.
 - The port is taken: `ddx doc browse` stops and says so.
-- The first version works in one tab at a time; another tab says so.
-- The browser evicts or lacks storage: the page says so and copies again.
+- An update in one tab keeps the current copy readable in another. Clearing
+  from either tab removes the copy and offline app for the whole origin.
+- If the browser refuses storage or runs out of space, the page explains the
+  failure and the last saved copy stays readable.
 - A project fails to scan, or changes twice while being scanned: the page
   shows the failure and keeps its last good copy, even after a ddx restart.
   Other projects advance. If all scans fail the previous snapshot stays.
@@ -213,6 +216,10 @@ a copy synced from Truss equals one synced from ddx.
 
 ## Constraints and Assumptions
 
+- On 2026-12-12 the owner accepted an unencrypted document copy on disk in
+  the browser profile. The page discloses that anyone who can use the profile
+  can read it and asks before the first download. Downloads and refresh still
+  need sign-in. Offline reading shows the age of the saved copy.
 - Git is authoritative; the index holds nothing the files do not.
 - Truss is experimental and supports PostgreSQL 18.6. Its graph interface runs
   in its Python host today; its Go interface is reviewed, not built. DDx syncs

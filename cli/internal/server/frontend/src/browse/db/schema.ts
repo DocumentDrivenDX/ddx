@@ -2,13 +2,14 @@ import { PGlite } from '@electric-sql/pglite';
 
 export const format = 1;
 
-export function openDocumentDatabase(): Promise<PGlite> {
+export function openDocumentDatabase(archive?: Blob): Promise<PGlite> {
 	return PGlite.create('memory://', {
-		startParams: [...PGlite.defaultStartParams, '-c', 'shared_buffers=16MB']
+		startParams: [...PGlite.defaultStartParams, '-c', 'shared_buffers=16MB'],
+		...(archive ? { loadDataDir: archive } : {})
 	});
 }
 
-export const schema = `
+export const graphSchema = `
 CREATE TABLE IF NOT EXISTS node (
 	type text, key jsonb, fields jsonb, PRIMARY KEY (type, key)
 );
@@ -18,15 +19,20 @@ CREATE TABLE IF NOT EXISTS link (
 );
 CREATE INDEX IF NOT EXISTS link_source ON link(source_type, source_key);
 CREATE INDEX IF NOT EXISTS link_target ON link(target_type, target_key);
+`;
+
+export const localSchema = `
 CREATE TABLE IF NOT EXISTS sync (
 	format integer NOT NULL, position text NOT NULL, source text NOT NULL, synced_at timestamptz NOT NULL
 );
 CREATE TABLE IF NOT EXISTS project (
 	name text PRIMARY KEY, revision text, dirty boolean, scanned_at timestamptz
 );
-CREATE TABLE IF NOT EXISTS content (key jsonb PRIMARY KEY, frontmatter text, body text);
+CREATE TABLE IF NOT EXISTS content (key jsonb PRIMARY KEY, frontmatter text, body text, path text, title text);
 CREATE TABLE IF NOT EXISTS issue (project text, path text, kind text, message text);
 CREATE TABLE IF NOT EXISTS asset (
 	project text, path text, data bytea, documents jsonb, PRIMARY KEY (project, path)
 );
 `;
+
+export const schema = graphSchema + localSchema;

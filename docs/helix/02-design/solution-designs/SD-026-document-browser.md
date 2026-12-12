@@ -338,43 +338,100 @@ is a random value plus a counter. It answers `ErrNotReady` before the first
 `Replace`. In slice 3 it answers `ErrStartOver` for every position that is not
 current, so every answer with data is complete; later slices may send changes.
 
-**Then Truss** (CONTRACT-015, reviewed, on Truss branch `easel/truss-go-embed` at
-`592be1d2`; not built). The adapter implements `Store`.
+**Then Truss** (CONTRACT-015). The server adapter implements `Store` behind
+the `truss` build tag. The ordinary build uses Memory and has no dependency
+on unreleased modules. The development build uses the Truss graph host from
+`b5a17f5f` and the local PostgreSQL host in the example merge `9200c216`.
 
 - `Replace`: one `truss.Scope` per project in one `Graph.Replace` inside
   one `local.Store.Write`. Include the last good scope for each listed project
   that failed. If any listed project lacks such a scope, leave Truss untouched
   and publish the healthy projects and failure names from ddx's own store.
-  `Remove` contains stored names absent from the user's current list. A scan
-  failure does not authorize removal. The Truss adapter never sends an empty set.
+  `Remove` contains stored names absent from the current library or now known
+  to be empty. An unreadable project without a retained scan is never removed
+  from Truss. That refresh uses Memory and retries Truss on the next complete
+  scan. An entirely empty library also uses Memory until it contains a document.
   One call carries at most 16 MiB.
 - **Keys.** A node's `["project","id"]` is two `String` values. A link's single
-  key value is the `String` `project/hash`, split at the first `/` on the way back
-  (a project name has none), for changed and deleted links alike.
+  key value is the `String` `project/hash` for changed and deleted links alike.
+  The catalog carries the graph record fields as a JSON string on each node or
+  link. Document bodies, frontmatter, images, and diagnostics stay in ddx's
+  server memory and travel in the existing full sync response.
 - `Changes`: `Graph.Changes` in a `local.Store.Read`; a `StartOverError` is
   `ErrStartOver`. Each server start gives new positions, so the page takes one
   full copy. The endpoint's fence also covers a server joined while running.
-- ddx commits the catalog bundle. One from another Truss release fails before the
-  database is touched.
-- **One ddx per workspace.** A workspace keeps its port, so a second run stops at
-  the taken port before it opens the store. No lock file is needed.
-- If Truss fails, `ddx` puts its last scan into a new `Memory`, so the page takes
-  a full copy and shows the reason; nothing is deleted.
-- The store is in the workspace directory (§Listener). `--no-truss` keeps
-  `Memory` and starts no database.
+- ddx commits a matching catalog bundle. An updated installation creates a
+  new server-side store within the same workspace and publishes a full copy on
+  the next sync. The workspace keeps its port.
+- **One ddx per workspace.** A workspace records its port after the first successful
+  listen. A second run stops at the taken port before it opens the store.
+- If Truss fails, ddx switches to Memory and the page takes a full copy.
+  The page names the fallback and the terminal displays the detailed reason.
+- The store is in the workspace directory (§Listener). Tagged builds with the
+  Weft page expose `--workspace` and `--no-truss`. The ordinary build always uses
+  Memory. A tagged build without Weft uses Memory and reports the fallback.
+
+For a tagged development build, use a disposable Truss checkout at
+`9200c216` and stage its Go runtime with `scripts/build-go-runtime.py`.
+Put the ddx `cli` and Truss `hosts/go` modules in a temporary Go workspace.
+That workspace supplies local replacements for
+`github.com/DocumentDrivenDX/weft/bindings/go` and
+`github.com/DocumentDrivenDX/pgserver/go` from the prepared builds. Build
+with `go build -tags truss`. The checked-in `truss.catalog` is generated
+from `truss.umf.json` with the matching Truss `scripts/build-go-catalog.py`
+and document revision `r1`.
+
+### Weft browser copy
+
+An opt-in frontend build sets `DDX_WEFT_WEB_DIR` to a directory containing
+`weft_wasm.js` and `weft_wasm_bg.wasm` from Weft's copy-only browser build at
+`b27a5f01` or a compatible release. These files are staged into the generated
+bundle. The ordinary build keeps its existing copy and needs neither file.
+
+A Weft page requests sync format 2. A full answer starts with the project,
+content, asset, and issue records in one NDJSON message. The following lines
+are native `copy.apply` items from Truss. Memory emits the same item form.
+The server finishes with the position and item count after the store read
+commits. An unchanged answer consists only of that final line with a zero count.
+Sync still sends full generations and unchanged replies.
+
+The page owns a single PGlite worker for the life of the tab. It applies graph
+items in batches of at most 256 KiB, with a larger item sent to Weft alone.
+The worker receives the whole answer before opening a write transaction, so
+local reads continue while waiting for ddx. It verifies that the copy position
+is unchanged and checks the final position, item count, and response end
+before committing the graph and local records in the same transaction.
+Server sync and refresh work is bounded to 45 seconds. The page allows 60
+seconds for each request and displays a timeout with a retry message. A cut-off
+response rolls back the transaction. On a full copy the worker carries forward
+nodes and links belonging to failed projects whose snapshots were omitted,
+keeping links only if both endpoints still exist.
+
+The library reads all `copy.list` pages in one transaction and orders titles
+in the page. Document graph details come from `copy.node` and
+`copy.neighborhood`. Body search uses ddx's local content records, with title
+and path derived from the graph records in the same transaction. Each tab
+opens an empty format-2 database for Weft.
 
 ## Local Copy
 
-Slice 3 currently keeps the copy only in the open tab, pending the storage
-decision. `openDocumentDatabase` in `src/browse/db/schema.ts` opens PGlite in
-memory. The page asks before downloading documents, keeps that copy readable
-if ddx stops, and loses it when the tab closes or reloads. IndexedDB, the
-service worker, and the stored-data clear action wait for that decision.
+On 2026-12-12 the owner accepted an unencrypted document copy in the browser
+profile. Before downloading, the page tells the reader that anyone who can
+use that profile can read the copy. Sign-in still gates downloads and refresh.
+An existing copy opens and can be searched with ddx stopped, including in a
+new tab or after closing the browser.
+
+`openDocumentDatabase()` in `src/browse/db/schema.ts` opens a new PGlite
+instance or restores the last complete archive. The worker saves that archive
+as one IndexedDB record in `ddx-docs`. It replaces the record only after SQL
+commits and a complete archive is available. If storage refuses the write,
+the record remains intact and the worker restores the previous copy. With no saved
+copy yet, documents stay in memory for the visit and the page says they are not saved.
 
 - **What it holds.** For every loaded project: all documents with frontmatter and
   body, requirements, links, issues, referenced images, and freshness. It is
   derived, never edited, and can always be copied again.
-- **Schema.** In `idb://ddx-docs`:
+- **Schema.** In the ordinary PGlite copy:
 
 ```sql
 node(type text, key jsonb, fields jsonb, primary key (type, key))
@@ -388,22 +445,22 @@ issue(project text, path text, kind text, message text)
 asset(project text, path text, data bytea, documents jsonb, primary key (project, path))
 ```
 
-- **One tab.** A tab takes the Web Lock `ddx-copy` when it loads and holds it
-  until closed. A tab without it says "open in another tab" and opens nothing.
-  Sync, replacement, and clear therefore never overlap. Several tabs come in
-  slice 4, taking the same lock around each of those operations.
-- **Versions.** A page never changes a copy whose `sync.format` differs, except
-  by a full answer, which recreates the tables in its transaction. The first
-  release that changes the format adds the migration that keeps the old copy
-  readable offline.
-- **Offline.** A service worker serves one complete version of the app, so a new
-  tab works with the server stopped (job C).
+- **Tabs.** Each tab owns one PGlite worker. Browser lock `ddx-copy`
+  serializes publication and clear across tabs. Each tab can read the last
+  valid generation while another tab waits for ddx. Successful updates and
+  clear are announced to the other tabs for this origin.
+- **Versions.** The archive records the copy format. A fresh page discards
+  an incompatible archive and loads a full copy after sign-in. It never
+  opens the incompatible archive as the current format.
+- **Offline.** A service worker caches one complete build of the app and
+  its static assets. It leaves the current build cached if installing a new
+  build fails. API and sign-in requests pass through to ddx.
 - **Freshness.** The header shows, per project, commit, dirty flag, and scan
   time, `sync.source` (`ddx`; slice 7: `truss <version>` or `ddx (truss
   unavailable: <reason>)`), and one of:
   - `not signed in, updates paused`: the page has no session (none yet, or a
     401). It says nothing about whether `ddx` runs, and makes no request.
-  - `offline`: a request the page made got no answer.
+  - `offline`: a request the page made got no answer. The page shows the age of the saved copy.
   - `synced <time>`, `ddx not ready` (503), `ddx updated: close all its tabs and
     open a new link` (409 `format`), or `no copy yet`.
 - **Needs the server:** refresh, and slice 6's changes-since-revision, history,
@@ -503,12 +560,19 @@ browser profile.
 - **Before the first copy** the page says that it will store the full text of
   these projects in this browser, readable without signing in, also by a later
   program using this port, and asks.
-- **Clearing.** "Clear local copy" aborts a sync in flight, forgets the token,
-  closes and deletes the database, deletes the cached app, and unregisters the
+- **Clearing.** "Clear the copy" aborts a sync in flight, forgets the token,
+  closes the copy workers in all open tabs, deletes the database and cached app, and unregisters the
   service worker, server running or not. Nothing is copied again until a new link
   is opened and confirmed. It clears this origin only: a copy made on another
   port is cleared in the browser's site data settings. No method erases the disk
   securely.
+- **Known limits.** Clearing the archive can finish before clearing the app
+  cache when a service-worker install is waiting on a suspended ddx. A frozen
+  PostgreSQL can make Refresh time out after 45 seconds without a Memory
+  fallback. Shutdown took more than 30 seconds in the review reproduction.
+  The next start can open the store again. While the offline
+  cache is active, navigation to `/` can still show DDx if another program
+  starts on the same port. Clearing the app cache removes that interception.
 - **Removed project.** The next sync removes its copy; until then, or until
   cleared, it stays readable. Starting with a shorter project list removes the
   others' copies.
@@ -888,8 +952,9 @@ Acceptance:
    inert; no request while reading; with the server stopped, a new tab reads,
    searches, shows an image, and says `not signed in, updates paused`; a
    signed-in tab says `offline` after its next request fails; with it running, a
-   reload says not signed in; a second tab says it is open elsewhere; an upgrade with one asset
-   failing keeps the old app working; "Clear local copy", offline, with a second
+   reload says not signed in; a second tab reads the last complete copy during
+   a refresh; an upgrade with one asset failing keeps the old app working;
+   "Clear the copy", offline, with a second
    tab open and with a delayed sync response, leaves no database, cache, or
    worker.
 4. Report first-copy, reopen, refresh, and search times in Chromium on HELIX and
@@ -931,8 +996,6 @@ decision record is ADR-030.
 ## Open Choices for the Owner
 
 1. **Candidate references.** Approve any of the five in §Candidate references.
-2. **Unencrypted copy.** Decide whether ddx may save an unencrypted document
-   copy to disk for offline reading. The current copy lives only in tab memory.
-3. **Document titles in Chrome.** Chrome records the titles of opened documents
+2. **Document titles in Chrome.** Chrome records the titles of opened documents
    in its session files. Decide whether to keep document-specific tab titles
    or use a fixed title to keep document titles out of those files.

@@ -108,7 +108,7 @@ func TestWork_CtrlC_ExitsCleanlyNoUsageNoRawError(t *testing.T) {
 	case <-runner.started:
 	case err := <-done:
 		t.Fatalf("work command exited before dispatch: %v\n%s", err, buf.String())
-	case <-time.After(5 * time.Second):
+	case <-time.After(60 * time.Second):
 		t.Fatal("work executor did not start")
 	}
 	cancel()

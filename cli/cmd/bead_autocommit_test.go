@@ -23,6 +23,7 @@ git:
 `)
 	gitAddAndCommit(t, env.Dir, "track ddx config", ".ddx/config.yaml")
 
+	installFakeLsofNoOwner(t)
 	lockPath := filepath.Join(env.Dir, ".git", "index.lock")
 	require.NoError(t, os.WriteFile(lockPath, []byte("locked\n"), 0o644))
 

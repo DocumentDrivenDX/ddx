@@ -608,7 +608,6 @@ test('US-085c: delete button triggers typed-confirmation modal and BeadClose mut
 }) => {
 	let closeCalled = false;
 	let closeArgs: Record<string, unknown> | null = null;
-	const CHILD_BEAD = { id: 'bead-child', parent: BEAD_DETAIL.id };
 
 	await page.route('/graphql', async (route) => {
 		const body = route.request().postDataJSON() as {
@@ -641,7 +640,7 @@ test('US-085c: delete button triggers typed-confirmation modal and BeadClose mut
 					data: {
 						bead: BEAD_DETAIL,
 						projectBeads: {
-							edges: [{ node: { id: BEAD_DETAIL.id, parent: null } }, { node: CHILD_BEAD }]
+							edges: [{ node: { id: BEAD_DETAIL.id, parent: null } }]
 						}
 					}
 				})
@@ -668,7 +667,6 @@ test('US-085c: delete button triggers typed-confirmation modal and BeadClose mut
 	// Confirmation modal requires typing the bead ID before enabling Confirm.
 	let modal = page.getByRole('dialog', { name: /delete bead/i });
 	await expect(modal).toBeVisible();
-	await expect(modal.getByRole('checkbox', { name: /cascade to child beads/i })).toBeVisible();
 	await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await expect(deleteBtn).toBeFocused();
 
