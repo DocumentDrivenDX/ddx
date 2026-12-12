@@ -73,7 +73,7 @@ ddx:
 | Source B | `c1b268a3da` | On main. `684fe83ecf` adds timing and headroom. |
 | Source B | `48bdc1bf01` | Missing and wanted in docs. Removed templates examples in `17e8793792`; left the standalone lint package out. |
 | Source B | `0023c46bed` | On main. `3a80c02b1c` implements inode high-water cleanup. |
-| Source B | `07414010dc` | Missing and wanted. Ported doctor and manifest support with tests in `e3ee9fd2e6`. The follow-up checks requirements declared in readable manifests and stays silent when they declare none. It uses DDx, HELIX, and easel-skills as defaults only when no manifest can be read. |
+| Source B | `07414010dc` | Missing and wanted. Ported doctor and manifest support with tests in `e3ee9fd2e6`. The follow-up checks requirements declared in the first readable manifest and stays silent when it declares none. It uses DDx, HELIX, and easel-skills as defaults only when no manifest can be read. |
 | Source B | `9b2c5d5192` | Outside trim as a separate lint package. Main already removed the phantom MCP examples in `a433cd4b6a`. |
 | Source B | `ce4f7380cf` | Missing and wanted in active command docs. Adapted README, developer and HELIX examples in `17e8793792`. The published replay workflow and its bundled copies still teach the unsupported `--no-merge` option. Follow-up is tracked by `tracker-edit-3c66977c`. |
 | Source B | `d7e0f22bec` | Outside trim. Revives a CI gate for the pre-consolidation skill copies. |

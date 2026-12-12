@@ -46,7 +46,7 @@ Code and test names identify landed evidence. Runtime verification is pending wh
 | ddx-0e429336 | Open | Already implemented. `TestReusableAttemptWorkspaceScrubsCrossBeadState` and `TestReusableAttemptWorkspaceFailsIntegrityCheckWhenScrubIncomplete`. |
 | ddx-0e98c799 | Proposed | Already implemented in `4d3f979288`. `TestExecuteBeadDisabledWorkspaceReuseKeepsPerAttemptWorkspaces`. |
 | ddx-1436e204 | Open | Already implemented. `TestAttemptWorkspaceReuseTelemetryRecordsHitsMissesAndSavingsPayload`. |
-| ddx-1766b79f | Proposed | Duplicate of ddx-388ca2af’s local-clone sequential reuse slice. `TestExecuteBeadPreservationBranchesDoNotReleaseReusableSlot` covers the KeepOnError path. |
+| ddx-1766b79f | Closed | Duplicate of ddx-388ca2af’s local-clone sequential reuse slice. `TestExecuteBeadPreservationBranchesDoNotReleaseReusableSlot` covers the KeepOnError path. |
 | ddx-20ba3464 | Open | Still needed for explicit on-disk repository identity mismatch coverage. `TestReusableAttemptWorkspaceQuarantinesFailedIntegrityCheck` covers quarantine. |
 | ddx-20e2148b | Open | `e1af6e34d1` shares Go cache paths across TestMain and nested runner homes. Keep the bead open for direct checks that both embedded fixtures avoid private module caches and global DDx homes. |
 | ddx-23dbbcee | Open | Already implemented. `TestAttemptWorkspaceReuseCombinedTelemetryReusedEventName` and the equivalent payload-shape test. |
@@ -54,17 +54,17 @@ Code and test names identify landed evidence. Runtime verification is pending wh
 | ddx-2a6ecafa | Open | Already implemented in `97a148e6c7`. `TestWorkInterrupt_InFlightAttemptUnclaimsBead` uses private fixture roots. |
 | ddx-2afca9c9 | Open | Duplicate of ddx-a819bece's identical 480-second target. `684fe83ecf` supplies the timing guard. |
 | ddx-2d30673f | Open | Already implemented. `TestAttemptWorkspaceReuseTelemetryHelpersDoNotLeakProcesses` plus success and failure double-count tests. |
-| ddx-2d76a4bb | Open | Still needed. `runPostAttemptTriage` calls the hook with the loop context and no separate deadline. |
-| ddx-31f745cd | Open | Outside current scope. July comparison study is superseded and requires paid agent execution. |
+| ddx-2d76a4bb | Open | Depends on the retained ddx-a819bece. `runPostAttemptTriage` calls the hook with the loop context and no separate deadline. |
+| ddx-31f745cd | Open | Reopened. The July comparison study still requires paid agent execution. No decision to drop it was recorded. |
 | ddx-32caf243 | Open | Already implemented. `TestAttemptWorkspaceReuseTelemetryRecordsHitsMissesAndSavingsPayload` covers hit, miss, and savings fields. |
-| ddx-3452fd6d | Open | Outside current scope. Generic store backend relocation includes Axon and external providers, deferred under FEAT-028. Local claim safety still belongs to FEAT-004. |
+| ddx-3452fd6d | Cancelled | Removed from the December scope. Generic store backend relocation includes Axon and external providers, deferred under FEAT-028. Local claim safety still belongs to FEAT-004. |
 | ddx-363e875f | Proposed | Duplicate of ddx-43b6b5fe, including the spec citations. |
 | ddx-388ca2af | Open | Still needed. Slot pool and reusable cleanup exist. Verify end-to-end local clone reuse and Rust target preservation under the documented boundaries. |
-| ddx-39b8b2fd | Open | Implemented on the task branch in `e3ee9fd2e6`. DDx is the default, and explicit manifest entries can require other skills. Focused tests pending. |
+| ddx-39b8b2fd | Open | The active manifest controls which marketplace skills doctor checks. Doctor uses the three-entry default only when no package manifest can be read. |
 | ddx-43b6b5fe | Open | Still needed for the full gate and outstanding spec citations. `TestModeMatrix_BehavesIdenticallyAcrossModes` and `TestModeMatrix_AutoCommitRouting` are landed. |
-| ddx-43ff3705 | Open | The production HTTP contract and injected recovery path are covered by `TestServerHealthProbeResumesOnHealthOKWithoutAgentSmoke` and `TestExecuteBeadLoopReleasesServerUnavailableWhenProbeHealthy`. |
+| ddx-43ff3705 | Closed | The production HTTP contract and injected recovery path are covered by `TestServerHealthProbeResumesOnHealthOKWithoutAgentSmoke` and `TestExecuteBeadLoopReleasesServerUnavailableWhenProbeHealthy`. |
 | ddx-45ea2e36 | Open | Already implemented. `TestWorkAttemptWallClock_PopulatedRouteCannotEvadeDeadline`. |
-| ddx-a150818f | Open | Already implemented in `59d39660c3`. Retries short captures and skips repeated near-empty casts before agg. |
+| ddx-a150818f | Open | Reopened pending five successful post-fix demo runs. `59d39660c3` retries short captures and skips repeated near-empty casts before agg. |
 | ddx-a819bece | Open | Still needed. Prove cold runtime at or below 480 seconds with the same 600-second gate. |
 | ddx-ecd0bba0 | Proposed | Duplicate of ddx-2a6ecafa. Its broad test gate is part of the shared remaining validation. |
 
