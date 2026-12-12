@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>DDx Document Browser</title>
+	</head>
+	<body>
+		<header class="toolbar">
+			<a class="brand" href="#" aria-label="DDx Documents home"
+				><strong>DDx</strong><span>Documents</span></a
+			>
+			<form id="search-form" role="search" autocomplete="off" hidden>
+				<input
+					id="search"
+					autocomplete="off"
+					aria-label="Search documents"
+					placeholder="Search documents"
+					type="search"
+					required
+				/>
+				<button>Search</button>
+			</form>
+			<button id="refresh" hidden>Refresh</button>
+		</header>
+		<p id="status" role="status"></p>
+		<section id="consent" class="consent" aria-labelledby="consent-title" hidden>
+			<h1 id="consent-title">Open documents in this tab</h1>
+			<p>
+				Copy the selected projects’ full document text and images into this tab’s memory. Anyone
+				with access to this tab can read the copy. Closing or reloading the tab releases it.
+			</p>
+			<button id="copy">Load documents</button>
+		</section>
+		<div id="library" class="library" hidden>
+			<aside aria-label="Document library">
+				<label for="project">Project</label>
+				<select id="project"></select>
+				<p id="project-info"></p>
+				<ul id="failures" aria-label="Project scan issues"></ul>
+				<nav aria-label="Documents"><ul id="documents"></ul></nav>
+			</aside>
+			<main id="view" aria-label="Document workspace"></main>
+		</div>
+		<script type="module" src="/main.ts"></script>
+	</body>
+</html>

@@ -59,6 +59,8 @@ Examples:
 	cmd.AddCommand(f.newDocChangedCommand())
 	cmd.AddCommand(f.newDocProseCommand())
 	cmd.AddCommand(f.newDocAuditCommand())
+	cmd.AddCommand(f.newDocUnresolvedCommand())
+	cmd.AddCommand(f.newDocBrowseCommand())
 
 	return cmd
 }
@@ -446,7 +448,9 @@ func (f *CommandFactory) newDocDepsCommand() *cobra.Command {
 			}
 			for _, id := range deps {
 				doc := graph.Documents[id]
-				if doc != nil {
+				if project, _ := docgraph.SplitReference(id); project != "" {
+					fmt.Fprintf(cmd.OutOrStdout(), "%s  (external)\n", id)
+				} else if doc != nil {
 					fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n", id, doc.Path)
 				} else {
 					fmt.Fprintf(cmd.OutOrStdout(), "%s  (not found)\n", id)

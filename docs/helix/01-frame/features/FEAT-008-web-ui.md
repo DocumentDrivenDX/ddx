@@ -15,7 +15,9 @@ ddx:
 
 A one-project browser waits on an honest read API (FEAT-002). Node routes,
 queued `artifactRegenerate`, and `comparisonDispatch` are not acceptance
-criteria. The body below is history.
+criteria. The body is history. FEAT-030 reuses this UI's markdown view and graph
+components in its own read-only listener; the editor, WYSIWYG, and
+document-write stories (US-083, US-083a) are withdrawn.
 See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
 **Priority:** P1
 **Owner:** DDx Team

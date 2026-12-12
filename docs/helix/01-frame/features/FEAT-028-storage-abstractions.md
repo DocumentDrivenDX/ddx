@@ -17,7 +17,8 @@ ddx:
 **Status:** Deferred (2026-12-03)
 
 Local files in the git checkout are the store. Do not add `cli/internal/blob`
-to satisfy this spec. The body is history.
+to satisfy this spec. The body is history. The derived document-browser index
+(ADR-030) is not a storage backend: it holds nothing the files do not.
 See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
 **Priority:** P2
 **Owner:** DDx Team
