@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"io"
 	iofs "io/fs"
 	"os"
 	"path/filepath"
@@ -13,16 +14,26 @@ import (
 	"github.com/DocumentDrivenDX/ddx/internal/registry/defaultplugin"
 )
 
-// bakedInMarketplacePluginFallback is used when no readable DDx package
-// config declares doctor.required_marketplace_plugins. Doctor prints that
-// fallback is in use so stale/missing config is visible. The normal list is
-// not hardcoded when package config is readable.
+// bakedInMarketplacePluginFallback provides default checks when no DDx
+// package manifest can be read. A readable manifest controls the requirements.
 var bakedInMarketplacePluginFallback = []registry.MarketplacePluginRequirement{
 	{
 		Marketplace: "DocumentDrivenDX/ddx-library",
 		Plugin:      "ddx",
 		Install:     "npx claude-plugins install @DocumentDrivenDX/ddx-library/ddx",
 		Skills:      []string{".claude/skills/ddx", ".agents/skills/ddx"},
+	},
+	{
+		Marketplace: "DocumentDrivenDX/helix",
+		Plugin:      "helix",
+		Install:     "npx claude-plugins install @DocumentDrivenDX/helix/helix",
+		Skills:      []string{".claude/skills/helix", ".agents/skills/helix"},
+	},
+	{
+		Marketplace: "DocumentDrivenDX/easel-skills",
+		Plugin:      "easel-skills",
+		Install:     "npx claude-plugins install @DocumentDrivenDX/easel-skills/easel-skills",
+		Skills:      []string{".claude/skills/easel-skills", ".agents/skills/easel-skills"},
 	},
 }
 
@@ -45,8 +56,11 @@ type marketplacePluginStatus struct {
 // Missing plugins are warning-level and never fail doctor. DDx package layers
 // (project/global/baked-in) are used only to locate package.yaml, never as
 // proof that marketplace skills are installed.
-func checkPluginMarketplaceSkills(projectRoot string) []DiagnosticIssue {
-	loaded := loadMarketplaceRequirements(projectRoot)
+func checkPluginMarketplaceSkills(out io.Writer, projectRoot string, loaded marketplaceRequirements) []DiagnosticIssue {
+	if len(loaded.plugins) == 0 {
+		return nil
+	}
+	fmt.Fprint(out, "✓ Checking Plugin Marketplace Skills... ")
 	statuses := inspectMarketplacePlugins(projectRoot, loaded.plugins)
 
 	missing := 0
@@ -58,22 +72,22 @@ func checkPluginMarketplaceSkills(projectRoot string) []DiagnosticIssue {
 
 	switch {
 	case loaded.usedFallback:
-		fmt.Println("⚠️  using baked-in fallback requirements (stale or missing package config)")
+		fmt.Fprintln(out, "⚠️  could not read a DDx package manifest; checking the default plugin list")
 	case missing == 0:
-		fmt.Println("✅ all required plugins available")
+		fmt.Fprintln(out, "✅ all required plugins available")
 	default:
-		fmt.Printf("⚠️  %d missing\n", missing)
+		fmt.Fprintf(out, "⚠️  %d missing\n", missing)
 	}
 
 	var issues []DiagnosticIssue
 	for _, st := range statuses {
 		if st.ok {
-			fmt.Printf("   %s — available (%s)\n", st.name, st.matched)
+			fmt.Fprintf(out, "   %s — available (%s)\n", st.name, st.matched)
 			continue
 		}
-		fmt.Printf("   %s — missing\n", st.name)
+		fmt.Fprintf(out, "   %s — missing\n", st.name)
 		if st.install != "" {
-			fmt.Printf("   💡 %s\n", st.install)
+			fmt.Fprintf(out, "   💡 %s\n", st.install)
 		}
 		issue := DiagnosticIssue{
 			Type:        "marketplace_skill_missing",
@@ -113,11 +127,10 @@ func inspectMarketplacePlugins(projectRoot string, reqs []registry.MarketplacePl
 }
 
 // loadMarketplaceRequirements walks project → global → baked-in DDx package
-// layers looking for doctor.required_marketplace_plugins. Layer presence is
-// not an availability signal; an empty/unreadable doctor section continues
-// to the next layer. When no layer yields requirements, the baked-in fallback
-// list is returned.
-func loadMarketplaceRequirements(projectRoot string) marketplaceRequirements {
+// layers for the first declared marketplace requirements. A readable manifest
+// without requirements lets lower layers participate and suppresses the default
+// list if those layers also have no requirements.
+func loadMarketplaceRequirements(projectRoot string, loadBakedIn func() (*registry.Package, error)) marketplaceRequirements {
 	type candidate struct {
 		layer string
 		load  func() (*registry.Package, error)
@@ -142,15 +155,17 @@ func loadMarketplaceRequirements(projectRoot string) marketplaceRequirements {
 		},
 		{
 			layer: "baked-in",
-			load:  loadBakedInDDxPackageManifest,
+			load:  loadBakedIn,
 		},
 	}
 
+	readable := false
 	for _, c := range candidates {
 		pkg, err := c.load()
 		if err != nil || pkg == nil {
 			continue
 		}
+		readable = true
 		reqs := usableMarketplaceRequirements(pkg.Doctor.RequiredMarketplacePlugins)
 		if len(reqs) == 0 {
 			continue
@@ -162,6 +177,9 @@ func loadMarketplaceRequirements(projectRoot string) marketplaceRequirements {
 		}
 	}
 
+	if readable {
+		return marketplaceRequirements{}
+	}
 	return marketplaceRequirements{
 		plugins:      bakedInMarketplacePluginFallback,
 		usedFallback: true,

@@ -327,12 +327,12 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 	}
 
 	// Check 10: Plugin Marketplace Skills
-	fmt.Print("✓ Checking Plugin Marketplace Skills... ")
 	projectRoot := resolveProjectRoot("", f.WorkingDir)
 	if projectRoot == "" {
 		projectRoot = f.WorkingDir
 	}
-	marketplaceIssues := checkPluginMarketplaceSkills(projectRoot)
+	marketplaceConfig := loadMarketplaceRequirements(projectRoot, loadBakedInDDxPackageManifest)
+	marketplaceIssues := checkPluginMarketplaceSkills(cmd.OutOrStdout(), projectRoot, marketplaceConfig)
 	issues = append(issues, marketplaceIssues...)
 
 	// Check 11: Installed Package Launchers

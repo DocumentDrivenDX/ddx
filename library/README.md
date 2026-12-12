@@ -32,9 +32,10 @@ precedence (`ddx-937de9fc`):
 3. **Baked-in** — package embedded in the DDx binary (default `ddx`
    plugin only)
 
-The project layer always wins when present. `ddx doctor` reports the
-global and project install layers, including when the project copy is
-absent and resolution falls through (`lazy-resolves-to-global`).
+The project layer always wins when present. `ddx doctor` checks marketplace
+plugins declared in the package manifest and suggests install commands for
+missing plugins. It stays silent when readable manifests declare no
+requirements and reports a default list if no manifest can be read.
 
 ### Agent-facing skills
 

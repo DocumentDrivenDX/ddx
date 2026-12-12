@@ -1,10 +1,12 @@
 package cmd
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/DocumentDrivenDX/ddx/internal/registry"
 	"github.com/stretchr/testify/require"
 )
 
@@ -126,18 +128,31 @@ doctor:
 	require.Contains(t, output, "easel-skills — missing")
 }
 
-// TestDoctor_UsesVisibleFallbackWhenMarketplaceConfigMissing proves the
-// fallback checks DDx and reports that package configuration is missing.
 func TestDoctor_UsesVisibleFallbackWhenMarketplaceConfigMissing(t *testing.T) {
 	isolateDoctorHome(t)
 	workDir := t.TempDir()
+	config := loadMarketplaceRequirements(workDir, func() (*registry.Package, error) {
+		return nil, os.ErrNotExist
+	})
+
+	var output bytes.Buffer
+	issues := checkPluginMarketplaceSkills(&output, workDir, config)
+	require.Contains(t, output.String(), "Plugin Marketplace Skills")
+	require.Contains(t, output.String(), "could not read a DDx package manifest; checking the default plugin list")
+	require.Len(t, issues, 3)
+	for _, plugin := range []string{"ddx", "helix", "easel-skills"} {
+		require.Contains(t, output.String(), plugin+" — missing")
+	}
+}
+
+func TestDoctor_SkipsMarketplaceSkillsWithoutRequirements(t *testing.T) {
+	isolateDoctorHome(t)
+	workDir := t.TempDir()
+	writeProjectDDxPackageYAML(t, workDir, "")
 
 	output, err := executeWithStdoutCapture(t, NewCommandFactory(workDir).NewRootCommand(), "doctor")
 	require.NoError(t, err)
-	require.Contains(t, output, "Plugin Marketplace Skills")
-	require.Contains(t, output, "using baked-in fallback requirements (stale or missing package config)")
-	require.Contains(t, output, "ddx")
-	require.NotContains(t, output, "helix — missing")
-	require.NotContains(t, output, "easel-skills — missing")
+	require.NotContains(t, output, "Plugin Marketplace Skills")
+	require.NotContains(t, output, "default plugin list")
 	assertNoLegacyTopology(t, output)
 }
