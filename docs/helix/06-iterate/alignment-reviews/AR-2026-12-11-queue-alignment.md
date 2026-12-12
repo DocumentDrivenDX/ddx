@@ -60,7 +60,7 @@ Code and test names identify landed evidence. Runtime verification is pending wh
 | ddx-3452fd6d | Cancelled | Removed from the December scope. Generic store backend relocation includes Axon and external providers, deferred under FEAT-028. Local claim safety still belongs to FEAT-004. |
 | ddx-363e875f | Proposed | Duplicate of ddx-43b6b5fe, including the spec citations. |
 | ddx-388ca2af | Open | Still needed. Slot pool and reusable cleanup exist. Verify end-to-end local clone reuse and Rust target preservation under the documented boundaries. |
-| ddx-39b8b2fd | Open | The active manifest controls which marketplace skills doctor checks. Doctor uses the three-entry default only when no package manifest can be read. |
+| ddx-39b8b2fd | Open | The active manifest controls which marketplace skills doctor checks. Doctor uses the three-entry default only when no package manifest can be read. Marketplace tests passed. The broader cmd gate hit startup timeouts. |
 | ddx-43b6b5fe | Open | Still needed for the full gate and outstanding spec citations. `TestModeMatrix_BehavesIdenticallyAcrossModes` and `TestModeMatrix_AutoCommitRouting` are landed. |
 | ddx-43ff3705 | Closed | The production HTTP contract and injected recovery path are covered by `TestServerHealthProbeResumesOnHealthOKWithoutAgentSmoke` and `TestExecuteBeadLoopReleasesServerUnavailableWhenProbeHealthy`. |
 | ddx-45ea2e36 | Open | Already implemented. `TestWorkAttemptWallClock_PopulatedRouteCannotEvadeDeadline`. |
