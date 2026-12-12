@@ -318,7 +318,7 @@ func TestInstallPackageFromRemoteUsesSharedCore(t *testing.T) {
 	server := newPackageArchiveServer(t, samplePackageTarball(t))
 	defer server.Close()
 
-	remoteEntry, err := InstallPackageFromRemote(sampleInstallPackage(server.URL), remoteRoot)
+	remoteEntry, err := InstallPackage(sampleInstallPackage(server.URL), remoteRoot)
 	require.NoError(t, err)
 
 	fsEntry, err := InstallPackageFromFS(sampleInstallPackage(server.URL), samplePackageFS(), fsRoot)

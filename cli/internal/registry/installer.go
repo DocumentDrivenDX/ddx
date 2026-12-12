@@ -13,298 +13,207 @@ import (
 	"time"
 
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
+	"github.com/DocumentDrivenDX/ddx/internal/safewrite"
 )
 
-// InstallPackage downloads the source release tarball and copies declared install mappings
-// into projectRoot. It records installed files (project-relative when possible) in the
-// returned InstalledEntry.
-//
-// Compatibility shim: this is the historical entrypoint that downloads from a
-// remote tarball. New callers should pick the explicit From* variant that
-// matches their source (Remote/Dir/FS).
-func InstallPackage(pkg *Package, projectRoot string) (InstalledEntry, error) {
-	return InstallPackageFromRemote(pkg, projectRoot)
+// Prepared is a fetched package: the exact files it installs, and the record
+// to keep of them.
+type Prepared struct {
+	Entry InstalledEntry
+	Files []safewrite.File
+	// Roots are folders in the home directory that the package names.
+	Roots []string
+
+	base string // relative targets resolve against this folder
 }
 
-// InstallPackageFromRemote downloads the source release tarball and installs
-// the package via the shared core install implementation.
-func InstallPackageFromRemote(pkg *Package, projectRoot string) (InstalledEntry, error) {
-	entry := InstalledEntry{
-		Name:        pkg.Name,
-		Version:     pkg.Version,
-		Type:        pkg.Type,
-		Source:      pkg.Source,
-		InstalledAt: time.Now(),
+// InstallPackage downloads a package release and installs it into projectRoot.
+func InstallPackage(pkg *Package, projectRoot string) (InstalledEntry, error) {
+	p, err := PreparePackage(pkg, projectRoot)
+	if err != nil {
+		return InstalledEntry{}, err
 	}
+	return p.install()
+}
 
-	// FEAT-015 early validation: if the package argument already declares a
-	// home-rooted Root.Target, reject it before doing any I/O. The post-
-	// manifest check below covers manifest-supplied targets after download.
+// InstallPackageFromFS installs a package from src, such as the embedded one.
+func InstallPackageFromFS(pkg *Package, src iofs.FS, projectRoot string) (InstalledEntry, error) {
+	dir, err := os.MkdirTemp("", "ddx-install-fs-*")
+	if err != nil {
+		return InstalledEntry{}, fmt.Errorf("creating temp dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if err := os.CopyFS(dir, src); err != nil {
+		return InstalledEntry{}, fmt.Errorf("unpacking embedded package: %w", err)
+	}
+	p, err := prepareDir(pkg, dir, projectRoot)
+	if err != nil {
+		return InstalledEntry{}, err
+	}
+	return p.install()
+}
+
+func (p *Prepared) install() (InstalledEntry, error) {
+	w, err := safewrite.New(append([]string{p.base}, p.Roots...)...)
+	if err != nil {
+		return p.Entry, err
+	}
+	w.Notice = os.Stderr
+	if err := w.Lock(); err != nil {
+		return p.Entry, err
+	}
+	defer w.Close()
+	return p.Entry, w.Write(p.Files)
+}
+
+// PreparePackage downloads a package release and lists what installing it into
+// projectRoot writes. It changes nothing there.
+func PreparePackage(pkg *Package, projectRoot string) (*Prepared, error) {
+	sourceDir, cleanup, err := fetchPackage(pkg)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	return prepareDir(pkg, sourceDir, projectRoot)
+}
+
+// rejectHomeRoot enforces FEAT-015: a plugin must not install its tree into the
+// user's home directory.
+func rejectHomeRoot(pkg *Package) error {
 	if pkg.Install.Root != nil && strings.HasPrefix(pkg.Install.Root.Target, "~") {
-		return entry, fmt.Errorf("FEAT-015: Root.Target must be project-relative; got %s in package %s; update the manifest to use a relative path", pkg.Install.Root.Target, pkg.Name)
+		return fmt.Errorf("FEAT-015: Root.Target must be project-relative; got %s in package %s; update the manifest to use a relative path", pkg.Install.Root.Target, pkg.Name)
 	}
+	return nil
+}
 
+// fetchPackage downloads and extracts a package release into a temporary
+// directory. The caller runs cleanup when done with sourceDir.
+func fetchPackage(pkg *Package) (sourceDir string, cleanup func(), err error) {
+	if err := rejectHomeRoot(pkg); err != nil {
+		return "", nil, err
+	}
 	tmpDir, err := os.MkdirTemp("", "ddx-install-"+pkg.Name+"-*")
 	if err != nil {
-		return entry, fmt.Errorf("creating temp dir: %w", err)
+		return "", nil, fmt.Errorf("creating temp dir: %w", err)
 	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-
 	tarballURL := githubTarballURL(pkg.Source, pkg.Version)
 	extractedDir, err := downloadAndExtract(tarballURL, tmpDir)
 	if err != nil {
-		return entry, fmt.Errorf("downloading %s: %w", tarballURL, err)
+		_ = os.RemoveAll(tmpDir)
+		return "", nil, fmt.Errorf("downloading %s: %w", tarballURL, err)
 	}
-
-	return installFromExtractedDir(pkg, extractedDir, projectRoot, entry)
+	return extractedDir, func() { _ = os.RemoveAll(tmpDir) }, nil
 }
 
-// InstallPackageFromFS installs the package from an in-memory or embedded
-// filesystem (e.g. //go:embed) rooted at the package directory. The FS is
-// materialized into a temporary directory and passed through the shared core
-// install implementation. Network is not used.
-func InstallPackageFromFS(pkg *Package, src iofs.FS, projectRoot string) (InstalledEntry, error) {
-	entry := InstalledEntry{
-		Name:        pkg.Name,
-		Version:     pkg.Version,
-		Type:        pkg.Type,
-		Source:      pkg.Source,
-		InstalledAt: time.Now(),
-	}
-
-	if src == nil {
-		return entry, fmt.Errorf("InstallPackageFromFS: source fs is nil")
-	}
-
-	if pkg.Install.Root != nil && strings.HasPrefix(pkg.Install.Root.Target, "~") {
-		return entry, fmt.Errorf("FEAT-015: Root.Target must be project-relative; got %s in package %s; update the manifest to use a relative path", pkg.Install.Root.Target, pkg.Name)
-	}
-
-	tmpDir, err := os.MkdirTemp("", "ddx-install-fs-"+pkg.Name+"-*")
+// prepareDir lists the files that installing the package in sourceDir into
+// projectRoot writes. Relative targets are recorded as they are declared.
+func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) {
+	base, err := filepath.Abs(projectRoot)
 	if err != nil {
-		return entry, fmt.Errorf("creating temp dir: %w", err)
+		return nil, fmt.Errorf("resolving install root: %w", err)
 	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
+	p := &Prepared{base: base, Entry: InstalledEntry{
+		Name: pkg.Name, Version: pkg.Version, Type: pkg.Type, Source: pkg.Source, InstalledAt: time.Now(),
+	}}
 
-	if err := MaterializeFS(src, tmpDir); err != nil {
-		return entry, fmt.Errorf("materializing embedded package: %w", err)
-	}
-
-	return installFromExtractedDir(pkg, tmpDir, projectRoot, entry)
-}
-
-// installFromExtractedDir is the shared core install routine used by the
-// Remote, Dir, and FS entrypoints. It assumes the package contents are
-// already present on disk at sourceDir.
-func installFromExtractedDir(pkg *Package, sourceDir, projectRoot string, entry InstalledEntry) (InstalledEntry, error) {
-	// Switch into projectRoot so relative install targets resolve against the
-	// project, not the caller's cwd. This keeps copyMapping, ExpandHome, and
-	// the recorded entry.Files paths project-relative.
-	if projectRoot != "" {
-		absProject, absErr := filepath.Abs(projectRoot)
-		if absErr == nil {
-			if origDir, gwdErr := os.Getwd(); gwdErr == nil && origDir != absProject {
-				if err := os.Chdir(absProject); err == nil {
-					defer func() { _ = os.Chdir(origDir) }()
-				}
-			}
-		}
-	}
-
-	if manifestPkg, manifestMissing, manifestIssues, manifestErr := LoadPackageManifestWithFallback(sourceDir, pkg); manifestErr == nil || (os.IsNotExist(manifestErr) && manifestMissing) {
+	manifestPkg, manifestMissing, manifestIssues, manifestErr := LoadPackageManifestWithFallback(sourceDir, pkg)
+	switch {
+	case manifestErr == nil || (os.IsNotExist(manifestErr) && manifestMissing):
 		if manifestPkg != nil {
 			pkg = manifestPkg
 		}
-	} else {
-		if len(manifestIssues) > 0 {
-			return entry, fmt.Errorf("validating package manifest: %s", JoinValidationIssues(manifestIssues))
-		}
-		return entry, fmt.Errorf("loading package manifest: %w", manifestErr)
+	case len(manifestIssues) > 0:
+		return nil, fmt.Errorf("validating package manifest: %s", JoinValidationIssues(manifestIssues))
+	default:
+		return nil, fmt.Errorf("loading package manifest: %w", manifestErr)
 	}
-
-	if pkg.Install.Root == nil {
-		pkg.Install.Root = &InstallMapping{
-			Source: ".",
-			Target: defaultPackageRootTarget(pkg.Name),
-		}
+	if err := rejectHomeRoot(pkg); err != nil {
+		return nil, err
 	}
-
-	// FEAT-015: plugin install targets must be project-relative. Manifests
-	// that try to write into the user's home are rejected so plugins can't
-	// pollute global state.
-	if strings.HasPrefix(pkg.Install.Root.Target, "~") {
-		return entry, fmt.Errorf("FEAT-015: Root.Target must be project-relative; got %s in package %s; update the manifest to use a relative path", pkg.Install.Root.Target, pkg.Name)
-	}
-
 	if issues := ValidatePackageStructure(sourceDir, pkg); len(issues) > 0 {
-		return entry, fmt.Errorf("validating package structure: %s", JoinValidationIssues(issues))
+		return nil, fmt.Errorf("validating package structure: %s", JoinValidationIssues(issues))
 	}
 
-	// Process Root mapping — copy the plugin tree into the project-local
-	// install location (e.g. .ddx/plugins/<name>/).
-	var installedRoot string
-	files, err := copyMapping(sourceDir, pkg.Install.Root)
-	if err != nil {
-		return entry, fmt.Errorf("installing plugin root: %w", err)
+	rootMapping := InstallMapping{Source: ".", Target: defaultPackageRootTarget(pkg.Name)}
+	if pkg.Install.Root != nil {
+		rootMapping = *pkg.Install.Root
 	}
-	entry.Files = append(entry.Files, files...)
-	installedRoot = ExpandHome(pkg.Install.Root.Target)
-
-	// Ensure declared executables have the execute bit set.
+	if err := p.add(sourceDir, rootMapping); err != nil {
+		return nil, fmt.Errorf("installing plugin root: %w", err)
+	}
 	for _, rel := range pkg.Install.Executable {
-		p := filepath.Join(installedRoot, filepath.FromSlash(rel))
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			_ = os.Chmod(p, info.Mode()|0111)
+		path := p.abs(filepath.Join(rootMapping.Target, filepath.FromSlash(rel)))
+		for i := range p.Files {
+			if p.Files[i].Path == path {
+				p.Files[i].Mode |= 0o111
+			}
 		}
 	}
-
-	// Process Skills via the manifest mappings. Each mapping copies real files
-	// into its declared target. No symlinks are ever created -- this is the
-	// cross-platform invariant that FEAT-015 relies on.
-	if len(pkg.Install.Skills) > 0 {
-		written, err := installMappings(sourceDir, pkg.Install.Skills)
-		if err != nil {
-			return entry, fmt.Errorf("installing skills: %w", err)
+	// Skills are copied as real files, never linked: FEAT-015 relies on that.
+	for _, mapping := range pkg.Install.Skills {
+		if err := p.add(sourceDir, mapping); err != nil {
+			return nil, fmt.Errorf("installing skills: copy %q -> %q: %w", mapping.Source, mapping.Target, err)
 		}
-		entry.Files = append(entry.Files, written...)
 	}
-
-	// Process Scripts mapping — copy the script to the target path.
-	// If the target is already a symlink, the developer is managing it
-	// themselves (e.g. symlink to their git checkout) — skip with a notice.
 	if pkg.Install.Scripts != nil {
-		dst := ExpandHome(pkg.Install.Scripts.Target)
-		if li, err := os.Lstat(dst); err == nil && li.Mode()&os.ModeSymlink != 0 {
-			target, _ := os.Readlink(dst)
-			fmt.Fprintf(os.Stderr, "notice: %s is a symlink → %s (developer mode, skipping copy)\n", dst, target)
-			entry.Files = append(entry.Files, dst)
-		} else {
-			srcDir := sourceDir
-			if installedRoot != "" {
-				srcDir = installedRoot
-			}
-			files, err := copyMapping(srcDir, pkg.Install.Scripts)
-			if err != nil {
-				return entry, fmt.Errorf("installing scripts: %w", err)
-			}
-			entry.Files = append(entry.Files, files...)
-
-			// Ensure the installed script is executable.
-			if info, err := os.Stat(dst); err == nil && !info.IsDir() {
-				_ = os.Chmod(dst, info.Mode()|0111)
-			}
+		if err := p.AddScript(filepath.Join(sourceDir, filepath.FromSlash(rootMapping.Source)), *pkg.Install.Scripts); err != nil {
+			return nil, fmt.Errorf("installing scripts: %w", err)
 		}
 	}
-
-	// Process symlinks.
 	for _, sym := range pkg.Install.Symlinks {
-		src := ExpandHome(sym.Source)
-		dst := ExpandHome(sym.Target)
-
-		// Create parent dir if needed.
-		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
-			return entry, fmt.Errorf("creating symlink dir %s: %w", filepath.Dir(dst), err)
-		}
-
-		// Remove existing symlink/file if present.
-		if _, err := os.Lstat(dst); err == nil {
-			if err := os.RemoveAll(dst); err != nil {
-				return entry, fmt.Errorf("removing existing %s: %w", dst, err)
-			}
-		}
-
-		if err := os.Symlink(src, dst); err != nil {
-			return entry, fmt.Errorf("creating symlink %s -> %s: %w", dst, src, err)
-		}
-		entry.Files = append(entry.Files, dst)
+		p.record(sym.Target, safewrite.File{Link: ExpandHome(sym.Source)})
 	}
-
-	return entry, nil
+	return p, nil
 }
 
-// MaterializeFS writes every regular file in src into destDir, preserving the
-// relative path layout. Symlinks in the source FS (uncommon for embed.FS) are
-// skipped to keep the cross-platform invariant FEAT-015 relies on.
-func MaterializeFS(src iofs.FS, destDir string) error {
-	return iofs.WalkDir(src, ".", func(p string, d iofs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if p == "." {
-			return nil
-		}
-		target := filepath.Join(destDir, filepath.FromSlash(p))
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		if d.Type()&os.ModeSymlink != 0 {
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		data, readErr := iofs.ReadFile(src, p)
-		if readErr != nil {
-			return readErr
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(target, data, 0o644)
-	})
+func (p *Prepared) abs(target string) string {
+	target = ExpandHome(target)
+	if filepath.IsAbs(target) {
+		return filepath.Clean(target)
+	}
+	return filepath.Join(p.base, target)
 }
 
-// installMappings applies each mapping relative to srcDir and returns the
-// project-relative files written by those mappings.
-func installMappings(srcDir string, mappings []InstallMapping) ([]string, error) {
-	var written []string
-	for _, mapping := range mappings {
-		files, err := copyMapping(srcDir, &mapping)
-		if err != nil {
-			return nil, fmt.Errorf("copy %q -> %q: %w", mapping.Source, mapping.Target, err)
-		}
-		written = append(written, files...)
+// record adds one file under the name that the install record will hold.
+func (p *Prepared) record(target string, f safewrite.File) {
+	f.Path = p.abs(target)
+	if strings.HasPrefix(target, "~") {
+		p.Roots = append(p.Roots, filepath.Dir(f.Path))
 	}
-	return written, nil
+	p.Files = append(p.Files, f)
+	p.Entry.Files = append(p.Entry.Files, ExpandHome(target))
 }
 
-// InstallResource installs a single resource file (e.g. "persona/strict-code-reviewer")
-// from the ddx-library GitHub repo into the local .ddx/plugins/ddx/<type>/ directory.
-func InstallResource(resourcePath string) (InstalledEntry, error) {
-	entry := InstalledEntry{
-		Name:        resourcePath,
-		Version:     "latest",
-		Type:        PackageTypeResource,
-		Source:      "https://github.com/DocumentDrivenDX/ddx-library",
-		InstalledAt: time.Now(),
+// AddScript adds an executable. A target that already is a link is left alone:
+// a developer points it at a checkout.
+func (p *Prepared) AddScript(srcDir string, mapping InstallMapping) error {
+	dst := p.abs(mapping.Target)
+	if info, err := os.Lstat(dst); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		fmt.Fprintf(os.Stderr, "notice: %s is a symlink (developer mode, skipping copy)\n", dst)
+		p.Entry.Files = append(p.Entry.Files, dst)
+		return nil
 	}
+	first := len(p.Files)
+	err := p.add(srcDir, mapping)
+	for i := first; i < len(p.Files); i++ {
+		p.Files[i].Mode |= 0o111
+	}
+	return err
+}
 
-	// resourcePath is like "persona/strict-code-reviewer"
+// resourceLocation returns the download URL and the project-relative target of
+// a resource such as "persona/strict-code-reviewer".
+func resourceLocation(resourcePath string) (rawURL, destFile string, err error) {
 	parts := strings.SplitN(resourcePath, "/", 2)
 	if len(parts) != 2 {
-		return entry, fmt.Errorf("invalid resource path %q: expected <type>/<name>", resourcePath)
+		return "", "", fmt.Errorf("invalid resource path %q: expected <type>/<name>", resourcePath)
 	}
 	resourceType, resourceName := parts[0], parts[1]
-
-	// Determine target directory relative to cwd.
-	target := ddxroot.JoinRelative("plugins", "ddx", resourceType+"s")
-	if err := os.MkdirAll(target, 0755); err != nil {
-		return entry, fmt.Errorf("creating target directory %s: %w", target, err)
-	}
-
-	// Fetch raw file from GitHub.
-	rawURL := fmt.Sprintf(
+	rawURL = fmt.Sprintf(
 		"https://raw.githubusercontent.com/easel/ddx-library/main/%ss/%s.md",
 		resourceType, resourceName,
 	)
-
-	destFile := filepath.Join(target, resourceName+".md")
-	if err := downloadFile(rawURL, destFile); err != nil {
-		return entry, fmt.Errorf("downloading %s: %w", rawURL, err)
-	}
-
-	entry.Files = append(entry.Files, destFile)
-	return entry, nil
+	return rawURL, ddxroot.JoinRelative("plugins", "ddx", resourceType+"s", resourceName+".md"), nil
 }
 
 // UninstallPackage removes files recorded in the entry.
@@ -419,169 +328,106 @@ func downloadAndExtract(url, destDir string) (string, error) {
 	return filepath.Join(destDir, topDir), nil
 }
 
-// CopyScriptFromRoot copies a script from an installed plugin root to the
-// target path. Exported for use by local install path.
-func CopyScriptFromRoot(installedRoot string, mapping *InstallMapping) (string, error) {
-	files, err := copyMapping(installedRoot, mapping)
-	if err != nil {
-		return "", err
-	}
-	dst := ExpandHome(mapping.Target)
-	if info, err := os.Stat(dst); err == nil && !info.IsDir() {
-		_ = os.Chmod(dst, info.Mode()|0111)
-	}
-	if len(files) > 0 {
-		return files[0], nil
-	}
-	return dst, nil
-}
-
-// copyMapping copies files from srcDir/<mapping.Source> to ExpandHome(mapping.Target).
-// If the source is a single file and the target does not end with a path
-// separator, the target is treated as the exact destination file path.
-// If the source is a directory (or target ends with /), files are copied
-// into the target directory.
-// Returns the list of destination files written.
-func copyMapping(srcDir string, mapping *InstallMapping) ([]string, error) {
+// add lists the files of one mapping. A source folder is copied into the
+// target; a single file goes to the target path, or into it when the target
+// ends with a slash. A source that the package lacks is skipped.
+func (p *Prepared) add(srcDir string, mapping InstallMapping) error {
 	src := filepath.Join(srcDir, filepath.FromSlash(mapping.Source))
-	dst := ExpandHome(mapping.Target)
-
 	info, err := os.Stat(src)
 	if os.IsNotExist(err) {
-		// Source path doesn't exist in this repo — skip silently.
-		return nil, nil
+		return nil
 	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		target := mapping.Target
+		if strings.HasSuffix(target, "/") {
+			target += filepath.Base(src)
+		}
+		return p.addFile(src, target, info)
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		path, target := filepath.Join(src, e.Name()), filepath.Join(mapping.Target, e.Name())
+		// HELIX skills use symlinks, so follow each entry.
+		fi, err := os.Stat(path)
+		if err != nil {
+			path = recoverSkillDir(srcDir, src, e.Name())
+			if fi, err = os.Stat(path); err != nil {
+				continue // skip unrecoverable broken symlinks
+			}
+		}
+		if fi.IsDir() {
+			err = p.add(path, InstallMapping{Source: ".", Target: target})
+		} else if fi.Mode().IsRegular() {
+			err = p.addFile(path, target, fi)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Prepared) addFile(src, target string, info os.FileInfo) error {
+	data, err := os.ReadFile(src)
+	if err == nil {
+		p.record(target, safewrite.File{Data: data, Mode: 0o600 | info.Mode().Perm()})
+	}
+	return err
+}
+
+// EmbeddedFiles lists the files of an embedded folder as they belong in dest.
+func EmbeddedFiles(src iofs.FS, dest string) ([]safewrite.File, error) {
+	var files []safewrite.File
+	err := iofs.WalkDir(src, ".", func(name string, d iofs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		data, err := iofs.ReadFile(src, name)
+		files = append(files, safewrite.File{Path: filepath.Join(dest, filepath.FromSlash(name)), Data: data, Mode: 0o600})
+		return err
+	})
+	return files, err
+}
+
+// PrepareResource downloads a single resource file such as
+// "persona/strict-code-reviewer".
+func PrepareResource(resourcePath, projectRoot string) (*Prepared, error) {
+	rawURL, target, err := resourceLocation(resourcePath)
 	if err != nil {
 		return nil, err
 	}
-
-	var written []string
-
-	if info.IsDir() {
-		// If dst is an existing symlink (e.g. from a prior --local install),
-		// remove it before creating the real directory.
-		if li, err := os.Lstat(dst); err == nil && li.Mode()&os.ModeSymlink != 0 {
-			if err := os.Remove(dst); err != nil {
-				return nil, fmt.Errorf("removing symlink at %s: %w", dst, err)
-			}
-		}
-
-		// Copy directory tree into dst (create dst as a directory).
-		if err := os.MkdirAll(dst, 0755); err != nil {
-			return nil, fmt.Errorf("creating target dir %s: %w", dst, err)
-		}
-
-		// HELIX skills use symlinks, so resolve each entry via os.Stat.
-		entries, err := os.ReadDir(src)
-		if err != nil {
-			return nil, err
-		}
-		for _, e := range entries {
-			srcPath := filepath.Join(src, e.Name())
-			dstPath := filepath.Join(dst, e.Name())
-
-			fi, err := os.Stat(srcPath)
-			if err != nil {
-				if recovered := recoverSkillDir(srcDir, src, e.Name()); recovered != "" {
-					srcPath = recovered
-					fi, err = os.Stat(srcPath)
-				}
-				if err != nil {
-					continue // skip unrecoverable broken symlinks
-				}
-			}
-
-			if fi.IsDir() {
-				subFiles, subErr := copyMapping(srcPath, &InstallMapping{Source: ".", Target: dstPath})
-				if subErr != nil {
-					return nil, subErr
-				}
-				written = append(written, subFiles...)
-			} else if fi.Mode().IsRegular() {
-				if err := copyFile(srcPath, dstPath); err != nil {
-					return nil, err
-				}
-				written = append(written, dstPath)
-			}
-		}
-	} else {
-		// Source is a single file. If target ends with /, copy into that
-		// directory using the source filename; otherwise treat target as
-		// the exact destination file path.
-		var dstFile string
-		if strings.HasSuffix(mapping.Target, "/") {
-			if err := os.MkdirAll(dst, 0755); err != nil {
-				return nil, fmt.Errorf("creating target dir %s: %w", dst, err)
-			}
-			dstFile = filepath.Join(dst, filepath.Base(src))
-		} else {
-			dstFile = dst
-		}
-		if err := copyFile(src, dstFile); err != nil {
-			return nil, err
-		}
-		written = append(written, dstFile)
+	base, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return nil, err
 	}
-
-	return written, nil
+	data, err := download(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("downloading %s: %w", rawURL, err)
+	}
+	p := &Prepared{base: base, Entry: InstalledEntry{
+		Name: resourcePath, Version: "latest", Type: PackageTypeResource,
+		Source: "https://github.com/DocumentDrivenDX/ddx-library", InstalledAt: time.Now(),
+	}}
+	p.record(target, safewrite.File{Data: data, Mode: 0o600})
+	return p, nil
 }
 
-// copyFile copies src to dst, creating parent directories as needed.
-// Preserves the source file's permissions. If dst already exists (file,
-// symlink, or directory), it is removed first.
-func copyFile(src, dst string) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
-		return err
-	}
-
-	// Remove any existing file/symlink/directory at dst.
-	if _, err := os.Lstat(dst); err == nil {
-		if err := os.RemoveAll(dst); err != nil {
-			return fmt.Errorf("removing existing %s: %w", dst, err)
-		}
-	}
-
-	srcInfo, err := os.Stat(src)
-	if err != nil {
-		return err
-	}
-
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, srcInfo.Mode())
-	if err != nil {
-		return err
-	}
-	defer func() { _ = out.Close() }()
-
-	_, err = io.Copy(out, in)
-	return err
-}
-
-// downloadFile fetches url and writes it to dest.
-func downloadFile(url, dest string) error {
+func download(url string) ([]byte, error) {
 	resp, err := http.Get(url) //nolint:noctx
 	if err != nil {
-		return fmt.Errorf("fetching %s: %w", url, err)
+		return nil, fmt.Errorf("fetching %s: %w", url, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("fetching %s: HTTP %s", url, resp.Status)
+		return nil, fmt.Errorf("fetching %s: HTTP %s", url, resp.Status)
 	}
-
-	f, err := os.Create(dest)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-
-	_, err = io.Copy(f, resp.Body)
-	return err
+	return io.ReadAll(resp.Body)
 }
 
 // ExpandHome expands a leading ~ to the user's home directory.

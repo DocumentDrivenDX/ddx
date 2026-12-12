@@ -1,10 +1,12 @@
 package docgraph
 
 import (
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 	"github.com/DocumentDrivenDX/ddx/internal/evidence"
+	"github.com/DocumentDrivenDX/ddx/internal/safewrite"
 )
 
 // docgraphPromptCapBytes caps the size of prompt-metadata strings parsed
@@ -1070,7 +1073,9 @@ func (g *Graph) ResolvePathsToIDs(targets []string) ([]string, error) {
 	return dedupeSortedStrings(ids), nil
 }
 
-func (g *Graph) Stamp(targets []string, now time.Time) ([]string, []string, error) {
+// Stamp marks the targets as reviewed. It names the backup of the old
+// documents on notice.
+func (g *Graph) Stamp(targets []string, now time.Time, notice io.Writer) ([]string, []string, error) {
 	docIDs, err := g.ResolvePathsToIDs(targets)
 	if err != nil {
 		return nil, nil, err
@@ -1078,6 +1083,8 @@ func (g *Graph) Stamp(targets []string, now time.Time) ([]string, []string, erro
 
 	stamped := make([]string, 0, len(docIDs))
 	warnings := []string{}
+	var files []safewrite.File
+	reviews := map[string]ReviewMetadata{}
 	for _, id := range docIDs {
 		doc, ok := g.Documents[id]
 		if !ok {
@@ -1111,9 +1118,23 @@ func (g *Graph) Stamp(targets []string, now time.Time) ([]string, []string, erro
 			return stamped, warnings, err
 		}
 		updated := frontmatterSeparator + "\n" + frontmatterText + "\n" + frontmatterSeparator + "\n" + doc.body
-		if err := os.WriteFile(g.absPath(doc.Path), []byte(updated), 0644); err != nil {
-			return stamped, warnings, err
-		}
+		files = append(files, safewrite.File{Path: g.absPath(doc.Path), Data: []byte(updated)})
+		reviews[id] = review
+	}
+	w, err := safewrite.New(g.RootDir)
+	if err != nil {
+		return nil, warnings, err
+	}
+	w.Notice = notice
+	if err := w.Lock(); err != nil {
+		return nil, warnings, err
+	}
+	defer w.Close()
+	if err := w.Write(files); err != nil {
+		return nil, warnings, err
+	}
+	for id, review := range reviews {
+		doc := g.Documents[id]
 		if doc.Review.ReviewedAt == "" || doc.Review.SelfHash != review.SelfHash {
 			doc.Review = review
 		}
@@ -1260,7 +1281,7 @@ func resolveBodyLinkText(text string, docs map[string]*Document) string {
 }
 
 func LoadGraphConfigs(workingDir string) ([]GraphConfig, error) {
-	cfgDir := ddxroot.JoinProject(workingDir, "graphs")
+	cfgDir := filepath.Join(ddxroot.Location(context.Background(), workingDir), "graphs")
 	entries, err := os.ReadDir(cfgDir)
 	if err != nil {
 		if os.IsNotExist(err) {

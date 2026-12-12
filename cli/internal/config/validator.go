@@ -47,7 +47,7 @@ func NewValidator() (*ConfigValidator, error) {
 func (v *ConfigValidator) Validate(content []byte) error {
 	// Phase 1: YAML syntax validation
 	var rawConfig interface{}
-	if err := yaml.Unmarshal(content, &rawConfig); err != nil {
+	if err := yaml.Unmarshal(withoutRetired(content), &rawConfig); err != nil {
 		return &ConfigValidationError{
 			Phase:   "syntax",
 			Message: "Invalid YAML syntax",

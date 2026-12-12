@@ -145,7 +145,9 @@ func TestCleanupRunStateDoesNotDirtyTrackedRepo(t *testing.T) {
 	root := NewCommandFactory(projectRoot).NewRootCommand()
 	_, err := executeCommand(root, "init")
 	require.NoError(t, err)
-	assert.Empty(t, runCleanupCommandGit(t, projectRoot, "ls-files", "--", ".ddx/run-state.json", ".ddx/run-state"))
+	// Init leaves the index alone, so the person untracks old run-state files.
+	runCleanupCommandGit(t, projectRoot, "rm", "-r", "-q", "--cached", ".ddx/run-state.json", ".ddx/run-state")
+	runCleanupCommandGit(t, projectRoot, "commit", "-m", "chore: untrack run-state")
 
 	require.NoError(t, agent.WriteRunState(projectRoot, agent.RunState{
 		BeadID:       "ddx-cleanup",

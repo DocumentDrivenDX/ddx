@@ -140,7 +140,7 @@ type CommandFactory struct {
 	// Update dependency hooks let tests replace network and install behavior
 	// without mutating package-level globals.
 	updateFetchLatestReleaseForRepo func(string) (*update.GitHubRelease, error)
-	updateInstallPackage            func(*registry.Package, string) (registry.InstalledEntry, error)
+	updatePreparePackage            func(*registry.Package, string) (*registry.Prepared, error)
 }
 
 // NewCommandFactory creates a new command factory with default settings
@@ -152,7 +152,7 @@ func NewCommandFactory(workingDir string) *CommandFactory {
 		WorkingDir:                      workingDir,
 		viperInstance:                   viper.New(),
 		updateFetchLatestReleaseForRepo: update.FetchLatestReleaseForRepo,
-		updateInstallPackage:            registry.InstallPackage,
+		updatePreparePackage:            registry.PreparePackage,
 	}
 }
 
@@ -312,6 +312,9 @@ func (f *CommandFactory) initConfig(cfgFile, libPath string) {
 func updateChecksDisabled(cmd *cobra.Command) bool {
 	if os.Getenv("DDX_DISABLE_UPDATE_CHECK") == "1" {
 		return true
+	}
+	if v, err := cmd.Flags().GetBool("check"); err == nil && v {
+		return true // the command checks for updates itself
 	}
 	if v, err := cmd.Flags().GetBool("no-update-check"); err == nil && v {
 		return true

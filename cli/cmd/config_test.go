@@ -197,7 +197,8 @@ repository:
 }
 
 func TestConfigCommand_DockerExecutionKeys(t *testing.T) {
-	cfg := &config.Config{}
+	text, err := config.ResetSettings(nil)
+	require.NoError(t, err)
 	settings := map[string]string{
 		"executions.attempt_backend":           "docker-clone",
 		"executions.docker.image":              "ddx-runner:latest",
@@ -215,8 +216,13 @@ func TestConfigCommand_DockerExecutionKeys(t *testing.T) {
 		"executions.temp_worktree_root":        ".ddx/workspaces",
 	}
 	for key, value := range settings {
-		require.NoError(t, setConfigValueInStruct(cfg, key, value), key)
+		setting, err := parseSetting(key, value)
+		require.NoError(t, err, key)
+		text, err = config.EditSettings(text, setting)
+		require.NoError(t, err, key)
 	}
+	cfg, err := config.ParseSettings("config.yaml", text)
+	require.NoError(t, err)
 
 	for key, want := range settings {
 		got, err := extractConfigValue(cfg, key)

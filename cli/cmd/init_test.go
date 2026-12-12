@@ -87,53 +87,6 @@ func TestInitProject_LeavesPluginsForLazyResolution(t *testing.T) {
 		"ResolvePlugin must fall through to baked-in after plain init (no project-local or global install)")
 }
 
-// TestCleanupBootstrapSkills_RemovesStaleSkills verifies stale ddx-* skills are removed.
-func TestCleanupBootstrapSkills_RemovesStaleSkills(t *testing.T) {
-	targetDir := t.TempDir()
-
-	// Create a stale ddx-* skill (no longer in bootstrap list)
-	staleDir := filepath.Join(targetDir, "ddx-stale")
-	require.NoError(t, os.MkdirAll(staleDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(staleDir, "SKILL.md"), []byte("# Stale"), 0o644))
-
-	// Create a kept skill
-	keepDir := filepath.Join(targetDir, "ddx-doctor")
-	require.NoError(t, os.MkdirAll(keepDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(keepDir, "SKILL.md"), []byte("# Doctor"), 0o644))
-
-	cleanupBootstrapSkills(targetDir, []string{"ddx-doctor"})
-
-	_, err := os.Stat(staleDir)
-	assert.True(t, os.IsNotExist(err), "stale ddx-* skill should be removed")
-	assert.DirExists(t, keepDir, "kept ddx-* skill should remain")
-}
-
-// TestCleanupBootstrapSkills_PreservesNonDdxDirs verifies non-ddx- dirs are untouched.
-func TestCleanupBootstrapSkills_PreservesNonDdxDirs(t *testing.T) {
-	targetDir := t.TempDir()
-
-	otherDir := filepath.Join(targetDir, "helix-align")
-	require.NoError(t, os.MkdirAll(otherDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(otherDir, "SKILL.md"), []byte("# Helix"), 0o644))
-
-	cleanupBootstrapSkills(targetDir, []string{"ddx-doctor"})
-
-	assert.DirExists(t, otherDir, "non-ddx- skill should not be removed")
-}
-
-// TestCleanupBootstrapSkills_SkipsDirsWithoutSKILLMD verifies dirs without SKILL.md are untouched.
-func TestCleanupBootstrapSkills_SkipsDirsWithoutSKILLMD(t *testing.T) {
-	targetDir := t.TempDir()
-
-	noSkillDir := filepath.Join(targetDir, "ddx-no-skill")
-	require.NoError(t, os.MkdirAll(noSkillDir, 0o755))
-	// no SKILL.md written
-
-	cleanupBootstrapSkills(targetDir, []string{"ddx-doctor"})
-
-	assert.DirExists(t, noSkillDir, "ddx-* dir without SKILL.md should not be removed")
-}
-
 // TestInitDoesNotTouchProjectSkillDirs verifies that plain `ddx init` does not
 // create, modify, or delete any project-local agent-tier skill directories
 // (.agents/skills/, .claude/skills/). Plugin install is deferred to lazy
@@ -181,7 +134,7 @@ func TestInitDoesNotTouchProjectSkillDirs(t *testing.T) {
 func TestGenerateAgentsMD_IncludesInteractiveStewardGuidance(t *testing.T) {
 	workingDir := t.TempDir()
 
-	generateAgentsMD(workingDir)
+	writeAgentsMD(t, workingDir)
 
 	agentsPath := filepath.Join(workingDir, "AGENTS.md")
 	data, err := os.ReadFile(agentsPath)
@@ -220,7 +173,7 @@ func TestGenerateAgentsMD_MergesWithMarkers(t *testing.T) {
 	userAfter := "\n## More User Content\n\nUser content after the DDx block.\n"
 	require.NoError(t, os.WriteFile(agentsPath, []byte(userBefore+oldDdxBlock+userAfter), 0644))
 
-	generateAgentsMD(workingDir)
+	writeAgentsMD(t, workingDir)
 
 	data, err := os.ReadFile(agentsPath)
 	require.NoError(t, err)
@@ -235,8 +188,8 @@ func TestGenerateAgentsMD_MergesWithMarkers(t *testing.T) {
 	assert.Equal(t, 1, countOccurrences(content, agentsMarkerStart), "should have exactly one start marker")
 	assert.Equal(t, 1, countOccurrences(content, agentsMarkerEnd), "should have exactly one end marker")
 
-	// Running generateAgentsMD again must not duplicate the block
-	generateAgentsMD(workingDir)
+	// Running it again must not duplicate the block
+	writeAgentsMD(t, workingDir)
 	data2, err := os.ReadFile(agentsPath)
 	require.NoError(t, err)
 	content2 := string(data2)
@@ -249,7 +202,7 @@ func TestGenerateAgentsMD_CreatesWhenMissing(t *testing.T) {
 	workingDir := t.TempDir()
 	agentsPath := filepath.Join(workingDir, "AGENTS.md")
 
-	generateAgentsMD(workingDir)
+	writeAgentsMD(t, workingDir)
 
 	data, err := os.ReadFile(agentsPath)
 	require.NoError(t, err)
@@ -268,7 +221,7 @@ func TestGenerateAgentsMD_AppendsWhenMarkersAbsent(t *testing.T) {
 	userContent := "# My Project\n\nExisting AGENTS.md from another tool.\n"
 	require.NoError(t, os.WriteFile(agentsPath, []byte(userContent), 0644))
 
-	generateAgentsMD(workingDir)
+	writeAgentsMD(t, workingDir)
 
 	data, err := os.ReadFile(agentsPath)
 	require.NoError(t, err)
@@ -276,6 +229,15 @@ func TestGenerateAgentsMD_AppendsWhenMarkersAbsent(t *testing.T) {
 	assert.Contains(t, content, "Existing AGENTS.md from another tool.", "existing content lost")
 	assert.Contains(t, content, agentsMarkerStart, "start marker missing after append")
 	assert.Contains(t, content, agentsMarkerEnd, "end marker missing after append")
+}
+
+func writeAgentsMD(t *testing.T, workingDir string) {
+	t.Helper()
+	files, err := agentsMDFile(workingDir, true)
+	require.NoError(t, err)
+	for _, f := range files {
+		require.NoError(t, os.WriteFile(f.Path, f.Data, 0o644))
+	}
 }
 
 // countOccurrences is a small test helper; we avoid strings.Count import noise here.
@@ -356,7 +318,7 @@ persona_bindings: {}
 				te.CreateConfig(existingConfig)
 			},
 			validate: func(t *testing.T, te *TestEnvironment, output string, cmdErr error) {
-				// Config should be overwritten
+				// Settings that init was not told to change stay
 				data, err := os.ReadFile(te.ConfigPath)
 				require.NoError(t, err)
 
@@ -364,8 +326,8 @@ persona_bindings: {}
 				err = yaml.Unmarshal(data, &config)
 				require.NoError(t, err)
 
-				// With --force flag, creates new config with default version
-				assert.Equal(t, "1.0", config["version"])
+				assert.Equal(t, "0.9", config["version"])
+				assert.Equal(t, "https://old.repo", config["library"].(map[string]any)["repository"].(map[string]any)["url"])
 			},
 			expectError: false,
 		},
@@ -582,7 +544,7 @@ library:
 			expectError: false,
 		},
 		{
-			name: "commits_config_file_to_git",
+			name: "leaves_config_file_uncommitted",
 			args: []string{"init", "--silent"},
 			setup: func(t *testing.T, te *TestEnvironment) {
 				// Create initial commit
@@ -600,13 +562,13 @@ library:
 				// Config file should be created
 				assert.FileExists(t, te.ConfigPath, "Config file should exist")
 
-				// Check that config file is tracked in git
+				// Check that init left git alone
 				gitLsFiles := exec.Command("git", "ls-files", ".ddx/config.yaml")
 				gitLsFiles.Dir = te.Dir
 				lsOutput, err := gitLsFiles.CombinedOutput()
 				require.NoError(t, err, "Should be able to check git ls-files")
 
-				assert.Contains(t, string(lsOutput), ".ddx/config.yaml", "Config file should be tracked in git")
+				assert.Empty(t, string(lsOutput), "init must not stage or commit the config file")
 			},
 			expectError: false,
 		},
@@ -733,10 +695,8 @@ func TestInitGitignoreRunStateMigration(t *testing.T) {
 
 	assert.FileExists(t, filepath.Join(ddxDir, "run-state.json"))
 	assert.FileExists(t, filepath.Join(ddxDir, "run-state", "legacy-attempt.json"))
-	assert.Empty(t, runCleanupCommandGit(t, te.Dir, "ls-files", "--", ".ddx/run-state.json", ".ddx/run-state"),
-		"legacy run-state files must be removed from the git index by init migration")
-	assert.Empty(t, runCleanupCommandGit(t, te.Dir, "status", "--short", "--", ".ddx/run-state.json", ".ddx/run-state"),
-		"init migration must not leave run-state deletions or modifications behind")
+	assert.NotEmpty(t, runCleanupCommandGit(t, te.Dir, "ls-files", "--", ".ddx/run-state.json", ".ddx/run-state"),
+		"init must not change the git index")
 
 	data, err := os.ReadFile(filepath.Join(te.Dir, ".gitignore"))
 	require.NoError(t, err)

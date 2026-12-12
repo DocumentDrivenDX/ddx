@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
+	"github.com/DocumentDrivenDX/ddx/internal/safewrite"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -45,7 +47,7 @@ func (f *CommandFactory) runConfig(cmd *cobra.Command, args []string) error {
 
 	if resetFlag {
 		configPath := configGetPath(f.WorkingDir, globalFlag)
-		if err := configReset(f.WorkingDir, globalFlag); err != nil {
+		if err := f.configReset(globalFlag); err != nil {
 			return err
 		}
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✅ Configuration reset to defaults: %s\n", configPath)
@@ -53,11 +55,10 @@ func (f *CommandFactory) runConfig(cmd *cobra.Command, args []string) error {
 	}
 
 	if wizardFlag {
-		cfg, err := configWizard()
-		if err != nil {
-			return err
-		}
-		if err := configSave(f.WorkingDir, cfg, false); err != nil {
+		_, _ = color.New(color.FgCyan).Println("🧙 DDx Configuration Wizard")
+		fmt.Println()
+		// The wizard asks nothing yet; it writes the defaults.
+		if err := f.configReset(false); err != nil {
 			return err
 		}
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "✅ Configuration saved to .ddx/config.yaml")
@@ -94,7 +95,7 @@ func (f *CommandFactory) runConfig(cmd *cobra.Command, args []string) error {
 		if len(args) < 3 {
 			return fmt.Errorf("key and value required for set command")
 		}
-		if err := configSet(f.WorkingDir, args[1], args[2], globalFlag); err != nil {
+		if err := f.configSet(args[1], args[2], globalFlag); err != nil {
 			return err
 		}
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✅ Set %s = %s\n", args[1], args[2])
@@ -152,17 +153,33 @@ func configGet(workingDir string, key string, global bool) (string, error) {
 }
 
 // configSet sets a configuration value
-func configSet(workingDir string, key, value string, global bool) error {
-	cfg, err := configLoadForCommand(workingDir, global)
+func (f *CommandFactory) configSet(key, value string, global bool) error {
+	workingDir := f.WorkingDir
+	setting, err := parseSetting(key, value)
 	if err != nil {
 		return err
 	}
-
-	if err := setConfigValueInStruct(cfg, key, value); err != nil {
+	data, err := readSettings(configGetPath(workingDir, global))
+	if err != nil {
 		return err
 	}
+	if data, err = config.EditSettings(data, setting); err != nil {
+		return err
+	}
+	return f.saveSettings(configGetPath(workingDir, global), data)
+}
 
-	return configSave(workingDir, cfg, global)
+// readSettings returns the text of a settings file, or the defaults if there is
+// none.
+func readSettings(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return config.ResetSettings(nil)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read configuration: %w", err)
+	}
+	return data, nil
 }
 
 func configLoadForCommand(workingDir string, global bool) (*config.Config, error) {
@@ -212,22 +229,16 @@ func configValidate(workingDir string) error {
 }
 
 // configReset resets configuration to defaults
-func configReset(workingDir string, global bool) error {
-	cfg := config.DefaultConfig
-	return configSave(workingDir, cfg, global)
-}
-
-// configWizard runs the configuration wizard
-func configWizard() (*config.Config, error) {
-	cyan := color.New(color.FgCyan)
-	_, _ = cyan.Println("🧙 DDx Configuration Wizard")
-	fmt.Println()
-
-	// Start with default config
-	cfg := *config.DefaultConfig
-
-	// Return the config without interactive prompts (Variables removed)
-	return &cfg, nil
+func (f *CommandFactory) configReset(global bool) error {
+	path := configGetPath(f.WorkingDir, global)
+	data, err := readSettings(path)
+	if err != nil {
+		return err
+	}
+	if data, err = config.ResetSettings(data); err != nil {
+		return err
+	}
+	return f.saveSettings(path, data)
 }
 
 // configListFiles returns a list of configuration file locations
@@ -282,25 +293,20 @@ func configGetPath(workingDir string, global bool) string {
 	return ".ddx/config.yaml"
 }
 
-// configSave saves configuration to file
-func configSave(workingDir string, cfg *config.Config, global bool) error {
-	configPath := configGetPath(workingDir, global)
-
-	// Ensure the .ddx directory exists
-	if err := os.MkdirAll(filepath.Dir(configPath), 0755); err != nil {
-		return fmt.Errorf("failed to create .ddx directory: %w", err)
+// saveSettings replaces a settings file, if the new text loads.
+func (f *CommandFactory) saveSettings(path string, data []byte) error {
+	if _, err := config.ParseSettings(path, data); err != nil {
+		return fmt.Errorf("the new settings are not valid, nothing was changed: %w", err)
 	}
-
-	data, err := yaml.Marshal(cfg)
+	w, err := f.fileWriter(false, nil, nil, os.Stderr)
 	if err != nil {
-		return fmt.Errorf("failed to marshal configuration: %w", err)
+		return err
 	}
-
-	if err := os.WriteFile(configPath, data, 0644); err != nil {
-		return fmt.Errorf("failed to write configuration: %w", err)
+	if err := w.Lock(); err != nil {
+		return err
 	}
-
-	return nil
+	defer w.Close()
+	return w.Write([]safewrite.File{{Path: path, Data: data}})
 }
 
 // Helper types and functions
@@ -409,87 +415,27 @@ func extractConfigValue(cfg *config.Config, key string) (string, error) {
 	}
 }
 
-// setConfigValueInStruct sets a value in the config struct by key
-func setConfigValueInStruct(cfg *config.Config, key, value string) error {
-	// Handle library configuration keys
+// parseSetting checks a key and converts its value.
+func parseSetting(key, value string) (config.Setting, error) {
+	setting := config.Setting{Key: key, Value: value}
+	if !slices.Contains(strings.Split(validConfigSetKeys, ", "), key) {
+		return setting, fmt.Errorf("unknown configuration key: %s\nValid keys: %s", key, validConfigSetKeys)
+	}
 	switch key {
-	case "library.path":
-		if cfg.Library == nil {
-			cfg.Library = &config.LibraryConfig{}
-		}
-		cfg.Library.Path = value
-	case "library.repository.url":
-		if cfg.Library == nil {
-			cfg.Library = &config.LibraryConfig{}
-		}
-		if cfg.Library.Repository == nil {
-			cfg.Library.Repository = &config.RepositoryConfig{}
-		}
-		cfg.Library.Repository.URL = value
-	case "library.repository.branch":
-		if cfg.Library == nil {
-			cfg.Library = &config.LibraryConfig{}
-		}
-		if cfg.Library.Repository == nil {
-			cfg.Library.Repository = &config.RepositoryConfig{}
-		}
-		cfg.Library.Repository.Branch = value
-	case "executions.temp_worktree_root":
-		if cfg.Executions == nil {
-			cfg.Executions = &config.ExecutionsConfig{}
-		}
-		cfg.Executions.TempWorktreeRoot = value
-	case "executions.attempt_backend":
-		if cfg.Executions == nil {
-			cfg.Executions = &config.ExecutionsConfig{}
-		}
-		cfg.Executions.AttemptBackend = value
-	case "executions.docker.image":
-		ensureExecutionsDockerConfig(cfg).Image = value
-	case "executions.docker.project_image":
-		ensureExecutionsDockerConfig(cfg).ProjectImage = value
-	case "executions.docker.project_dockerfile":
-		ensureExecutionsDockerConfig(cfg).ProjectDockerfile = value
-	case "executions.docker.project_context":
-		ensureExecutionsDockerConfig(cfg).ProjectContext = value
-	case "executions.docker.memory":
-		ensureExecutionsDockerConfig(cfg).Memory = value
-	case "executions.docker.memory_swap":
-		ensureExecutionsDockerConfig(cfg).MemorySwap = value
-	case "executions.docker.cpus":
-		ensureExecutionsDockerConfig(cfg).CPUs = value
 	case "executions.docker.pids_limit":
 		n, err := strconv.Atoi(value)
 		if err != nil || n < 0 {
-			return fmt.Errorf("executions.docker.pids_limit must be a non-negative integer")
+			return setting, fmt.Errorf("%s must be a non-negative integer", key)
 		}
-		ensureExecutionsDockerConfig(cfg).PidsLimit = n
-	case "executions.docker.tmpfs_size":
-		ensureExecutionsDockerConfig(cfg).TmpfsSize = value
-	case "executions.docker.network":
-		ensureExecutionsDockerConfig(cfg).Network = value
-	case "executions.docker.clone_mode":
-		ensureExecutionsDockerConfig(cfg).CloneMode = value
+		setting.Value = n
 	case "executions.docker.keep_on_error":
 		b, err := strconv.ParseBool(value)
 		if err != nil {
-			return fmt.Errorf("executions.docker.keep_on_error must be a boolean")
+			return setting, fmt.Errorf("%s must be a boolean", key)
 		}
-		ensureExecutionsDockerConfig(cfg).KeepOnError = b
-	default:
-		return fmt.Errorf("unknown configuration key: %s\nValid keys: %s", key, validConfigSetKeys)
+		setting.Value = b
 	}
-	return nil
-}
-
-func ensureExecutionsDockerConfig(cfg *config.Config) *config.ExecutionsDockerConfig {
-	if cfg.Executions == nil {
-		cfg.Executions = &config.ExecutionsConfig{}
-	}
-	if cfg.Executions.Docker == nil {
-		cfg.Executions.Docker = &config.ExecutionsDockerConfig{}
-	}
-	return cfg.Executions.Docker
+	return setting, nil
 }
 
 // outputConfigFiles handles outputting configuration file locations
@@ -525,11 +471,6 @@ func (f *CommandFactory) editConfigFile(cmd *cobra.Command, configPath string) e
 
 // handleProfileSubcommand handles profile-specific operations
 func (f *CommandFactory) handleProfileSubcommand(cmd *cobra.Command, args []string) error {
-	return handleProfileSubcommand(cmd, args)
-}
-
-// handleProfileSubcommand handles profile-specific subcommands for US-023
-func handleProfileSubcommand(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("profile subcommand requires an action")
 	}
@@ -540,7 +481,7 @@ func handleProfileSubcommand(cmd *cobra.Command, args []string) error {
 		if len(args) < 2 {
 			return fmt.Errorf("profile create requires a profile name")
 		}
-		return createProfile(cmd, args[1])
+		return f.createProfile(cmd, args[1])
 	case "list":
 		return listPolicies(cmd)
 	case "activate":
@@ -552,7 +493,7 @@ func handleProfileSubcommand(cmd *cobra.Command, args []string) error {
 		if len(args) < 3 {
 			return fmt.Errorf("profile copy requires source and destination profile names")
 		}
-		return copyProfile(cmd, args[1], args[2])
+		return f.copyProfile(cmd, args[1], args[2])
 	case "validate":
 		if len(args) < 2 {
 			return fmt.Errorf("profile validate requires a profile name")
@@ -579,7 +520,7 @@ func handleProfileSubcommand(cmd *cobra.Command, args []string) error {
 }
 
 // createProfile creates a new environment profile
-func createProfile(cmd *cobra.Command, profileName string) error {
+func (f *CommandFactory) createProfile(cmd *cobra.Command, profileName string) error {
 	// Validate profile name
 	if strings.Contains(profileName, "/") || strings.Contains(profileName, "\\") {
 		return fmt.Errorf("invalid profile name: cannot contain path separators")
@@ -592,26 +533,12 @@ func createProfile(cmd *cobra.Command, profileName string) error {
 		return fmt.Errorf("profile '%s' already exists", profileName)
 	}
 
-	// Load base configuration for inheritance
-	baseCfg, err := config.Load()
+	// Start from the project settings, or the defaults if there are none.
+	data, err := readSettings(configGetPath(f.WorkingDir, false))
 	if err != nil {
-		// If no base config exists, use default
-		baseCfg = config.DefaultConfig
+		return err
 	}
-
-	// Create new profile config with inheritance
-	profileCfg := *baseCfg
-
-	// Profile configuration ready (removed Variables for profiles)
-
-	// Marshal to YAML
-	data, err := yaml.Marshal(&profileCfg)
-	if err != nil {
-		return fmt.Errorf("failed to marshal profile configuration: %w", err)
-	}
-
-	// Write profile file
-	if err := os.WriteFile(profilePath, data, 0644); err != nil {
+	if err := f.saveSettings(profilePath, data); err != nil {
 		return fmt.Errorf("failed to write profile configuration: %w", err)
 	}
 
@@ -717,7 +644,7 @@ func activateProfile(cmd *cobra.Command, profileName string) error {
 }
 
 // copyProfile copies an existing profile to create a new one
-func copyProfile(cmd *cobra.Command, sourceProfile, destProfile string) error {
+func (f *CommandFactory) copyProfile(cmd *cobra.Command, sourceProfile, destProfile string) error {
 	sourcePath := fmt.Sprintf(".ddx.%s.yml", sourceProfile)
 	destPath := fmt.Sprintf(".ddx.%s.yml", destProfile)
 
@@ -731,22 +658,11 @@ func copyProfile(cmd *cobra.Command, sourceProfile, destProfile string) error {
 		return fmt.Errorf("destination profile '%s' already exists", destProfile)
 	}
 
-	// Load source configuration
-	sourceCfg, err := config.LoadFromFile(sourcePath)
+	data, err := os.ReadFile(sourcePath)
 	if err != nil {
 		return fmt.Errorf("failed to load source profile: %w", err)
 	}
-
-	// Profile copy ready (removed Variables for profiles)
-
-	// Marshal to YAML
-	data, err := yaml.Marshal(sourceCfg)
-	if err != nil {
-		return fmt.Errorf("failed to marshal destination profile: %w", err)
-	}
-
-	// Write destination file
-	if err := os.WriteFile(destPath, data, 0644); err != nil {
+	if err := f.saveSettings(destPath, data); err != nil {
 		return fmt.Errorf("failed to write destination profile: %w", err)
 	}
 

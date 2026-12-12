@@ -27,6 +27,7 @@ func anchorConfigReachability() {
 			_, _ = ResolveLibraryResource("anchor.md", "", tmpDir)
 		}
 
+		_ = SchemaForTest()
 		_ = NewTestConfigForLoop(TestLoopConfigOpts{})
 		_ = NewTestConfigForRun(TestRunConfigOpts{})
 		_ = NewTestConfigForBead(TestBeadConfigOpts{})
@@ -96,6 +97,12 @@ func (cl *ConfigLoader) loadNewFormat(path string) (*NewConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file %s: %w", path, err)
 	}
+	return cl.parse(path, data)
+}
+
+// parse validates and decodes the text of a settings file.
+func (cl *ConfigLoader) parse(path string, data []byte) (*NewConfig, error) {
+	data = withoutRetired(data)
 	if err := checkAgentConfigMigration(path, data); err != nil {
 		return nil, err
 	}
@@ -121,38 +128,6 @@ func (cl *ConfigLoader) loadNewFormat(path string) (*NewConfig, error) {
 	config.ApplyDefaults()
 
 	return &config, nil
-}
-
-// SaveConfig saves configuration in the new format
-func (cl *ConfigLoader) SaveConfig(config *NewConfig, path string) error {
-	// Convert relative path to absolute based on working directory
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(cl.workingDir, path)
-	}
-
-	// Create directory if it doesn't exist
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("failed to create config directory %s: %w", dir, err)
-	}
-
-	// Marshal to YAML
-	data, err := yaml.Marshal(config)
-	if err != nil {
-		return fmt.Errorf("failed to marshal config: %w", err)
-	}
-
-	// Validate before saving
-	if err := cl.validator.Validate(data); err != nil {
-		return fmt.Errorf("config validation failed before save: %w", err)
-	}
-
-	// Write file with secure permissions
-	if err := os.WriteFile(path, data, 0644); err != nil {
-		return fmt.Errorf("failed to write config file %s: %w", path, err)
-	}
-
-	return nil
 }
 
 // DetectConfigFormat determines if .ddx/config.yaml exists in working directory

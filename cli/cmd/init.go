@@ -2,7 +2,10 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +16,7 @@ import (
 	"github.com/DocumentDrivenDX/ddx/internal/metaprompt"
 	"github.com/DocumentDrivenDX/ddx/internal/registry"
 	"github.com/DocumentDrivenDX/ddx/internal/registry/defaultplugin"
+	"github.com/DocumentDrivenDX/ddx/internal/safewrite"
 	"github.com/spf13/cobra"
 )
 
@@ -67,6 +71,9 @@ type InitOptions struct {
 	Repository          string // Custom repository URL (overrides default)
 	Branch              string // Custom repository branch (overrides default)
 	DDxVersion          string // Binary version to stamp into versions.yaml
+
+	Out    io.Writer // Receives the list of changed files; nil for none
+	Notice io.Writer // Names the backup folder, also when Silent
 }
 
 // Command registration is now handled by command_factory.go
@@ -83,11 +90,16 @@ type InitResult struct {
 func (f *CommandFactory) runInit(cmd *cobra.Command, args []string) error {
 	// --global mode: one-time machine setup, bypasses project checks.
 	if globalMode, _ := cmd.Flags().GetBool("global"); globalMode {
-		if err := initGlobal(); err != nil {
+		silent, _ := cmd.Flags().GetBool("silent")
+		out := cmd.OutOrStdout()
+		if silent {
+			out = nil
+		}
+		if err := initGlobal(out, cmd.ErrOrStderr()); err != nil {
 			cmd.SilenceUsage = true
 			return err
 		}
-		if silent, _ := cmd.Flags().GetBool("silent"); !silent {
+		if !silent {
 			_, _ = fmt.Fprint(cmd.OutOrStdout(), "✅ DDx global machine setup complete.\n")
 		}
 		return nil
@@ -110,10 +122,12 @@ func (f *CommandFactory) runInit(cmd *cobra.Command, args []string) error {
 		Repository:          initRepository,
 		Branch:              initBranch,
 		DDxVersion:          f.Version,
+		Notice:              cmd.ErrOrStderr(),
 	}
 
 	// Handle user output
 	if !opts.Silent {
+		opts.Out = cmd.OutOrStdout()
 		_, _ = fmt.Fprint(cmd.OutOrStdout(), "🚀 Initializing DDx in current project...\n")
 		_, _ = fmt.Fprintln(cmd.OutOrStdout())
 	}
@@ -173,227 +187,160 @@ func initProject(workingDir string, opts InitOptions) (*InitResult, error) {
 			parent))
 	}
 
-	// Check if config already exists
-	configPath := ddxroot.JoinProject(workingDir, "config.yaml")
-	if _, err := os.Stat(configPath); err == nil {
-		if !opts.Force {
-			// Config exists and --force not used - exit code 2 per contract
-			return nil, NewExitError(2, ".ddx/config.yaml already exists. Use --force to overwrite.")
+	w, err := safewrite.New(workingDir)
+	if err != nil {
+		return nil, err
+	}
+	w.Out, w.Notice = opts.Out, opts.Notice
+	if err := w.Lock(); err != nil {
+		return nil, err
+	}
+	defer w.Close()
+
+	// Check if config already exists. With --force it is edited in place.
+	configPath := filepath.Join(ddxroot.Location(context.Background(), workingDir), "config.yaml")
+	existing, err := os.ReadFile(configPath)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, NewExitError(1, fmt.Sprintf("Failed to read configuration: %v", err))
+	}
+	if err == nil && !opts.Force {
+		// Config exists and --force not used - exit code 2 per contract
+		return nil, NewExitError(2, ".ddx/config.yaml already exists. Use --force to overwrite.")
+	}
+	if cfg, err := config.LoadWithWorkingDir(workingDir); err == nil && cfg.Library != nil && cfg.Library.Path != "" {
+		_, statErr := os.Stat(filepath.Join(workingDir, cfg.Library.Path))
+		result.LibraryExists = !os.IsNotExist(statErr)
+	}
+
+	// Keep every setting the flags do not name. A file that cannot be loaded
+	// starts over from the defaults; the writer backs it up.
+	if _, err := config.ParseSettings(configPath, existing); err != nil {
+		if existing, err = config.ResetSettings(existing); err != nil {
+			return nil, NewExitError(1, fmt.Sprintf("Failed to create configuration: %v", err))
 		}
-		// With --force flag, we proceed to overwrite without backup
 	}
-
-	// Check if library path exists using working directory
-	cfg, err := config.LoadWithWorkingDir(workingDir)
-	libraryExists := true
-	if err != nil || cfg.Library == nil || cfg.Library.Path == "" {
-		libraryExists = false
-	} else if _, err := os.Stat(filepath.Join(workingDir, cfg.Library.Path)); os.IsNotExist(err) {
-		libraryExists = false
+	var edits []config.Setting
+	if opts.Repository != "" {
+		edits = append(edits, config.Setting{Key: "library.repository.url", Value: opts.Repository})
 	}
-	result.LibraryExists = libraryExists
-
-	// Create configuration with defaults
-	localConfig := createProjectConfig()
-
-	// Apply default values (including repository settings)
-	localConfig.ApplyDefaults()
-
-	// Add validation during creation
-	if err := validateConfiguration(localConfig); err != nil {
+	if opts.Branch != "" {
+		edits = append(edits, config.Setting{Key: "library.repository.branch", Value: opts.Branch})
+	}
+	settings, err := config.EditSettings(existing, edits...)
+	if err != nil {
+		return nil, NewExitError(1, fmt.Sprintf("Configuration validation failed: %v", err))
+	}
+	if result.Config, err = config.ParseSettings(configPath, settings); err != nil {
 		return nil, NewExitError(1, fmt.Sprintf("Configuration validation failed: %v", err))
 	}
 
-	// Try to load existing config to preserve settings (even if library doesn't exist yet)
-	if cfg != nil && err == nil {
-		// Note: Version is NOT copied - always upgrade to current version via ApplyDefaults
-		// Copy library settings if they exist (unless overridden by flags)
-		if cfg.Library != nil && localConfig.Library != nil {
-			if cfg.Library.Path != "" {
-				localConfig.Library.Path = cfg.Library.Path
-			}
-			if cfg.Library.Repository != nil && localConfig.Library.Repository != nil {
-				// Only copy existing values if not overridden by flags
-				if opts.Repository == "" && cfg.Library.Repository.URL != "" {
-					localConfig.Library.Repository.URL = cfg.Library.Repository.URL
-				}
-				if opts.Branch == "" && cfg.Library.Repository.Branch != "" {
-					localConfig.Library.Repository.Branch = cfg.Library.Repository.Branch
-				}
-			}
-		}
-	}
-
-	// Apply flag overrides AFTER loading existing config (flags have highest priority)
-	if opts.Repository != "" {
-		if localConfig.Library == nil {
-			localConfig.Library = &config.LibraryConfig{}
-		}
-		if localConfig.Library.Repository == nil {
-			localConfig.Library.Repository = &config.RepositoryConfig{}
-		}
-		localConfig.Library.Repository.URL = opts.Repository
-	}
-	if opts.Branch != "" {
-		if localConfig.Library == nil {
-			localConfig.Library = &config.LibraryConfig{}
-		}
-		if localConfig.Library.Repository == nil {
-			localConfig.Library.Repository = &config.RepositoryConfig{}
-		}
-		localConfig.Library.Repository.Branch = opts.Branch
-	}
-
-	// Create .ddx directory first
-	localDDxPath := ddxroot.JoinProject(workingDir)
-	if err := os.MkdirAll(localDDxPath, 0755); err != nil {
-		return nil, NewExitError(1, fmt.Sprintf("Failed to create .ddx directory: %v", err))
-	}
-
-	// Save local configuration using ConfigLoader
-	loader, err := config.NewConfigLoaderWithWorkingDir(workingDir)
+	files, err := initFiles(workingDir, opts, result.Config)
 	if err != nil {
-		return nil, NewExitError(1, fmt.Sprintf("Failed to create config loader: %v", err))
+		return nil, NewExitError(1, err.Error())
 	}
-	if err := loader.SaveConfig(localConfig, ".ddx/config.yaml"); err != nil {
-		return nil, NewExitError(1, fmt.Sprintf("Failed to save configuration: %v", err))
+	// The settings go last: they mark the project as initialized.
+	files = append(files, safewrite.File{Path: ddxroot.InTree(workingDir, "config.yaml"), Data: settings})
+	if err := w.Write(files); err != nil {
+		return nil, NewExitError(1, err.Error())
 	}
 	result.ConfigCreated = true
-
-	if err := ensureProjectGitignoreRules(workingDir, initGitignoreRules); err != nil {
-		return nil, NewExitError(1, fmt.Sprintf("Failed to update .gitignore: %v", err))
-	}
-	if !opts.NoGit {
-		if err := untrackLegacyRunStateFiles(context.Background(), workingDir); err != nil {
-			return nil, NewExitError(1, fmt.Sprintf("Failed to migrate legacy run-state tracking: %v", err))
-		}
-	}
-
-	// Write .ddx/versions.yaml (system-managed, tracks binary version)
-	writeProjectVersions(workingDir, opts.DDxVersion)
-
-	if !opts.NoGit {
-		// Inject initial meta-prompt if the prompt file actually exists (unless explicitly skipped)
-		if !opts.SkipClaudeInjection {
-			if err := injectInitialMetaPrompt(localConfig, workingDir); err != nil {
-				// Don't fail - meta-prompt is optional enhancement
-				// Only warn if the specific prompt file exists but has issues
-				promptPath := localConfig.GetMetaPrompt()
-				if promptPath != "" {
-					fullPromptPath := filepath.Join(workingDir, localConfig.Library.Path, promptPath)
-					if _, statErr := os.Stat(fullPromptPath); statErr == nil {
-						_, _ = fmt.Fprintf(os.Stderr, "Warning: Failed to inject meta-prompt: %v\n", err)
-					}
-				}
-			}
-		}
-
-		// Generate AGENTS.md with guidance for AI agents working in this repo.
-		generateAgentsMD(workingDir)
-
-		// Commit config and versions files
-		ctx := context.Background()
-		gitAdd := gitpkg.Command(ctx, workingDir, "add", ".ddx/config.yaml", ".ddx/versions.yaml", "AGENTS.md", ".gitignore")
-		if err := gitAdd.Run(); err != nil {
-			return nil, NewExitError(1, fmt.Sprintf("Failed to stage config file: %v", err))
-		}
-
-		gitCommit := gitpkg.Command(ctx, workingDir, "commit", "-m", "chore: add DDx configuration")
-		if err := gitCommit.Run(); err != nil {
-			return nil, NewExitError(1, fmt.Sprintf("Failed to commit config file: %v", err))
-		}
-
-		// Enable per-worktree git config so that `git config --local` inside
-		// linked worktrees (e.g. execute-bead worktrees) writes to a
-		// worktree-specific file rather than the shared .git/config. This
-		// prevents agents from accidentally corrupting repo-level settings like
-		// core.bare when running in an isolated worktree.
-		gitWorktreeCfg := gitpkg.Command(ctx, workingDir, "config", "extensions.worktreeConfig", "true")
-		_ = gitWorktreeCfg.Run() // best-effort; older git versions may not support it
-	}
-
-	// Store config for CLI layer to use for sync setup
-	result.Config = localConfig
-
-	// Configuration already saved above
-
 	return result, nil
+}
+
+// initFiles lists the files besides the settings that init writes.
+func initFiles(workingDir string, opts InitOptions, cfg *config.Config) ([]safewrite.File, error) {
+	// versions.yaml is system-managed. Commit it so the version gate covers everyone.
+	version := opts.DDxVersion
+	if version == "" {
+		version = "dev"
+	}
+	files := []safewrite.File{{
+		Path: ddxroot.InTree(workingDir, "versions.yaml"),
+		Data: []byte(fmt.Sprintf("ddx_version: %q\n", version)),
+	}}
+	ignore, err := gitignoreFile(workingDir, initGitignoreRules)
+	if err != nil {
+		return nil, fmt.Errorf("reading .gitignore: %w", err)
+	}
+	files = append(files, ignore...)
+	if opts.NoGit {
+		return files, nil
+	}
+	if promptPath := cfg.GetMetaPrompt(); promptPath != "" && !opts.SkipClaudeInjection {
+		// The meta-prompt is optional: skip it when the library lacks it.
+		content, err := metaprompt.Render("CLAUDE.md", cfg.Library.Path, workingDir, promptPath)
+		if err == nil {
+			files = append(files, safewrite.File{Path: filepath.Join(workingDir, "CLAUDE.md"), Data: []byte(content)})
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			_, _ = fmt.Fprintf(os.Stderr, "Warning: Failed to inject meta-prompt: %v\n", err)
+		}
+	}
+	agents, err := agentsMDFile(workingDir, true)
+	if err != nil {
+		return nil, fmt.Errorf("reading AGENTS.md: %w", err)
+	}
+	return append(files, agents...), nil
 }
 
 // initGlobal performs one-time per-machine DDx setup:
 //  1. Installs the bundled default ddx plugin into ${XDG_DATA_HOME}/ddx/global/plugins/ddx.
-//  2. Creates symlinks ~/.claude/skills/ddx and ~/.agents/skills/ddx pointing into the
-//     global plugin directory so every harness on this machine discovers the skill.
+//  2. Links ~/.claude/skills/ddx and ~/.agents/skills/ddx to the skill in it, so
+//     every harness on this machine discovers it. Where a folder already
+//     stands, the shipped files are copied into it and others are left alone.
 //  3. Writes ${XDG_DATA_HOME}/ddx/global/config.yaml with convention defaults.
-func initGlobal() error {
+func initGlobal(out, notice io.Writer) error {
 	globalDir := ddxroot.GlobalDir()
 	pluginDir := filepath.Join(globalDir, "plugins", "ddx")
-
-	if err := os.MkdirAll(pluginDir, 0755); err != nil {
-		return fmt.Errorf("creating global plugin dir: %w", err)
+	plugin := defaultplugin.FS()
+	files, err := registry.EmbeddedFiles(plugin, pluginDir)
+	if err != nil {
+		return fmt.Errorf("reading bundled plugin: %w", err)
 	}
-
-	src := defaultplugin.FS()
-	if err := registry.MaterializeFS(src, pluginDir); err != nil {
-		return fmt.Errorf("installing global plugin: %w", err)
+	skill, err := fs.Sub(plugin, "skills/ddx")
+	if err != nil {
+		return fmt.Errorf("reading bundled skill: %w", err)
 	}
-
-	skillSrc := filepath.Join(pluginDir, "skills", "ddx")
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("resolving home directory: %w", err)
 	}
-	for _, surface := range []string{".claude/skills", ".agents/skills"} {
-		dst := filepath.Join(home, surface, "ddx")
-		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
-			return fmt.Errorf("creating skill surface dir %s: %w", filepath.Dir(dst), err)
+	roots := []string{globalDir}
+	for _, surface := range []string{".claude", ".agents"} {
+		root := filepath.Join(home, surface, "skills")
+		roots = append(roots, root)
+		dst := filepath.Join(root, "ddx")
+		if info, err := os.Lstat(dst); err != nil || !info.IsDir() {
+			files = append(files, safewrite.File{Path: dst, Link: filepath.Join(pluginDir, "skills", "ddx")})
+			continue
 		}
-		if _, err := os.Lstat(dst); err == nil {
-			if err := os.RemoveAll(dst); err != nil {
-				return fmt.Errorf("removing existing %s: %w", dst, err)
-			}
+		copied, err := registry.EmbeddedFiles(skill, dst)
+		if err != nil {
+			return fmt.Errorf("reading bundled skill: %w", err)
 		}
-		if err := os.Symlink(skillSrc, dst); err != nil {
-			return fmt.Errorf("creating skill link %s -> %s: %w", dst, skillSrc, err)
-		}
+		files = append(files, copied...)
 	}
-
 	configPath := filepath.Join(globalDir, "config.yaml")
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
-		if err := writeGlobalConfig(configPath); err != nil {
-			return err
-		}
+		content := "# DDx global machine configuration — written by ddx init --global\nversion: \"1.0\"\n"
+		files = append(files, safewrite.File{Path: configPath, Data: []byte(content)})
 	}
 
-	return nil
-}
-
-// writeGlobalConfig writes the global DDx config file with convention defaults.
-func writeGlobalConfig(path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return fmt.Errorf("creating global config dir: %w", err)
+	w, err := safewrite.New(roots...)
+	if err != nil {
+		return err
 	}
-	content := "# DDx global machine configuration — written by ddx init --global\nversion: \"1.0\"\n"
-	return os.WriteFile(path, []byte(content), 0644)
-}
-
-// writeProjectVersions writes .ddx/versions.yaml with the current binary version.
-// This file is system-managed and committed to git for version gating.
-func writeProjectVersions(workingDir, ddxVersion string) {
-	if ddxVersion == "" || ddxVersion == "dev" {
-		ddxVersion = "dev"
+	w.Out, w.Notice = out, notice
+	if err := w.Lock(); err != nil {
+		return err
 	}
-	versionsPath := ddxroot.JoinProject(workingDir, "versions.yaml")
-	content := fmt.Sprintf("ddx_version: %q\n", ddxVersion)
-	if err := os.WriteFile(versionsPath, []byte(content), 0644); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "Warning: could not write .ddx/versions.yaml: %v\n", err)
-	}
+	defer w.Close()
+	return w.Write(files)
 }
 
 // readProjectVersions reads ddx_version from .ddx/versions.yaml.
 // Returns empty string if the file doesn't exist or can't be parsed.
 func readProjectVersions(workingDir string) string {
-	versionsPath := ddxroot.JoinProject(workingDir, "versions.yaml")
+	versionsPath := filepath.Join(ddxroot.Location(context.Background(), workingDir), "versions.yaml")
 	data, err := os.ReadFile(versionsPath)
 	if err != nil {
 		return ""
@@ -411,117 +358,28 @@ func readProjectVersions(workingDir string) string {
 	return ""
 }
 
-func cleanupBootstrapSkills(targetDir string, keep []string) {
-	entries, err := os.ReadDir(targetDir)
-	if err != nil {
-		return
-	}
-
-	keepSet := make(map[string]bool, len(keep))
-	for _, name := range keep {
-		keepSet[name] = true
-	}
-
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasPrefix(name, "ddx-") {
-			continue
-		}
-		if keepSet[name] {
-			continue
-		}
-
-		skillDir := filepath.Join(targetDir, name)
-		if _, err := os.Stat(filepath.Join(skillDir, "SKILL.md")); err != nil {
-			continue
-		}
-
-		_ = os.RemoveAll(skillDir)
-	}
-}
-
-// createProjectConfig creates a basic configuration with defaults
-func createProjectConfig() *config.Config {
-	cfg := &config.Config{
-		Version: "1.0",
-	}
-
-	return cfg
-}
-
-// validateConfiguration validates the configuration during creation
-func validateConfiguration(cfg *config.Config) error {
-	if cfg == nil {
-		return fmt.Errorf("configuration is nil")
-	}
-
-	if cfg.Version == "" {
-		return fmt.Errorf("version is required")
-	}
-
-	return nil
-}
-
-func ensureProjectGitignoreRules(workingDir string, rules []string) error {
-	if len(rules) == 0 {
-		return nil
-	}
+// gitignoreFile returns .gitignore with the missing rules added, or nothing
+// when it has them all.
+func gitignoreFile(workingDir string, rules []string) ([]safewrite.File, error) {
 	path := filepath.Join(workingDir, ".gitignore")
-	var content string
-	if raw, err := os.ReadFile(path); err == nil {
-		content = string(raw)
-	} else if !os.IsNotExist(err) {
-		return err
+	raw, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
 	}
-
-	trimmed := strings.TrimRight(content, "\n")
-	var missing []string
+	content := string(raw)
+	added := ""
 	for _, rule := range rules {
-		rule = strings.TrimSpace(rule)
-		if rule == "" || containsExactLine(trimmed, rule) {
-			continue
+		if !containsExactLine(content, rule) {
+			added += rule + "\n"
 		}
-		missing = append(missing, rule)
 	}
-	if len(missing) == 0 {
-		return nil
+	if added == "" {
+		return nil, nil
 	}
-
-	updated := trimmed
-	if updated != "" {
-		updated += "\n"
+	if content = strings.TrimRight(content, "\n"); content != "" {
+		content += "\n"
 	}
-	updated += "# DDx runtime scratch\n"
-	for _, rule := range missing {
-		updated += rule + "\n"
-	}
-	return os.WriteFile(path, []byte(updated), 0o644)
-}
-
-func untrackLegacyRunStateFiles(ctx context.Context, workingDir string) error {
-	if workingDir == "" {
-		return nil
-	}
-	if out, err := gitpkg.Command(ctx, workingDir, "rev-parse", "--is-inside-work-tree").Output(); err != nil || strings.TrimSpace(string(out)) != "true" {
-		return nil
-	}
-	lsCmd := gitpkg.Command(ctx, workingDir, "ls-files", "-z", "--", ".ddx/run-state.json", ".ddx/run-state")
-	lsOut, err := lsCmd.Output()
-	if err != nil {
-		return err
-	}
-	if len(lsOut) == 0 {
-		return nil
-	}
-	rmCmd := gitpkg.Command(ctx, workingDir, "rm", "--cached", "-r", "-f", "-q", "--ignore-unmatch", "--", ".ddx/run-state.json", ".ddx/run-state")
-	if out, err := rmCmd.CombinedOutput(); err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			return err
-		}
-		return fmt.Errorf("%s: %w", msg, err)
-	}
-	return nil
+	return []safewrite.File{{Path: path, Data: []byte(content + "# DDx runtime scratch\n" + added)}}, nil
 }
 
 func containsExactLine(content, target string) bool {
@@ -535,15 +393,9 @@ func containsExactLine(content, target string) bool {
 
 // validateGitRepo is the pure business logic for git repository validation
 func validateGitRepo(workingDir string) error {
-	// Use git rev-parse --git-dir to check if we're in a git repository.
-	// gitpkg.Command strips inherited GIT_DIR / GIT_WORK_TREE so the check
-	// reflects the actual directory, not an inherited git context.
-	gitCmd := gitpkg.Command(context.Background(), workingDir, "rev-parse", "--git-dir")
-	gitCmd.Stderr = nil // Suppress error output
-	if err := gitCmd.Run(); err != nil {
+	if gitpkg.RepositoryRoot(workingDir) == "" {
 		return fmt.Errorf("Error: ddx init must be run inside a git repository. Please run 'git init' first")
 	}
-
 	return nil
 }
 
@@ -705,70 +557,45 @@ any commit already in the trail.
 ` + agentsMarkerEnd + "\n"
 }
 
-// generateAgentsMD injects (or refreshes) the DDx-owned block in AGENTS.md.
-// If AGENTS.md does not exist, it is created containing only the block.
-// If AGENTS.md exists with markers, the content between markers is replaced
-// and everything outside is preserved. If AGENTS.md exists without markers,
-// the block is appended to the end.
-func generateAgentsMD(workingDir string) {
-	agentsPath := filepath.Join(workingDir, "AGENTS.md")
-	block := ddxAgentsBlock()
-
-	existing, err := os.ReadFile(agentsPath)
-	if err != nil {
-		// File doesn't exist — create with just the block.
-		_ = os.WriteFile(agentsPath, []byte(block), 0644)
-		return
+// agentsMDFile returns AGENTS.md with a current DDx block, or nothing when it
+// is current. Everything outside the markers is preserved. Without a block, it
+// is appended, or the file created, only if add is set.
+func agentsMDFile(workingDir string, add bool) ([]safewrite.File, error) {
+	path := filepath.Join(workingDir, "AGENTS.md")
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
 	}
+	content := string(data)
+	updated, ok := replaceAgentsBlock(content)
+	if !ok && add {
+		if updated = content; content != "" {
+			updated = strings.TrimSuffix(content, "\n") + "\n"
+			if !strings.HasSuffix(content, "\n\n") {
+				updated += "\n"
+			}
+		}
+		updated += ddxAgentsBlock()
+		ok = true
+	}
+	if !ok || updated == content {
+		return nil, nil
+	}
+	return []safewrite.File{{Path: path, Data: []byte(updated)}}, nil
+}
 
-	content := string(existing)
+// replaceAgentsBlock swaps the block between the DDx markers. It reports false
+// when the markers are absent or malformed.
+func replaceAgentsBlock(content string) (string, bool) {
 	startIdx := strings.Index(content, agentsMarkerStart)
 	endIdx := strings.Index(content, agentsMarkerEnd)
-
-	if startIdx == -1 || endIdx == -1 || endIdx < startIdx {
-		// Markers not present (or malformed). Append block to end.
-		separator := ""
-		if !strings.HasSuffix(content, "\n") {
-			separator = "\n"
-		}
-		if !strings.HasSuffix(content, "\n\n") {
-			separator += "\n"
-		}
-		updated := content + separator + block
-		_ = os.WriteFile(agentsPath, []byte(updated), 0644)
-		return
+	if startIdx == -1 || endIdx < startIdx {
+		return "", false
 	}
-
-	// Markers present — replace the block between them.
 	endOfEndMarker := endIdx + len(agentsMarkerEnd)
 	// Include trailing newline after the end marker if present.
 	if endOfEndMarker < len(content) && content[endOfEndMarker] == '\n' {
 		endOfEndMarker++
 	}
-	updated := content[:startIdx] + block + content[endOfEndMarker:]
-	_ = os.WriteFile(agentsPath, []byte(updated), 0644)
-}
-
-// injectInitialMetaPrompt injects the configured meta-prompt into CLAUDE.md
-func injectInitialMetaPrompt(cfg *config.Config, workingDir string) error {
-	// Get meta-prompt path from config (with default)
-	promptPath := cfg.GetMetaPrompt()
-	if promptPath == "" {
-		// Empty means disabled
-		return nil
-	}
-
-	// Create injector
-	injector := metaprompt.NewMetaPromptInjectorWithPaths(
-		"CLAUDE.md",
-		cfg.Library.Path,
-		workingDir,
-	)
-
-	// Inject prompt
-	if err := injector.InjectMetaPrompt(promptPath); err != nil {
-		return fmt.Errorf("failed to inject meta-prompt: %w", err)
-	}
-
-	return nil
+	return content[:startIdx] + ddxAgentsBlock() + content[endOfEndMarker:], true
 }

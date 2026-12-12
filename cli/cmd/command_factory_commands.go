@@ -13,19 +13,20 @@ func (f *CommandFactory) newInitCommand() *cobra.Command {
 
 This command:
 • Creates a .ddx/config.yaml configuration file
-• Installs the default DDx library plugin
-• Commits the config file to git
+• Adds DDx rules to .gitignore and a DDx block to AGENTS.md
+• Lists the files it changes and leaves the commit to you
+• Copies a file to ${XDG_DATA_HOME}/ddx/backups/ before replacing it
 
 Examples:
   ddx init                  # Initialize DDx in current project
-  ddx init --force          # Reinitialize existing project
-  ddx init --no-git         # Skip git operations`,
+  ddx init --force          # Reinitialize, keeping existing settings
+  ddx init --no-git         # Work outside a git repository`,
 		Args: cobra.NoArgs,
 		RunE: f.runInit,
 	}
 
 	cmd.Flags().BoolP("force", "f", false, "Force initialization even if DDx already exists")
-	cmd.Flags().Bool("no-git", false, "Skip git operations")
+	cmd.Flags().Bool("no-git", false, "Do not require a git repository (also skips AGENTS.md and CLAUDE.md)")
 	cmd.Flags().Bool("silent", false, "Suppress all output except errors")
 	cmd.Flags().Bool("skip-claude-injection", false, "Skip injecting meta-prompts into CLAUDE.md")
 	cmd.Flags().String("repository", "", "Library repository URL (default: https://github.com/DocumentDrivenDX/ddx-library)")
@@ -110,20 +111,25 @@ func (f *CommandFactory) newUpdateCommand() *cobra.Command {
 		Long: `Update shipped skills and installed plugins to their latest versions.
 
 Targets:
-  helix      - Update helix plugin to latest version
-  all        - Update shipped skills and installed plugins (default)
+  helix      - Update the helix plugin only
+  all        - Update shipped skills, an existing DDx block in AGENTS.md,
+               and installed plugins (default)
+
+Before writing, the command lists the files it will change. It copies every
+file it replaces or removes to a new folder in ${XDG_DATA_HOME}/ddx/backups/
+and prints that folder. It stops if a target is reached through a link. It
+never commits.
 
 Examples:
   ddx update           # Refresh shipped skills and update installed packages
   ddx update helix    # Update helix plugin only
-  ddx update --check   # Check for updates without applying`,
+  ddx update --check   # List updates and affected files without applying`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: f.runUpdate,
 	}
 
 	cmd.Flags().Bool("check", false, "Check for updates without applying")
 	cmd.Flags().Bool("force", false, "Force update even if already latest")
-	cmd.Flags().Bool("discard-local", false, "Overwrite uncommitted local changes (backs up originals to .ddx/update-backup/)")
 	cmd.Flags().Bool("global", false, "Update only the machine-wide global plugin tree (${XDG_DATA_HOME}/ddx/global/)")
 
 	return cmd

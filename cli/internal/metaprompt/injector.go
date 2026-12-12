@@ -51,9 +51,25 @@ func NewMetaPromptInjectorWithPaths(claudeFile, libraryPath, workingDir string) 
 
 // InjectMetaPrompt injects a meta-prompt from library into CLAUDE.md
 func (m *MetaPromptInjectorImpl) InjectMetaPrompt(promptPath string) error {
+	content, err := m.render(promptPath)
+	if err != nil {
+		return err
+	}
+	return m.saveCLAUDEFile(content)
+}
+
+// Render returns the content of claudeFile with the meta-prompt in it. It
+// writes nothing.
+func Render(claudeFile, libraryPath, workingDir, promptPath string) (string, error) {
+	m := &MetaPromptInjectorImpl{claudeFilePath: claudeFile, libraryPath: libraryPath, workingDir: workingDir}
+	content, err := m.render(promptPath)
+	return cleanLines(content), err
+}
+
+func (m *MetaPromptInjectorImpl) render(promptPath string) (string, error) {
 	// 1. Validate prompt path
 	if strings.TrimSpace(promptPath) == "" {
-		return fmt.Errorf("prompt path cannot be empty")
+		return "", fmt.Errorf("prompt path cannot be empty")
 	}
 
 	// 2. Read prompt content from library
@@ -61,12 +77,12 @@ func (m *MetaPromptInjectorImpl) InjectMetaPrompt(promptPath string) error {
 	// evidence:allow-unbounded reason="prompt files are repo-local and bounded by MaxMetaPromptSize immediately after read"
 	promptContent, err := os.ReadFile(promptFullPath)
 	if err != nil {
-		return fmt.Errorf("failed to read meta-prompt from %s: %w", promptFullPath, err)
+		return "", fmt.Errorf("failed to read meta-prompt from %s: %w", promptFullPath, err)
 	}
 
 	// 3. Validate size
 	if len(promptContent) > MaxMetaPromptSize {
-		return fmt.Errorf("meta-prompt too large: %d bytes (max %d)", len(promptContent), MaxMetaPromptSize)
+		return "", fmt.Errorf("meta-prompt too large: %d bytes (max %d)", len(promptContent), MaxMetaPromptSize)
 	}
 
 	// 4. Read or create CLAUDE.md
@@ -76,7 +92,7 @@ func (m *MetaPromptInjectorImpl) InjectMetaPrompt(promptPath string) error {
 		// evidence:allow-unbounded reason="CLAUDE.md is a repo-local config file managed by the CLI"
 		existing, err := os.ReadFile(claudeFullPath)
 		if err != nil {
-			return fmt.Errorf("failed to read CLAUDE.md: %w", err)
+			return "", fmt.Errorf("failed to read CLAUDE.md: %w", err)
 		}
 		claudeContent = string(existing)
 	} else {
@@ -93,12 +109,7 @@ func (m *MetaPromptInjectorImpl) InjectMetaPrompt(promptPath string) error {
 	// 7. Append meta-prompt section to CLAUDE.md
 	claudeContent = strings.TrimSpace(claudeContent) + "\n\n" + metaPromptSection
 
-	// 8. Write updated CLAUDE.md
-	if err := m.saveCLAUDEFile(claudeContent); err != nil {
-		return fmt.Errorf("failed to save CLAUDE.md: %w", err)
-	}
-
-	return nil
+	return claudeContent, nil
 }
 
 // RemoveMetaPrompt removes the meta-prompt section from CLAUDE.md
@@ -261,6 +272,14 @@ func (m *MetaPromptInjectorImpl) extractCurrentMetaPrompt(content string) (strin
 
 // saveCLAUDEFile saves content to CLAUDE.md with proper formatting
 func (m *MetaPromptInjectorImpl) saveCLAUDEFile(content string) error {
+	claudeFullPath := filepath.Join(m.workingDir, m.claudeFilePath)
+	if err := os.WriteFile(claudeFullPath, []byte(cleanLines(content)), 0644); err != nil {
+		return fmt.Errorf("failed to write CLAUDE.md: %w", err)
+	}
+	return nil
+}
+
+func cleanLines(content string) string {
 	// Clean up trailing whitespace but preserve structure
 	lines := strings.Split(content, "\n")
 	for i, line := range lines {
@@ -272,14 +291,7 @@ func (m *MetaPromptInjectorImpl) saveCLAUDEFile(content string) error {
 		lines = lines[:len(lines)-1]
 	}
 
-	cleanContent := strings.Join(lines, "\n")
-
-	claudeFullPath := filepath.Join(m.workingDir, m.claudeFilePath)
-	if err := os.WriteFile(claudeFullPath, []byte(cleanContent), 0644); err != nil {
-		return fmt.Errorf("failed to write CLAUDE.md: %w", err)
-	}
-
-	return nil
+	return strings.Join(lines, "\n")
 }
 
 // normalizeWhitespace removes all whitespace for comparison

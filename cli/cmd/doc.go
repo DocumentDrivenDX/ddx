@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/docgraph"
 	internalgit "github.com/DocumentDrivenDX/ddx/internal/git"
 	"github.com/DocumentDrivenDX/ddx/internal/serverreg"
@@ -220,6 +219,10 @@ func (f *CommandFactory) newDocStampCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "stamp [paths...]",
 		Short: "Update review stamps on documents",
+		Long: `Update review stamps on documents.
+
+The command prints each file it changed, and the folder that holds a copy of the
+old ones. It does not commit them.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			all, _ := cmd.Flags().GetBool("all")
 
@@ -238,16 +241,9 @@ func (f *CommandFactory) newDocStampCommand() *cobra.Command {
 				targets = args
 			}
 
-			stamped, warnings, err := graph.Stamp(targets, time.Now())
+			stamped, warnings, err := graph.Stamp(targets, time.Now(), cmd.ErrOrStderr())
 			if err != nil {
 				return err
-			}
-
-			// Load config for auto-commit settings (best-effort; ignore errors).
-			var acCfg internalgit.AutoCommitConfig
-			if cfg, cfgErr := config.LoadWithWorkingDir(f.docRoot()); cfgErr == nil && cfg.Git != nil {
-				acCfg.AutoCommit = cfg.Git.AutoCommit
-				acCfg.CommitPrefix = cfg.Git.CommitPrefix
 			}
 
 			for _, w := range warnings {
@@ -260,13 +256,6 @@ func (f *CommandFactory) newDocStampCommand() *cobra.Command {
 					path = doc.Path
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "stamped %s\n", path)
-				autoCommitPath := path
-				if ok && !filepath.IsAbs(autoCommitPath) {
-					autoCommitPath = filepath.Join(graph.RootDir, autoCommitPath)
-				}
-				if _, acErr := internalgit.AutoCommit(autoCommitPath, id, "stamp reviewed", acCfg); acErr != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: auto-commit failed for %s: %v\n", path, acErr)
-				}
 			}
 			return nil
 		},

@@ -7,15 +7,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 	internalgit "github.com/DocumentDrivenDX/ddx/internal/git"
 	"github.com/DocumentDrivenDX/ddx/internal/registry"
-	"github.com/DocumentDrivenDX/ddx/internal/update"
+	"github.com/DocumentDrivenDX/ddx/internal/safewrite"
 	"github.com/spf13/cobra"
 )
 
@@ -40,7 +39,12 @@ Examples:
   ddx plugin install helix                        # Install HELIX workflow (project-local)
   ddx plugin install helix --force                # Reinstall even if already up to date
   ddx plugin install helix --local ../helix --force
-  ddx plugin install persona/strict-code-reviewer # Install a single persona`,
+  ddx plugin install persona/strict-code-reviewer # Install a single persona
+
+Before writing, the command lists the files it will change. It copies every
+file it replaces or removes to a new folder in ${XDG_DATA_HOME}/ddx/backups/
+and prints that folder. It stops if a target is reached through a link. It
+never commits.`,
 		Args: cobra.ExactArgs(1),
 		RunE: f.runPluginInstall,
 	}
@@ -59,41 +63,23 @@ func (f *CommandFactory) runPluginInstall(cmd *cobra.Command, args []string) err
 		out = io.Discard
 	}
 	name := args[0]
-
-	// Ensure install operations resolve relative paths against the project
-	// root (WorkingDir), not the caller's cwd. This prevents creating stale
-	// .ddx/ workspaces in subdirectories.
-	if f.WorkingDir != "" {
-		origDir, _ := os.Getwd()
-		if origDir != f.WorkingDir {
-			if err := os.Chdir(f.WorkingDir); err == nil {
-				defer func() { _ = os.Chdir(origDir) }()
-			}
-		}
-	}
+	cmd.SilenceUsage = true
 
 	// Handle --local: install from a local directory instead of registry.
 	if localPath, _ := cmd.Flags().GetString("local"); localPath != "" {
-		return f.installLocal(name, localPath, force, global, out)
+		return f.installLocal(name, localPath, global, out, cmd.ErrOrStderr())
 	}
 
 	if registry.IsResourcePath(name) {
 		// Individual resource install (e.g. "persona/strict-code-reviewer")
 		fmt.Fprintf(out, "Installing resource %s...\n", name)
-		entry, err := registry.InstallResource(name)
+		prepared, err := registry.PrepareResource(name, f.WorkingDir)
 		if err != nil {
 			return fmt.Errorf("install resource: %w", err)
 		}
-
-		state, err := registry.LoadState()
-		if err != nil {
-			return fmt.Errorf("loading state: %w", err)
+		if err := f.installPackages([]*registry.Prepared{prepared}, false, out, cmd.ErrOrStderr()); err != nil {
+			return fmt.Errorf("install resource: %w", err)
 		}
-		state.AddOrUpdate(entry)
-		if err := registry.SaveState(state); err != nil {
-			return fmt.Errorf("saving state: %w", err)
-		}
-
 		fmt.Fprintf(out, "Installed %s\n", name)
 		return nil
 	}
@@ -105,9 +91,6 @@ func (f *CommandFactory) runPluginInstall(cmd *cobra.Command, args []string) err
 		return err
 	}
 
-	// Select the correct state file for global vs project installs.
-	loadState, saveState := selectInstallState(global)
-
 	reg := registry.BuiltinRegistry()
 	pkg, err := reg.Find(name)
 	if err != nil {
@@ -115,33 +98,24 @@ func (f *CommandFactory) runPluginInstall(cmd *cobra.Command, args []string) err
 	}
 
 	// Fetch actual latest version from GitHub (overrides hardcoded registry version).
-	if release, err := update.FetchLatestReleaseForRepo(pkg.Source); err == nil {
+	if release, err := f.updateFetchLatestReleaseForRepo(pkg.Source); err == nil {
 		pkg.Version = strings.TrimPrefix(release.TagName, "v")
 	}
 
 	// Check if already installed at the latest version.
-	state, err := loadState()
-	if err == nil {
-		for _, e := range state.Installed {
-			if e.Name == name {
-				if e.Version == pkg.Version {
-					if !force {
-						fmt.Fprintf(out, "%s %s is already up to date\n", e.Name, e.Version)
-						return nil
-					}
-					fmt.Fprintf(out, "Reinstalling %s %s...\n", e.Name, e.Version)
-				} else {
-					fmt.Fprintf(out, "Updating %s from %s to %s...\n", e.Name, e.Version, pkg.Version)
-				}
-			}
-		}
+	state, err := registry.LoadStateFor(global)
+	if err != nil {
+		return fmt.Errorf("loading state: %w", err)
 	}
-
-	// Capture old file list before installing so we can remove stale files.
-	var oldFiles []string
-	if state != nil {
-		if old := state.FindInstalled(name); old != nil {
-			oldFiles = append([]string{}, old.Files...)
+	if e := state.FindInstalled(name); e != nil {
+		switch {
+		case e.Version != pkg.Version:
+			fmt.Fprintf(out, "Updating %s from %s to %s...\n", e.Name, e.Version, pkg.Version)
+		case force:
+			fmt.Fprintf(out, "Reinstalling %s %s...\n", e.Name, e.Version)
+		default:
+			fmt.Fprintf(out, "%s %s is already up to date\n", e.Name, e.Version)
+			return nil
 		}
 	}
 
@@ -149,33 +123,108 @@ func (f *CommandFactory) runPluginInstall(cmd *cobra.Command, args []string) err
 
 	// Adjust package targets to use the resolved install root and skill dirs.
 	adjustedPkg := adjustInstallTargets(pkg, name, agentSkillsDir, claudeSkillsDir)
-	entry, err := registry.InstallPackage(adjustedPkg, installRoot)
+	prepared, err := f.updatePreparePackage(adjustedPkg, installRoot)
 	if err != nil {
 		return fmt.Errorf("install package: %w", err)
 	}
-
-	removed := removeStaleFilesFromInstall(oldFiles, entry.Files)
-	if removed > 0 {
-		fmt.Fprintf(out, "Removed %d stale file(s)\n", removed)
+	if err := f.installPackages([]*registry.Prepared{prepared}, global, out, cmd.ErrOrStderr()); err != nil {
+		return fmt.Errorf("install package: %w", err)
 	}
-
-	state, stateErr := loadState()
-	if stateErr != nil {
-		return fmt.Errorf("loading state: %w", stateErr)
-	}
-	state.AddOrUpdate(entry)
-	if err := saveState(state); err != nil {
-		return fmt.Errorf("saving state: %w", err)
-	}
-
-	fmt.Fprintf(out, "Installed %s %s (%d file(s))\n", pkg.Name, pkg.Version, len(entry.Files))
-
-	// Auto-commit skill links and other trackable project changes (project installs only).
-	if !global {
-		commitPluginChanges(name, pkg.Version)
-	}
-
+	fmt.Fprintf(out, "Installed %s %s (%d file(s))\n", pkg.Name, pkg.Version, len(prepared.Files))
 	return nil
+}
+
+// installPackages writes fetched packages and their install record.
+func (f *CommandFactory) installPackages(packages []*registry.Prepared, global bool, out, notice io.Writer) error {
+	w, err := f.fileWriter(global, packages, out, notice)
+	if err != nil {
+		return err
+	}
+	if err := w.Lock(); err != nil {
+		return err
+	}
+	defer w.Close()
+	files, err := f.packageFiles(w, packages, global)
+	if err != nil {
+		return err
+	}
+	return w.Write(files)
+}
+
+// fileWriter returns the writer for everything that a project or a global
+// command may change.
+func (f *CommandFactory) fileWriter(global bool, packages []*registry.Prepared, out, notice io.Writer) (*safewrite.Writer, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("getting home dir: %w", err)
+	}
+	roots := []string{ddxroot.GlobalDir(), filepath.Join(home, ".agents", "skills"), filepath.Join(home, ".claude", "skills")}
+	if !global {
+		roots = []string{f.WorkingDir, ddxroot.JoinHome(home)}
+		state := ddxroot.Location(context.Background(), f.WorkingDir)
+		if state != ddxroot.InTree(f.WorkingDir) {
+			roots = append(roots, state)
+		}
+	}
+	for _, p := range packages {
+		roots = append(roots, p.Roots...)
+	}
+	w, err := safewrite.New(roots...)
+	if err != nil {
+		return nil, err
+	}
+	w.Out, w.Notice = out, notice
+	return w, nil
+}
+
+// packageFiles lists what installing packages changes: their files, the files
+// that only their old record names, and the record itself.
+func (f *CommandFactory) packageFiles(w *safewrite.Writer, packages []*registry.Prepared, global bool) ([]safewrite.File, error) {
+	if len(packages) == 0 {
+		return nil, nil
+	}
+	state, err := registry.LoadStateFor(global)
+	if err != nil {
+		return nil, fmt.Errorf("loading state: %w", err)
+	}
+	installRoot, _, _, err := f.resolveInstallDirs(global)
+	if err != nil {
+		return nil, err
+	}
+	var files []safewrite.File
+	for _, p := range packages {
+		written := map[string]bool{}
+		for _, file := range p.Files {
+			written[file.Path] = true
+		}
+		files = append(files, p.Files...)
+		if old := state.FindInstalled(p.Entry.Name); old != nil {
+			for _, recorded := range old.Files {
+				path := registry.ExpandHome(recorded)
+				if !filepath.IsAbs(path) {
+					// Installs record paths relative to the install root. Older
+					// records are relative to the project.
+					path = filepath.Join(installRoot, path)
+					if _, err := os.Lstat(path); err != nil {
+						path = filepath.Join(f.WorkingDir, recorded)
+					}
+				}
+				if _, err := os.Lstat(path); err != nil || written[path] {
+					continue
+				}
+				if w.CheckRemove(path) == nil {
+					files = append(files, safewrite.File{Path: path, Remove: true})
+				} else if !slices.Contains(p.Entry.Files, recorded) {
+					// Another project's file, or one behind a link. Keep it on
+					// record so that a later run can remove it.
+					p.Entry.Files = append(p.Entry.Files, recorded)
+				}
+			}
+		}
+		state.AddOrUpdate(p.Entry)
+	}
+	record, err := state.File(global)
+	return append(files, record), err
 }
 
 // resolveInstallDirs returns the install root directory and agent/claude skill
@@ -193,21 +242,10 @@ func (f *CommandFactory) resolveInstallDirs(global bool) (installRoot, agentSkil
 		claudeSkillsDir = filepath.Join(home, ".claude", "skills")
 		return
 	}
-	installRoot = resolveBeadStoreRoot(f.WorkingDir)
+	installRoot = ddxroot.Location(context.Background(), f.WorkingDir)
 	agentSkillsDir = filepath.Join(f.WorkingDir, ".agents", "skills")
 	claudeSkillsDir = filepath.Join(f.WorkingDir, ".claude", "skills")
 	return
-}
-
-// selectInstallState returns load/save functions for the appropriate state file.
-func selectInstallState(global bool) (
-	load func() (*registry.InstalledState, error),
-	save func(*registry.InstalledState) error,
-) {
-	if global {
-		return registry.LoadGlobalState, registry.SaveGlobalState
-	}
-	return registry.LoadState, registry.SaveState
 }
 
 // adjustInstallTargets returns a shallow copy of pkg with Root.Target overridden
@@ -279,8 +317,7 @@ func (f *CommandFactory) runPluginList(cmd *cobra.Command, args []string) error 
 	out := cmd.OutOrStdout()
 	global, _ := cmd.Flags().GetBool("global")
 
-	loadState, _ := selectInstallState(global)
-	state, err := loadState()
+	state, err := registry.LoadStateFor(global)
 	if err != nil {
 		return fmt.Errorf("loading state: %w", err)
 	}
@@ -318,8 +355,7 @@ func (f *CommandFactory) runPluginShow(cmd *cobra.Command, args []string) error 
 	name := args[0]
 	global, _ := cmd.Flags().GetBool("global")
 
-	loadState, _ := selectInstallState(global)
-	state, err := loadState()
+	state, err := registry.LoadStateFor(global)
 	if err != nil {
 		return fmt.Errorf("loading state: %w", err)
 	}
@@ -338,106 +374,13 @@ func (f *CommandFactory) runPluginShow(cmd *cobra.Command, args []string) error 
 	return nil
 }
 
-func removeStaleFilesFromInstall(oldFiles []string, newFiles []string) int {
-	if len(oldFiles) == 0 {
-		return 0
-	}
-
-	newSet := make(map[string]bool, len(newFiles))
-	for _, f := range newFiles {
-		newSet[f] = true
-	}
-
-	removed := 0
-	for _, f := range oldFiles {
-		if newSet[f] {
-			continue
-		}
-		if installPathContainsAny(f, newFiles) {
-			continue
-		}
-		expanded := registry.ExpandHome(f)
-		if err := os.RemoveAll(expanded); err == nil {
-			removed++
-		}
-	}
-	return removed
-}
-
-func installPathContainsAny(parent string, files []string) bool {
-	parent = filepath.ToSlash(strings.TrimSuffix(parent, string(filepath.Separator)))
-	parent = strings.TrimSuffix(parent, "/")
-	if parent == "" {
-		return false
-	}
-	prefix := parent + "/"
-	for _, f := range files {
-		f = filepath.ToSlash(f)
-		if strings.HasPrefix(f, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-// commitPluginChanges stages and commits plugin-related changes in the working tree.
-// Non-fatal: if git operations fail (not a repo, nothing to commit), it's silently skipped.
-func commitPluginChanges(name, version string) {
-	// Stage the project-local plugin tree and the skill copies.
-	paths := []string{ddxroot.JoinRelative("plugins", name) + string(filepath.Separator), ".agents/skills/",
-		".claude/skills/",
-	}
-	ctx := context.Background()
-	for _, p := range paths {
-		if _, err := os.Stat(p); err == nil {
-			gitAdd := internalgit.Command(ctx, "", "add", p)
-			_ = gitAdd.Run()
-		}
-	}
-
-	// Check if there's anything to commit.
-	status := internalgit.Command(ctx, "", "diff", "--cached", "--quiet")
-	if status.Run() == nil {
-		return // nothing staged
-	}
-
-	msg := fmt.Sprintf("chore: install %s %s", name, version)
-	gitCommit := internalgit.Command(ctx, "", "commit", "-m", msg)
-	_ = gitCommit.Run()
-}
-
-func prepareSymlinkTarget(target string, force bool) error {
-	if info, err := os.Lstat(target); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 || force {
-			if err := os.RemoveAll(target); err != nil {
-				return fmt.Errorf("removing existing %s: %w", target, err)
-			}
-			return nil
-		}
-		return fmt.Errorf("%s already exists (use --force to replace)", target)
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("checking existing %s: %w", target, err)
-	}
-	return nil
-}
-
-// installLocal installs a plugin from a local directory as a developer overlay.
-// When global is true, the plugin root is linked into the machine-wide global
-// plugin tree and skills are linked into the home-level harness directories.
-// When global is false, the plugin root and skills land in the project tree
-// (in-tree mode: <project>/.ddx/plugins/<name>; convention mode: XDG project path).
-// Local installs intentionally do not update the recorded installed state and
-// do not auto-commit so the recorded plugin pin remains whatever the project
-// already declares.
-func (f *CommandFactory) installLocal(name, localPath string, force bool, global bool, out io.Writer) error {
+// installLocal installs a plugin from a local directory as a developer overlay:
+// the plugin folder and each skill become links to it. Links go into the
+// project, or with global into the machine-wide tree and the home skill
+// folders. The install record keeps the version the project declares.
+func (f *CommandFactory) installLocal(name, localPath string, global bool, out, notice io.Writer) error {
 	// Resolve to absolute path. Relative paths are resolved against
-	// f.WorkingDir (the project root) rather than filepath.Abs's implicit
-	// os.Getwd(), because the caller's Chdir(f.WorkingDir) above makes
-	// os.Getwd() return the OS's canonicalized cwd (e.g. macOS resolves
-	// /var -> /private/var) rather than the literal f.WorkingDir string.
-	// Using f.WorkingDir directly keeps this path consistent with the rest
-	// of installLocal, which builds destination paths from f.WorkingDir
-	// unresolved.
+	// f.WorkingDir (the project root).
 	var absPath string
 	var err error
 	if filepath.IsAbs(localPath) {
@@ -516,228 +459,56 @@ func (f *CommandFactory) installLocal(name, localPath string, force bool, global
 		return fmt.Errorf("FEAT-015: Root.Target must be project-relative; got %s in package %s; update the manifest to use a relative path", pkg.Install.Root.Target, pkg.Name)
 	}
 
-	projectRoot := f.WorkingDir
-	if projectRoot == "" {
-		projectRoot, _ = os.Getwd()
-	}
-	var oldFiles []string
-	if state, err := registry.LoadState(); err == nil {
-		if old := state.FindInstalled(pkg.Name); old != nil {
-			oldFiles = append([]string{}, old.Files...)
-			_, _ = markLocalInstallOverlay(projectRoot, pkg.Name, oldFiles)
-		}
-	}
-
 	if issues := filterLocalInstallValidationIssues(absPath, registry.ValidatePackageStructure(absPath, pkg)); len(issues) > 0 {
 		return fmt.Errorf("validating package structure: %s", registry.JoinValidationIssues(issues))
 	}
 
-	// Determine the actual plugin directory based on global vs project mode.
-	// Global: link into the machine-wide global tree.
-	// Project in-tree: link into <project>/.ddx/plugins/<name>.
-	// Project convention: link into the XDG convention root plugins/<name>.
-	// The FEAT-015 check above already validates that pkg.Install.Root.Target
-	// does not start with "~"; we now override the actual destination path.
-	var pluginDir string
-	if global {
-		pluginDir = filepath.Join(ddxroot.GlobalDir(), "plugins", name)
-	} else {
-		ddxRootDir := resolveBeadStoreRoot(f.WorkingDir)
-		pluginDir = filepath.Join(ddxRootDir, "plugins", name)
-	}
-
-	if err := prepareSymlinkTarget(pluginDir, force); err != nil {
+	// The manifest's Root.Target is only validated above; the plugin always
+	// goes to plugins/<name> in the project or global tree.
+	ddxRootDir, agentSkillsDir, claudeSkillsDir, err := f.resolveInstallDirs(global)
+	if err != nil {
 		return err
 	}
-
-	if err := os.MkdirAll(filepath.Dir(pluginDir), 0755); err != nil {
-		return fmt.Errorf("creating plugins dir: %w", err)
-	}
-
-	if err := os.Symlink(absPath, pluginDir); err != nil {
-		return fmt.Errorf("linking plugin into %s: %w", pluginDir, err)
-	}
-
-	fmt.Fprintf(out, "Linked %s -> %s\n", pluginDir, absPath)
-
-	entry := registry.InstalledEntry{
-		Name:    pkg.Name,
-		Version: pkg.Version,
-		Type:    pkg.Type,
-		Source:  absPath,
-	}
-	// Record entry.Files as project-relative paths when the plugin lives inside
-	// the working directory (in-tree mode). Convention-root and global absolute
-	// paths are recorded as-is. This keeps removeStaleFilesFromInstall
-	// compatible with relative paths recorded by prior runs.
-	fileToRecord := pluginDir
-	if f.WorkingDir != "" {
-		if rel, relErr := filepath.Rel(f.WorkingDir, pluginDir); relErr == nil && !strings.HasPrefix(rel, "..") {
-			fileToRecord = rel
-		}
-	}
-	entry.Files = append(entry.Files, fileToRecord)
-
-	// Install local skills as symlinks into each supported harness surface.
-	// For global installs, skills land in the home directory; for project
-	// installs, they land in the project directory.
-	if len(pkg.Install.Skills) > 0 {
-		var absProject string
-		if global {
-			absProject, _ = os.UserHomeDir()
-		} else {
-			absProject = f.WorkingDir
-			if absProject == "" {
-				absProject, _ = os.Getwd()
-			}
-		}
-		if !filepath.IsAbs(absProject) {
-			absProject, _ = filepath.Abs(absProject)
-		}
-		writtenSkills, err := installLocalSkillSymlinks(absPath, absProject, pkg.Install.Skills, force)
+	pluginDir := filepath.Join(ddxRootDir, "plugins", name)
+	files := []safewrite.File{{Path: pluginDir, Link: absPath}}
+	for _, surface := range []string{agentSkillsDir, claudeSkillsDir} {
+		links, err := localSkillLinks(absPath, surface, pkg.Install.Skills)
 		if err != nil {
 			return fmt.Errorf("installing skills: %w", err)
 		}
-		entry.Files = append(entry.Files, writtenSkills...)
+		files = append(files, links...)
 	}
-
-	// Copy CLI script if defined (skip if target is a developer symlink).
+	scripts := &registry.Prepared{}
 	if pkg.Install.Scripts != nil {
-		dst := registry.ExpandHome(pkg.Install.Scripts.Target)
-		if li, lErr := os.Lstat(dst); lErr == nil && li.Mode()&os.ModeSymlink != 0 {
-			target, _ := os.Readlink(dst)
-			fmt.Fprintf(out, "notice: %s is a symlink → %s (developer mode, skipping copy)\n", dst, target)
-			entry.Files = append(entry.Files, dst)
-		} else {
-			copied, err := registry.CopyScriptFromRoot(pluginDir, pkg.Install.Scripts)
-			if err != nil {
-				fmt.Fprintf(out, "Warning: script copy error: %v\n", err)
-			} else {
-				entry.Files = append(entry.Files, copied)
-			}
+		if err := scripts.AddScript(absPath, *pkg.Install.Scripts); err != nil {
+			return fmt.Errorf("installing scripts: %w", err)
 		}
+		files = append(files, scripts.Files...)
 	}
 
-	// Set execute bits on installed plugin files.
-	for _, rel := range pkg.Install.Executable {
-		p := filepath.Join(pluginDir, filepath.FromSlash(rel))
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			_ = os.Chmod(p, info.Mode()|0111)
-		}
+	w, err := f.fileWriter(global, []*registry.Prepared{scripts}, out, notice)
+	if err != nil {
+		return err
 	}
-
-	entry.InstalledAt = time.Now()
-
-	removed := removeStaleFilesFromInstall(oldFiles, entry.Files)
-	if removed > 0 {
-		fmt.Fprintf(out, "Removed %d stale file(s) from previous install\n", removed)
+	if err := w.Lock(); err != nil {
+		return err
 	}
-
-	// Git overlay hiding only applies to project-local installs (not global).
-	if !global {
-		if hidden, err := markLocalInstallOverlay(projectRoot, entry.Name, entry.Files); err != nil {
-			fmt.Fprintf(out, "Warning: local install is active but git overlay hiding failed: %v\n", err)
-		} else if hidden > 0 {
-			fmt.Fprintf(out, "Marked %d tracked local overlay file(s) skip-worktree\n", hidden)
-		}
+	defer w.Close()
+	if err := w.Write(files); err != nil {
+		return err
 	}
-
-	fmt.Fprintf(out, "Installed %s from local path %s — %d file(s); recorded plugin pin unchanged\n", entry.Name, absPath, len(entry.Files))
+	fmt.Fprintf(out, "Linked %s -> %s\n", pluginDir, absPath)
+	fmt.Fprintf(out, "Installed %s from local path %s — %d file(s); recorded plugin pin unchanged\n", pkg.Name, absPath, len(files))
 	return nil
 }
 
-func markLocalInstallOverlay(projectRoot, pluginName string, files []string) (int, error) {
-	if projectRoot == "" {
-		return 0, nil
-	}
-
-	ctx := context.Background()
-	topOut, err := internalgit.Command(ctx, projectRoot, "rev-parse", "--show-toplevel").Output()
-	if err != nil {
-		return 0, nil
-	}
-	repoRoot := strings.TrimSpace(string(topOut))
-	if repoRoot == "" {
-		return 0, nil
-	}
-
-	paths := localOverlayPaths(pluginName, files)
-	if len(paths) == 0 {
-		return 0, nil
-	}
-	if err := addLocalOverlayIgnores(repoRoot, paths); err != nil {
-		return 0, err
-	}
-
-	args := append([]string{"ls-files", "-z", "--"}, paths...)
-	trackedOut, err := internalgit.Command(ctx, repoRoot, args...).Output()
-	if err != nil {
-		return 0, err
-	}
-	var tracked []string
-	for _, p := range strings.Split(string(trackedOut), "\x00") {
-		if p != "" {
-			tracked = append(tracked, p)
-		}
-	}
-	for start := 0; start < len(tracked); start += 100 {
-		end := start + 100
-		if end > len(tracked) {
-			end = len(tracked)
-		}
-		args := append([]string{"update-index", "--skip-worktree", "--"}, tracked[start:end]...)
-		if err := internalgit.Command(ctx, repoRoot, args...).Run(); err != nil {
-			return 0, err
-		}
-	}
-	return len(tracked), nil
-}
-
-func localOverlayPaths(pluginName string, files []string) []string {
-	seen := map[string]bool{}
-	add := func(path string) {
-		path = filepath.ToSlash(strings.TrimSpace(path))
-		path = strings.TrimPrefix(path, "./")
-		if path == "" || strings.HasPrefix(path, "~") || filepath.IsAbs(path) {
-			return
-		}
-		if !seen[path] {
-			seen[path] = true
-		}
-	}
-
-	add(filepath.ToSlash(ddxroot.JoinRelative("plugins", pluginName)))
-	for _, file := range files {
-		p := filepath.ToSlash(file)
-		for _, prefix := range []string{".agents/skills/", ".claude/skills/"} {
-			if strings.HasPrefix(p, prefix) {
-				rest := strings.TrimPrefix(p, prefix)
-				name := strings.Split(rest, "/")[0]
-				if name != "" {
-					add(prefix + name)
-				}
-			}
-		}
-	}
-
-	paths := make([]string, 0, len(seen))
-	for p := range seen {
-		paths = append(paths, p)
-	}
-	sort.Strings(paths)
-	return paths
-}
-
-func installLocalSkillSymlinks(pluginRoot, projectRoot string, mappings []registry.InstallMapping, force bool) ([]string, error) {
+// localSkillLinks lists the links in one skill folder for a local install.
+func localSkillLinks(pluginRoot, surface string, mappings []registry.InstallMapping) ([]safewrite.File, error) {
 	sourceRoots, err := localSkillSourceRoots(pluginRoot, mappings)
 	if err != nil {
 		return nil, err
 	}
-	if len(sourceRoots) == 0 {
-		return nil, nil
-	}
-
-	var written []string
+	var links []safewrite.File
 	seenSkills := map[string]bool{}
 	for _, sourceRoot := range sourceRoots {
 		entries, err := os.ReadDir(sourceRoot)
@@ -745,38 +516,23 @@ func installLocalSkillSymlinks(pluginRoot, projectRoot string, mappings []regist
 			return nil, err
 		}
 		for _, entry := range entries {
-			if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
-				continue
-			}
 			name := entry.Name()
-			if seenSkills[name] {
+			if (!entry.IsDir() && entry.Type()&os.ModeSymlink == 0) || seenSkills[name] {
 				continue
 			}
 			src := filepath.Join(sourceRoot, name)
 			if _, err := os.Stat(filepath.Join(src, "SKILL.md")); err != nil {
 				return nil, fmt.Errorf("%s: missing SKILL.md: %w", src, err)
 			}
-			for _, surface := range []string{".agents/skills", ".claude/skills"} {
-				dst := filepath.Join(projectRoot, filepath.FromSlash(surface), name)
-				if err := prepareSymlinkTarget(dst, force); err != nil {
-					return nil, err
-				}
-				if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-					return nil, fmt.Errorf("creating skills dir: %w", err)
-				}
-				target, err := filepath.Rel(filepath.Dir(dst), src)
-				if err != nil {
-					target = src
-				}
-				if err := os.Symlink(target, dst); err != nil {
-					return nil, fmt.Errorf("linking skill %s -> %s: %w", dst, target, err)
-				}
-				written = append(written, filepath.Join(filepath.FromSlash(surface), name))
+			target, err := filepath.Rel(surface, src)
+			if err != nil {
+				target = src
 			}
+			links = append(links, safewrite.File{Path: filepath.Join(surface, name), Link: target})
 			seenSkills[name] = true
 		}
 	}
-	return written, nil
+	return links, nil
 }
 
 func localSkillSourceRoots(pluginRoot string, mappings []registry.InstallMapping) ([]string, error) {
@@ -909,45 +665,6 @@ func defaultString(value, fallback string) string {
 		return value
 	}
 	return fallback
-}
-
-func addLocalOverlayIgnores(repoRoot string, paths []string) error {
-	excludePath := filepath.Join(repoRoot, ".git", "info", "exclude")
-	if err := os.MkdirAll(filepath.Dir(excludePath), 0o755); err != nil {
-		return err
-	}
-	existing, _ := os.ReadFile(excludePath)
-	text := string(existing)
-
-	var additions []string
-	for _, p := range paths {
-		pattern := filepath.ToSlash(p)
-		candidates := []string{pattern}
-		if !strings.HasSuffix(pattern, "/") {
-			candidates = append(candidates, pattern+"/")
-		}
-		for _, candidate := range candidates {
-			if !strings.Contains(text, "\n"+candidate+"\n") && !strings.HasPrefix(text, candidate+"\n") {
-				additions = append(additions, candidate)
-			}
-		}
-	}
-	if len(additions) == 0 {
-		return nil
-	}
-
-	var sb strings.Builder
-	if len(existing) > 0 && !strings.HasSuffix(text, "\n") {
-		sb.WriteString("\n")
-	}
-	if !strings.Contains(text, "# DDx local plugin overlays") {
-		sb.WriteString("\n# DDx local plugin overlays\n")
-	}
-	for _, pattern := range additions {
-		sb.WriteString(pattern)
-		sb.WriteString("\n")
-	}
-	return os.WriteFile(excludePath, append(existing, []byte(sb.String())...), 0o644)
 }
 
 func filterLocalInstallValidationIssues(root string, issues []registry.ValidationIssue) []registry.ValidationIssue {

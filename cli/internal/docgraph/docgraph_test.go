@@ -1,6 +1,7 @@
 package docgraph
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -314,7 +315,7 @@ func TestStamp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stamped, warnings, err := graph.Stamp([]string{"helix.arch"}, time.Now())
+	stamped, warnings, err := graph.Stamp([]string{"helix.arch"}, time.Now(), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +347,7 @@ func TestStampAll(t *testing.T) {
 
 	graph, _ := BuildGraph(root)
 	allIDs := graph.All()
-	stamped, _, err := graph.Stamp(allIDs, time.Now())
+	stamped, _, err := graph.Stamp(allIDs, time.Now(), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +376,7 @@ func TestStampWritesDDxNamespace(t *testing.T) {
 	})
 
 	graph, _ := BuildGraph(root)
-	_, _, err := graph.Stamp([]string{"legacy.doc"}, time.Now())
+	_, _, err := graph.Stamp([]string{"legacy.doc"}, time.Now(), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

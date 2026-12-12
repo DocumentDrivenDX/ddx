@@ -18,31 +18,23 @@ const ddxDirSegment = ".ddx"
 // ddx always operates from the repository root regardless of the caller's
 // working directory. Without this, running `ddx` from a subdirectory that
 // contains its own `.ddx/` folder would silently use the wrong workspace.
+//
+// It looks on disk and does not run git, so a wrong core.worktree cannot
+// redirect ddx away from the checkout it was started in.
 func FindProjectRoot(startDir string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	cmd := Command(ctx, startDir, "rev-parse", "--show-toplevel")
-	out, err := cmd.Output()
-	if err != nil {
-		// Not in a git repo — fall back to the original directory.
-		return startDir
-	}
-	root := strings.TrimSpace(string(out))
+	root := RepositoryRoot(startDir)
 	if root == "" {
 		return startDir
 	}
-	if physical := physicalGitRoot(startDir); physical != "" && !samePath(physical, root) {
-		return physical
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		return resolved
 	}
 	return root
 }
 
-// physicalGitRoot walks upward on disk until it finds a .git directory or
-// linked-worktree .git file. This intentionally bypasses git's configured
-// worktree resolution so a corrupted local core.worktree cannot redirect ddx
-// away from the checkout the operator actually invoked.
-func physicalGitRoot(startDir string) string {
+// RepositoryRoot walks upward on disk until it finds a .git directory or
+// linked-worktree .git file. It returns "" outside a repository.
+func RepositoryRoot(startDir string) string {
 	current, err := filepath.Abs(startDir)
 	if err != nil {
 		return ""
