@@ -1009,6 +1009,7 @@ provider logs
   beads list
 - Given I cancel the modal, then the bead is unchanged and the modal
   closes; focus returns to the Delete button
+
 **E2E Test:** `beads.spec.ts` — full workflow: open bead detail → click Delete → verify modal shows ID and title → cancel → verify bead unchanged and focus returned → click Delete again → type bead ID → confirm → verify bead status closed → verify redirect to beads list → verify bead not in open list
 
 ### US-086a: Developer Sees Streaming Agent Response Text
