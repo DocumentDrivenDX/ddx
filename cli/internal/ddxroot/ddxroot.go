@@ -50,6 +50,15 @@ func ExistingPath(ctx context.Context, projectRoot string) (string, bool) {
 	return "", false
 }
 
+// Location returns the DDx state root for projectRoot, whether or not it
+// exists. Unlike Path, it never creates a folder or a git repository.
+func Location(ctx context.Context, projectRoot string) string {
+	if root, ok := ExistingPath(ctx, projectRoot); ok {
+		return root
+	}
+	return cachedConventionRoot(ctx, projectRoot)
+}
+
 func ExistingJoinProject(ctx context.Context, projectRoot string, elems ...string) (string, bool) {
 	root, ok := ExistingPath(ctx, projectRoot)
 	if !ok {
@@ -59,6 +68,13 @@ func ExistingJoinProject(ctx context.Context, projectRoot string, elems ...strin
 	return filepath.Join(parts...), true
 }
 
+// JoinLocation joins elems to Location, so it creates nothing.
+func JoinLocation(projectRoot string, elems ...string) string {
+	return filepath.Join(append([]string{Location(context.Background(), projectRoot)}, elems...)...)
+}
+
+// JoinProject joins elems to Path, so it can create a git repository. Use it only
+// for tracker, run and server state; every other command uses JoinLocation.
 func JoinProject(projectRoot string, elems ...string) string {
 	return JoinProjectContext(context.Background(), projectRoot, elems...)
 }
@@ -201,6 +217,12 @@ func GlobalDir() string {
 	return filepath.Join(xdgDataHome(), "ddx", "global")
 }
 
+// DataDir returns a folder for data that belongs to no single project:
+// ${XDG_DATA_HOME}/ddx/<name>.
+func DataDir(name string) string {
+	return filepath.Join(xdgDataHome(), "ddx", name)
+}
+
 func xdgDataHome() string {
 	if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
 		return xdg
@@ -213,7 +235,7 @@ func xdgDataHome() string {
 }
 
 func LoadWorktreeRegistry(ctx context.Context, projectRoot string) (WorktreeRegistry, error) {
-	root := Path(ctx, projectRoot)
+	root := Location(ctx, projectRoot)
 	return readWorktreeRegistry(filepath.Join(root, "worktrees.json"))
 }
 

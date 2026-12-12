@@ -11,23 +11,16 @@ the user explicitly asks.
 
 | Mode | Trigger | Allowed | Prohibited |
 |---|---|---|---|
-| `queue_steward` | Broad DDx questions: "what's on the queue", "what's ready", "how am I doing", "do work" without an explicit worker directive | Read tracker and docs; report status; advise on bead quality; run `ddx bead list/ready/status/show` | Claiming or editing beads; starting `ddx work`/`ddx try` autonomously |
-| `bead_execution` | Explicit worker directive: `ddx work`, `ddx try <id>`, or an `execute-bead` harness invocation | Full execute-bead lifecycle per the bead body | Scope creep outside the named bead |
-| `direct_user_implementation` | User explicitly asks to edit code or docs ("fix this bug", "update this file") | Edit code and docs as instructed; commit to the current branch | Draining the bead queue autonomously |
-| `review` | User explicitly asks for a review ("review this PR", "grade this bead") | Read-only evidence-based review per §Reviewer Mode | Writing commits or claiming beads |
+| `queue_steward` | Broad DDx questions about the queue | Read tracker and docs; report status; advise on bead quality |
+| `direct_user_implementation` | The user explicitly asks to edit code or docs | Edit the requested files and commit to the current branch |
+| `review` | The user explicitly asks for a review | Read-only evidence-based review per §Reviewer Mode |
 
-**`bead_execution` supersedes `queue_steward`** when DDx invokes a worker
-explicitly. Tracker, merge-policy, and safety instructions remain
-load-bearing across all modes.
-
-Execution-ready beads belong to `ddx work` (or an explicit `ddx try <id>`).
-Do not start execution unless the user explicitly requests direct implementation.
+Claim or edit tracker entries only when the user explicitly requests a tracker change.
 
 ## Bead Policy
 
 - Treat `.ddx/beads.jsonl` as DDx-managed data, not as a hand-edited document.
 - Create beads only with `ddx bead create`. Before filing, conform to `docs/helix/06-iterate/bead-authoring-template.md` — descriptions + AC must be standalone (no `/tmp/*`, no chat refs), cite root cause by file:line, name specific `Test*` symbols, and include the `cd cli && go test ./<pkg>/...` + `lefthook run pre-commit` gate. Sub-agent execution depends on this floor (principle P7).
-- See docs/helix/06-iterate/reliability-principles.md for the P1-P10 reliability principles applied to ddx try / ddx work execution.
 - Modify bead metadata only with `ddx bead update`.
 - Manage dependencies only with `ddx bead dep add` and `ddx bead dep remove`.
 - Close work only with `ddx bead close`.
@@ -153,6 +146,14 @@ this repo; a red main line is a regression to fix, not background noise.
 - Use `ddx bead list`, `ddx bead ready`, and `ddx bead status` to inspect queue state.
 - Use `ddx bead --help` and `ddx bead create --help` before assuming a flag exists.
 
+### Historical attempt diagnostics
+
+`ddx bead operator-attention` reads historical lease releases. Older workers
+recorded a route-resolution timeout after 60s by default. Their progress
+watchdog used 5m while resolving and 30m while running. The consecutive-wedge
+guard parked an item after two consecutive wedges
+(`DefaultConsecutiveWedgeThreshold`).
+
 ## Skill Policy
 
 - Treat `SKILL.md` frontmatter as a strict interface, not freeform metadata.
@@ -171,91 +172,13 @@ this repo; a red main line is a regression to fix, not background noise.
 - If you need a factual citation, point to the smallest relevant file:line
   span and avoid broad re-reading of unrelated context.
 
-## Pre-Claim Worktree Cleanliness
-
-Before a `ddx work` worker claims the next bead, it verifies the landing
-worktree has no staged changes that a new claim could clobber. Not every
-staged path blocks a claim:
-
-- **Block pre-claim** (real work that must be committed first): any staged
-  code, doc, or test file — anything outside the DDx-managed tracker set
-  below. A staged code change surfaces as a `preclaim_systemic` idle.
-- **Do NOT block pre-claim** (DDx-managed tracker/metadata, rewritten
-  continuously by concurrent workers): `.ddx/beads.jsonl`,
-  `.ddx/beads-archive.jsonl`, `.ddx/metrics/attempts.jsonl`, and anything
-  under `.ddx/attachments/`. These are append-mostly metadata, not code, and
-  the next claim rewrites them anyway. When only these are staged the worktree
-  is treated as clean.
-
-If a worker idles specifically because tracker files are mid-commit on a busy
-multi-worker host, that transient state is reported as
-`preclaim_tracker_contention` (distinct from `preclaim_systemic`). After
-several consecutive idle cycles on the same blocker the worker raises a
-non-terminal operator-attention event instead of looping silently.
-
-## Wedge / Timeout Lease-Release Contract
-
-A `ddx work` worker that claims a bead holds a lease on it. Three guards release
-that lease and flag the bead for operator attention rather than letting a single
-wedged bead hold its lease (and stall the single-threaded worker) indefinitely:
-
-- **Route-resolution timeout** — route resolution / routing preflight is bounded
-  by a per-operation deadline (default **60s**, `DefaultRouteResolutionTimeout`,
-  override with `--route-resolution-timeout`). On expiry the lease is released
-  and the bead is flagged, not auto-retried.
-- **Progress watchdog** — phase-empty heartbeats (harness, model, and route all
-  empty) that persist past the applicable phase budget (defaults: **5m while
-  resolving**, **30m while running**; `work.DefaultPhaseBudgets`) fire the
-  watchdog, which cancels the attempt and releases the lease.
-- **Consecutive-wedge guard** — when a bead wedges (route-resolution timeout or
-  watchdog fire) on consecutive claims up to the threshold (default **2**,
-  `DefaultConsecutiveWedgeThreshold`), the worker stops re-claiming it, parks it
-  to `proposed`, and continues draining the rest of the queue.
-
-Each release appends a durable `operator_attention` event carrying the bead-id,
-attempt-id, last_activity_at, and a diagnosis string. Inspect every such release
-with:
-
-```bash
-ddx bead operator-attention            # text: one line per release
-ddx bead operator-attention --json     # structured rows for tooling
-```
-
-## Lock Lifetime Contract
-
-The two short-lived git locks an executing worker touches must be scoped to
-the mutation window only — never held across the long LLM/harness wait. Do not
-regress this:
-
-- **Never hold a lock across an LLM subprocess.** `.git/index.lock` and
-  `.ddx/.git-tracker.lock` may be held only for the git/tracker mutation
-  itself. Acquire after the harness returns, release before the next wait.
-  The "LLM wait" happens entirely outside any lock.
-- **Hold-time caps.** A worker that holds a lock past its cap is treated as
-  hung: the lock is force-released and a violation is recorded. Defaults are
-  **10s** for `index.lock` (`DefaultIndexLockCap`) and **30s** for
-  `tracker.lock` (`DefaultTrackerLockCap`), defined in
-  `cli/internal/lockmetrics/lockcap.go`. Override per-lock in milliseconds via
-  the `DDX_LOCK_CAP_INDEX_MS` and `DDX_LOCK_CAP_TRACKER_MS` environment
-  variables.
-- **Violation evidence.** When a cap is exceeded the watchdog writes
-  `.ddx/executions/<run-id>/lock-violation.json` (lock name, cap, actual hold,
-  holder PID, stack) so the post-execution reviewer sees the over-long hold.
-- **Enforcing test.** The wired-in proof is
-  `cli/internal/integration/lock_contention_test.go`
-  (`TestIntegration_MultiWorkerLockContention_*`): 5 concurrent `ddx work`
-  workers drain a shared queue while an operator hammers the tracker, and the
-  p99 index/tracker hold times must stay under the caps with no operator
-  timeouts.
-
 <!-- DDX-AGENTS:START -->
 <!-- Managed by ddx init / ddx update. Edit outside these markers. -->
 
 # DDx
 
 This project uses [DDx](https://github.com/DocumentDrivenDX/ddx) for
-document-driven development. Use the `ddx` skill for beads, work,
-review, agents, and status — every skills-compatible harness (Claude
+document-driven development. Use the `ddx` skill for documents, beads, review, and status — every skills-compatible harness (Claude
 Code, OpenAI Codex, Gemini CLI, etc.) discovers it from
 `.claude/skills/ddx/` and `.agents/skills/ddx/`.
 
@@ -278,8 +201,7 @@ After modifying any of these paths, stage and commit them:
 
 ## Merge Policy
 
-Branches containing `ddx try` or `ddx work` commits
-carry a per-attempt execution audit trail:
+Historical execution branches carry a per-attempt execution audit trail:
 
 - `chore: update tracker (execute-bead <TIMESTAMP>)` — attempt heartbeats
 - `Merge bead <bead-id> attempt <TIMESTAMP>- into <branch>` — successful lands

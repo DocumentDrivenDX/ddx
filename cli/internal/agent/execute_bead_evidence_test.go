@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -461,50 +460,6 @@ func TestPreHarnessEvidenceExcludeResolvesRepositoryFromSubdirectory(t *testing.
 	}
 	if count := countExactLines(string(readGitExclude(t, r)), executionEvidenceLocalExclude); count != 1 {
 		t.Fatalf("repository-local exclude count = %d, want 1", count)
-	}
-}
-
-// TestEvidenceRetentionErrorsAreNeverDiscarded is a source-level regression
-// guard over the three production execution entry points. Runtime injection at
-// this layer would duplicate each command/server fixture; the contract being
-// guarded is structural: every helper call must branch on and return its error.
-func TestEvidenceRetentionErrorsAreNeverDiscarded(t *testing.T) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	agentDir := filepath.Dir(thisFile)
-	for _, target := range []struct {
-		path            string
-		landingBoundary string
-	}{
-		{filepath.Join(agentDir, "..", "..", "cmd", "execute_loop_shared.go"), "if prepareCandidateCycleLanding(res)"},
-		{filepath.Join(agentDir, "..", "..", "cmd", "try.go"), "if prepareCandidateCycleLanding(res)"},
-		{filepath.Join(agentDir, "..", "server", "workers.go"), "operatorCancel :="},
-	} {
-		source, err := os.ReadFile(target.path)
-		if err != nil {
-			t.Fatalf("read %s: %v", target.path, err)
-		}
-		text := string(source)
-		if strings.Contains(text, "_ = agent.VerifyCleanWorktree") {
-			t.Errorf("%s discards VerifyCleanWorktree errors", target.path)
-		}
-		verifyAt := strings.Index(text, "if retentionErr := agent.VerifyCleanWorktree")
-		if verifyAt < 0 {
-			t.Errorf("%s does not branch on VerifyCleanWorktree errors", target.path)
-			continue
-		}
-		if !strings.Contains(text, `fmt.Errorf("retaining local execution evidence: %w", retentionErr)`) {
-			t.Errorf("%s does not wrap and surface VerifyCleanWorktree errors", target.path)
-		}
-		if !strings.Contains(text[verifyAt:], "errors.Join(") {
-			t.Errorf("%s does not preserve an existing execution error with the retention failure", target.path)
-		}
-		boundaryAt := strings.Index(text[verifyAt:], target.landingBoundary)
-		if boundaryAt < 0 {
-			t.Errorf("%s does not verify evidence before landing boundary %q", target.path, target.landingBoundary)
-		}
 	}
 }
 

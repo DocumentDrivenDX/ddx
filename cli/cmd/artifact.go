@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	ddxexec "github.com/DocumentDrivenDX/ddx/internal/exec"
-	"github.com/DocumentDrivenDX/ddx/internal/serverreg"
 	"github.com/spf13/cobra"
 )
 
@@ -26,10 +25,6 @@ check-in and check-out drive the authoring cycle of an artifact whose
 ddx.authoring.home is external-tool: check-out marks the body as not dependable
 while the document is edited in its tool, and check-in extracts the committed
 export back into the body so the Markdown is once again the read surface.`,
-		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			serverreg.TryRegisterAsync(f.WorkingDir)
-			return nil
-		},
 		Run: func(cmd *cobra.Command, args []string) {
 			_ = cmd.Help()
 		},

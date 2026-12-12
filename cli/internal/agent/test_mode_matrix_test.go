@@ -21,16 +21,16 @@ import (
 	"strings"
 	"testing"
 
+	"io/fs"
+
 	"github.com/DocumentDrivenDX/ddx/internal/bead"
 	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 	"github.com/DocumentDrivenDX/ddx/internal/metaprompt"
-	"github.com/DocumentDrivenDX/ddx/internal/persona"
 	"github.com/DocumentDrivenDX/ddx/internal/skills"
 	"github.com/DocumentDrivenDX/ddx/internal/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"io/fs"
 )
 
 // modeKind identifies which DDx storage layout a fixture uses.
@@ -117,9 +117,6 @@ func TestModeMatrix_BehavesIdenticallyAcrossModes(t *testing.T) {
 			})
 			t.Run("plugin-skill-resolution", func(t *testing.T) {
 				modeModeMatrixPluginSkillResolution(t, mode)
-			})
-			t.Run("persona-binding", func(t *testing.T) {
-				modeModeMatrixPersonaBinding(t, mode)
 			})
 			t.Run("worker-drain", func(t *testing.T) {
 				modeModeMatrixWorkerDrain(t, mode)
@@ -269,38 +266,6 @@ func modeModeMatrixPluginSkillResolution(t *testing.T, kind modeKind) {
 	}
 }
 
-// scenario: persona-binding — role → persona resolves correctly for both modes.
-//
-// The .ddx.yml binding config is always in the project root regardless of mode.
-func modeModeMatrixPersonaBinding(t *testing.T, kind modeKind) {
-	t.Helper()
-	cfg := setupModeFixture(t, kind)
-
-	// Write a minimal .ddx.yml with a persona binding.
-	configPath := filepath.Join(cfg.projectRoot, ".ddx.yml")
-	configContent := `version: "1.0"
-persona_bindings:
-  code-reviewer: strict-reviewer
-  test-engineer: tdd-specialist
-`
-	require.NoError(t, os.WriteFile(configPath, []byte(configContent), 0o644))
-
-	mgr := persona.NewBindingManagerWithPath(configPath)
-
-	got, err := mgr.GetBinding("code-reviewer")
-	require.NoError(t, err)
-	assert.Equal(t, "strict-reviewer", got, "binding must resolve for mode %s", kind)
-
-	got2, err := mgr.GetBinding("test-engineer")
-	require.NoError(t, err)
-	assert.Equal(t, "tdd-specialist", got2)
-
-	// Non-existent role returns empty (not an error).
-	absent, err := mgr.GetBinding("nonexistent-role")
-	require.NoError(t, err)
-	assert.Empty(t, absent)
-}
-
 // scenario: worker-drain — ExecuteBeadWorker picks up a ready bead from the
 // mode's ddxDir and drives it through success.
 func modeModeMatrixWorkerDrain(t *testing.T, kind modeKind) {
@@ -360,19 +325,17 @@ func modeModeMatrixMetaPromptSync(t *testing.T, kind modeKind) {
 	// for convention mode the plugins live in ddxDir which may be outside projectRoot.
 	// Pass the full ddxDir plugin path as libraryPath with workingDir set to "".
 	libraryPath := filepath.Join(cfg.ddxDir, "plugins", "ddx")
+	claudePath := filepath.Join(cfg.projectRoot, claudeFile)
 	injector := metaprompt.NewMetaPromptInjectorWithPaths(
-		filepath.Join(cfg.projectRoot, claudeFile),
+		claudePath,
 		libraryPath,
 		"", // workingDir: empty because libraryPath is already absolute
 	)
 
-	require.NoError(t, injector.InjectMetaPrompt(promptRel))
-
-	// CLAUDE.md must have been created in the project root.
-	claudePath := filepath.Join(cfg.projectRoot, claudeFile)
-	data, err := os.ReadFile(claudePath)
-	require.NoError(t, err, "CLAUDE.md must exist in project root for mode %s", kind)
-	assert.Contains(t, string(data), "Matrix prompt", "CLAUDE.md must contain the injected prompt for mode %s", kind)
+	content, err := metaprompt.Render(claudePath, libraryPath, "", promptRel)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(claudePath, []byte(content), 0o644))
+	assert.Contains(t, content, "Matrix prompt", "CLAUDE.md must contain the injected prompt for mode %s", kind)
 
 	// IsInSync must return true after injection.
 	inSync, err := injector.IsInSync()

@@ -1,14 +1,12 @@
 package cmd
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -187,35 +185,7 @@ func newExecuteBeadFactory(t *testing.T, git *fakeExecuteBeadGit, runner *fakeAg
 	seedDefaultExecuteBeads(t, f.WorkingDir)
 	f.AgentRunnerOverride = runner
 	f.executeBeadGitOverride = git
-	f.executeBeadOrchestratorGitOverride = git
-	f.executeBeadLandingAdvancerOverride = fakeLandingAdvancerFromGit(git)
 	return f
-}
-
-func fakeLandingAdvancerFromGit(git *fakeExecuteBeadGit) func(res *agent.ExecuteBeadResult) (*agent.LandResult, error) {
-	return func(res *agent.ExecuteBeadResult) (*agent.LandResult, error) {
-		if err := git.Merge("", res.ResultRev); err != nil {
-			preserveRef := agent.PreserveRef(res.BeadID, res.BaseRev)
-			_ = git.UpdateRef("", preserveRef, res.ResultRev)
-			return &agent.LandResult{
-				Status:      "preserved",
-				PreserveRef: preserveRef,
-				Reason:      "merge failed",
-			}, nil
-		}
-		return &agent.LandResult{Status: "landed", NewTip: res.ResultRev}, nil
-	}
-}
-
-func assertPreserveRef(t *testing.T, ref, beadID, baseRev string) {
-	t.Helper()
-	shortSHA := baseRev
-	if len(shortSHA) > 12 {
-		shortSHA = shortSHA[:12]
-	}
-	pattern := fmt.Sprintf(`^refs/ddx/iterations/%s/\d{8}T\d{6}Z-%s$`,
-		regexp.QuoteMeta(beadID), regexp.QuoteMeta(shortSHA))
-	require.Regexp(t, pattern, ref)
 }
 
 func runExecuteBead(t *testing.T, f *CommandFactory, git *fakeExecuteBeadGit, beadID string, extraArgs ...string) agent.ExecuteBeadResult {
@@ -250,17 +220,6 @@ func runExecuteBead(t *testing.T, f *CommandFactory, git *fakeExecuteBeadGit, be
 		res.Outcome = "no-evidence"
 	}
 	return *res
-}
-
-func parseExecuteBeadJSON(t *testing.T, out string) agent.ExecuteBeadResult {
-	t.Helper()
-	jsonStart := strings.Index(out, "{")
-	require.NotEqual(t, -1, jsonStart, "output should contain JSON: %s", out)
-	jsonPart := out[jsonStart:]
-	var res agent.ExecuteBeadResult
-	dec := json.NewDecoder(bytes.NewBufferString(jsonPart))
-	require.NoError(t, dec.Decode(&res), "output should be valid JSON: %s", jsonPart)
-	return res
 }
 
 func seedExecuteBead(t *testing.T, workDir string, b *bead.Bead) {
@@ -352,4 +311,34 @@ func copyTestFile(src, dst string) error {
 		return err
 	}
 	return os.Chmod(dst, info.Mode())
+}
+
+func appendTestRoutingEvidence(t *testing.T, dir, beadID, harness, provider, model, routeReason, baseURL string) {
+	t.Helper()
+	store := bead.NewStore(ddxroot.JoinProject(dir))
+	body := struct {
+		ResolvedProvider string   `json:"resolved_provider"`
+		ResolvedModel    string   `json:"resolved_model,omitempty"`
+		RouteReason      string   `json:"route_reason,omitempty"`
+		FallbackChain    []string `json:"fallback_chain"`
+		BaseURL          string   `json:"base_url,omitempty"`
+	}{
+		ResolvedProvider: provider,
+		ResolvedModel:    model,
+		RouteReason:      routeReason,
+		FallbackChain:    []string{},
+		BaseURL:          baseURL,
+	}
+	if body.ResolvedProvider == "" {
+		body.ResolvedProvider = harness
+	}
+	raw, err := json.Marshal(body)
+	require.NoError(t, err)
+	require.NoError(t, store.AppendEvent(beadID, bead.BeadEvent{
+		Kind:    "routing",
+		Summary: fmt.Sprintf("provider=%s model=%s reason=%s", body.ResolvedProvider, body.ResolvedModel, body.RouteReason),
+		Body:    string(raw),
+		Actor:   "ddx",
+		Source:  "ddx try",
+	}))
 }

@@ -54,21 +54,13 @@ ddx bead import <file>
 ddx bead export
 ```
 
-## Queue Work
-
-Primary execution surface for draining the bead queue end-to-end.
+## Documents
 
 ```bash
-ddx work                    # drain the bead execution queue
-ddx try <id>                # attempt one bead in an isolated worktree
-ddx run --prompt <file>     # invoke the agent once
+ddx doc validate
+ddx doc graph
+ddx doc browse
 ```
-
-## Execution Surface
-
-Use `ddx run`, `ddx try`, and `ddx work` for current execution workflows, and
-use `compare-prompts` or `adversarial-review` when you need multi-model
-comparison.
 
 ## Resource Commands
 

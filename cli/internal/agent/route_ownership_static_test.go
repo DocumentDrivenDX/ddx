@@ -64,20 +64,6 @@ func TestProductionAgentHasNoConcreteHarnessRunner(t *testing.T) {
 		})
 	}
 
-	runPath := filepath.Join("..", "..", "cmd", "run.go")
-	fset := token.NewFileSet()
-	runFile, err := parser.ParseFile(fset, runPath, nil, 0)
-	if err != nil {
-		t.Fatalf("parse %s: %v", runPath, err)
-	}
-	ast.Inspect(runFile, func(node ast.Node) bool {
-		selector, ok := node.(*ast.SelectorExpr)
-		if ok && selector.Sel.Name == "ExtractOutput" {
-			t.Errorf("%s:%d reparses Fizeau FinalText with provider-specific ExtractOutput", runPath, fset.Position(selector.Pos()).Line)
-		}
-		return true
-	})
-
 	// The subprocess fixture hook must be absent from the ordinary main-package
 	// file set. This is stronger than an environment guard: without the
 	// testseam build tag, the production binary cannot compile the FakeProvider

@@ -45,6 +45,7 @@ ddx doc [flags]
 
 * [ddx](/docs/cli/commands/ddx/)	 - Document-Driven Development eXperience - AI development toolkit
 * [ddx doc audit](/docs/cli/commands/ddx_doc_audit/)	 - Audit document graph integrity (duplicates, missing deps, broken id_to_path)
+* [ddx doc browse](/docs/cli/commands/ddx_doc_browse/)	 - Browse and search a temporary copy of local documents
 * [ddx doc changed](/docs/cli/commands/ddx_doc_changed/)	 - List artifacts changed since a git ref
 * [ddx doc dependents](/docs/cli/commands/ddx_doc_dependents/)	 - Show what depends on a document
 * [ddx doc deps](/docs/cli/commands/ddx_doc_deps/)	 - Show what a document depends on

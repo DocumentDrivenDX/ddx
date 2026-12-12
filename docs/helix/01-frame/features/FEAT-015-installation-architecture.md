@@ -170,7 +170,12 @@ Desired behavior:
    - Replaces `.agents/skills/<skill>` and `.claude/skills/<skill>` with direct
      symlinks to the local checkout skill directory
    - Does not update `.ddx/plugins.yaml` version pin/state
-   - Never auto-commits
+   - Never auto-commits, and changes no git index flag or exclude file. The links
+     appear in `git status` unless the project ignores them
+   - Changes nothing in the checkout: scripts that the manifest declares executable
+     are no longer marked so there, and the developer must do it
+   - A declared script that cannot be prepared is an error, not a warning
+   - Broken links in the checkout outside the linked skills are ignored
    - Local overlay detection is `os.Lstat(".ddx/plugins/<name>")` returning a
      symlink
 
@@ -187,6 +192,74 @@ Desired behavior:
    - Cleanup must use `os.Lstat` and must not follow symlinked plugin roots into
      a developer checkout
 
+5d. **Safe Writes (`ddx init`, `ddx update`, `ddx plugin install`, `ddx doc stamp`, `ddx doc migrate`, `ddx artifact check-in`, `ddx artifact check-out`, `ddx persona`, `ddx config`)**
+   - One writer (`cli/internal/safewrite`) changes every file, with and without
+     `--global`. It never asks git, never stops because of git, and never commits
+   - It protects against an ordinary user's mistakes, two ddx commands at once, and
+     a kill or full disk at any moment. It does not protect against another program
+     that keeps an old file open and writes to it during the replacement, or a
+     hostile local process that swaps folders during the run
+   - Downloads packages first, without the lock, so a slow download blocks nobody and
+     a failed one changes nothing. Then takes the lock, reads what the write depends
+     on, checks every destination, and writes. If another run has changed the install
+     meanwhile, the command stops only when that run installed a different version
+   - Writes only the files that the package or binary ships. Removes a file only
+     when the install record names its exact path and the new package drops it.
+     Other files in the same folders stay, and no folder is deleted or replaced
+   - Leaves a file alone when its bytes and execute bits are already right
+   - Replaces a file or link in this order: copy the old content to the backup
+     under a partial name, sync and compare it, give it its final name; write the
+     new content to a temporary file beside the target and sync it; compare the
+     target with the backup and stop if it changed; rename the temporary file over
+     the target. The target is never missing. A new file is created only if the
+     path is still free
+   - Never moves or deletes a file because its name looks like one of its own. A
+     kill can leave a `.ddx-new-*` file beside the target, or a `partial-*` file in
+     the backup folder that may be incomplete. Both are safe to delete
+   - Keeps the permission bits of a replaced file, except that the execute bits
+     follow the new one
+   - Accepted limits: do not edit a file while ddx is replacing it, because a save
+     in the last moment before the rename is lost. Extended attributes are not kept.
+     A rename that changes only upper and lower case keeps the old spelling when the
+     content is the same. A line break in a file name also breaks the displayed
+     line. A disk without hard links cannot take new regular files, and the command
+     stops
+   - Resolves the project root, or the global and home skill folders, to real paths.
+     Refuses a root or target inside `.git`, and below the root any link, nested
+     repository, folder where a file belongs, or the reverse. A project may be
+     reached through a link. A folder that ddx derives itself, such as
+     `~/.agents/skills`, or that a package manifest names, may not lead into another
+     checkout, neither to its top nor to a folder in it
+   - An `AGENTS.md` or `CLAUDE.md` that is itself a link, dangling or not, is not read
+     or changed. The command names it and goes on, and `--check` says the same
+   - Backups go to a new folder per run,
+     `${XDG_DATA_HOME}/ddx/backups/<time>-<random>/` (default
+     `~/.local/share/ddx/backups/`). Only the user can read them, and they stay until
+     the user deletes them. The command prints the folder when the first copy is
+     done, so also when it fails later
+   - One lock serves every ddx command of a user that changes project or settings
+     files: `~/.local/share/ddx/write.lock`, also when `XDG_DATA_HOME` is set. It must
+     be a regular file, never a link. A run waits up to 30 seconds
+   - The exception is the server (`ddx server`): its plugin, document and role binding
+     actions do not take the lock. Until the server is removed, do not use them while a
+     ddx command runs. `ddx artifact regenerate` does not take it either and goes too
+   - `ddx persona edit` without `--body` opens a copy in the editor. The result goes
+     through the writer only when it is valid and the persona has not changed
+     meanwhile. Otherwise the persona stays, and the message names the edited copy
+   - Looking up the state folder of a project creates nothing. Tracker, run and server
+     commands still create a git repository there until they are removed
+   - `ddx persona load` stops with an error when `CLAUDE.md` is a link
+   - Refuses a backup folder or lock inside `.git` or inside a folder that the
+     command writes to, also in `--check`. The home folder itself can therefore not
+     be a DDx project
+   - If the home folder is a Git repository, backups and the lock show up there as
+     untracked files. Add `.local/share/ddx/` to its `.gitignore`
+   - A recorded file that cannot be removed safely stays in place and on record
+   - `ddx update` refreshes the DDx block in `AGENTS.md` only when the block exists
+     and no single plugin was named. It never adds the block
+   - `ddx update --check` lists the same files and writes nothing
+   - `ddx init --force` keeps every setting it was not told to change
+
 6. **Plugin Manifest**
    - Records registry-installed plugins in `.ddx/plugins.yaml`
    - Tracks name, version, install source (release vs source), install date
@@ -199,7 +272,7 @@ Desired behavior:
 
 9. **Project Version Stamp (`.ddx/versions.yaml`)**
    - System-managed file, separate from user config. Users never edit.
-   - Written by `ddx init`, committed to git alongside config.yaml
+   - Written by `ddx init`. The person commits it alongside config.yaml; DDx does not
    - Contains single field: `ddx_version` — the binary version that initialized/last updated the project
    - Schema:
      ```yaml

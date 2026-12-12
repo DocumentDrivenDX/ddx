@@ -2,9 +2,11 @@ package cmd
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,11 +152,14 @@ func TestArtifactCheckInJSONOutput(t *testing.T) {
 	writeFixtureDeck(t, filepath.Join(workingDir, filepath.FromSlash(export)))
 
 	rootCmd := NewCommandFactory(workingDir).NewRootCommand()
-	out, err := executeCommand(rootCmd, "artifact", "check-in", "SD-004", "--json")
-	require.NoError(t, err)
+	var stdout bytes.Buffer // the note about the backup goes to stderr
+	rootCmd.SetOut(&stdout)
+	rootCmd.SetErr(io.Discard)
+	rootCmd.SetArgs([]string{"artifact", "check-in", "SD-004", "--json"})
+	require.NoError(t, rootCmd.Execute())
 
 	var result artifactAuthoringResult
-	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 	assert.Equal(t, "SD-004", result.ID)
 	assert.Equal(t, "checked-in", result.State)
 	assert.Equal(t, "google-slides", result.Tool)

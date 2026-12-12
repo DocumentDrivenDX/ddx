@@ -381,7 +381,7 @@ func personaList(workingDir string, roleFilter, tagFilter string) ([]PersonaInfo
 	}
 	projectDir := ""
 	if workingDir != "" {
-		projectDir = ddxroot.JoinProject(workingDir, "personas")
+		projectDir = ddxroot.JoinLocation(workingDir, "personas")
 	}
 
 	seen := map[string]bool{}
@@ -473,7 +473,7 @@ func personaShow(workingDir string, personaName string) (*PersonaInfo, error) {
 		candidates = append(candidates, struct {
 			path   string
 			source string
-		}{ddxroot.JoinProject(workingDir, "personas", personaName+".md"), persona.SourceProject})
+		}{ddxroot.JoinLocation(workingDir, "personas", personaName+".md"), persona.SourceProject})
 	}
 	if libPath, err := getPersonaLibraryPath(workingDir); err == nil {
 		candidates = append(candidates, struct {
@@ -511,7 +511,7 @@ func personaShow(workingDir string, personaName string) (*PersonaInfo, error) {
 func personaBind(workingDir string, role, personaName string) error {
 	projectPath := ""
 	if workingDir != "" {
-		projectPath = ddxroot.JoinProject(workingDir, "personas", personaName+".md")
+		projectPath = ddxroot.JoinLocation(workingDir, "personas", personaName+".md")
 	}
 	libPath, err := getPersonaLibraryPath(workingDir)
 	if err != nil {
@@ -537,10 +537,14 @@ foundPersona:
 	}
 
 	// Load only the local config file to preserve structure
-	configPath := ".ddx/config.yaml"
-	if workingDir != "" {
-		configPath = filepath.Join(workingDir, ".ddx/config.yaml")
+	configPath := commandStatePath(workingDir, "config.yaml")
+
+	// Lock before reading the settings that will be changed.
+	w, err := NewCommandFactory(workingDir).lockSettings(false)
+	if err != nil {
+		return err
 	}
+	defer w.Close()
 
 	// Read current config as raw YAML node to preserve structure
 	data, err := os.ReadFile(configPath)
@@ -564,7 +568,7 @@ foundPersona:
 		return fmt.Errorf("failed to marshal config: %w", err)
 	}
 
-	if err := os.WriteFile(configPath, newData, 0644); err != nil {
+	if err := saveSettings(w, configPath, newData); err != nil {
 		return fmt.Errorf("failed to write config file %s: %w", configPath, err)
 	}
 
@@ -574,10 +578,7 @@ foundPersona:
 // personaBindings returns the current persona bindings
 func personaBindings(workingDir string) (PersonaBindings, error) {
 	// Check if config file exists first (new format)
-	configPath := ".ddx/config.yaml"
-	if workingDir != "" {
-		configPath = filepath.Join(workingDir, ".ddx/config.yaml")
-	}
+	configPath := commandStatePath(workingDir, "config.yaml")
 
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
 		return nil, fmt.Errorf("No .ddx/config.yaml configuration found")
@@ -643,10 +644,7 @@ func personaStatus(workingDir string) (PersonaStatus, error) {
 // personaLoad loads personas into CLAUDE.md
 func personaLoad(workingDir string, personas ...string) ([]string, error) {
 	// Always check if config file exists (new format)
-	configPath := ".ddx/config.yaml"
-	if workingDir != "" {
-		configPath = filepath.Join(workingDir, ".ddx/config.yaml")
-	}
+	configPath := commandStatePath(workingDir, "config.yaml")
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
 		return nil, fmt.Errorf("No .ddx/config.yaml configuration found")
 	}
@@ -725,22 +723,15 @@ func personaLoad(workingDir string, personas ...string) ([]string, error) {
 
 	if len(loadedPersonas) > 0 {
 		injector := persona.NewClaudeInjectorWithPath(claudePath)
-		if err := injector.RemovePersonas(); err != nil {
-			return nil, err
-		}
-		switch {
-		case specificPersona != nil:
+		if specificPersona != nil {
 			role := specificPersona.Name
 			if len(specificPersona.Roles) > 0 && strings.TrimSpace(specificPersona.Roles[0]) != "" {
 				role = specificPersona.Roles[0]
 			}
-			if err := injector.InjectPersona(specificPersona, role); err != nil {
-				return nil, err
-			}
-		case len(boundPersonas) > 0:
-			if err := injector.InjectMultiple(boundPersonas); err != nil {
-				return nil, err
-			}
+			boundPersonas = map[string]*persona.Persona{role: specificPersona}
+		}
+		if err := injector.InjectMultiple(boundPersonas); err != nil {
+			return nil, err
 		}
 	}
 
@@ -868,32 +859,48 @@ func personaEdit(cmd *cobra.Command, workingDir, name, bodyFile string) (*person
 		return writer.Update(name, string(body))
 	}
 
-	// Interactive edit: open $EDITOR on the project file in place, then
-	// re-read to validate.
+	// Interactive edit: open $EDITOR on a copy. Only valid text replaces the
+	// project file.
+	original, err := writer.Read(name)
+	if err != nil {
+		return nil, err
+	}
 	projectFile := filepath.Join(writer.ProjectDir(), name+".md")
-	if _, err := os.Stat(projectFile); os.IsNotExist(err) {
-		// Surface the same error the writer would.
-		if _, err := writer.Update(name, ""); err != nil {
-			return nil, err
-		}
+	tmp, err := os.CreateTemp("", "ddx-persona-*.md")
+	if err != nil {
+		return nil, err
+	}
+	editCopy := tmp.Name()
+	_, err = tmp.Write(original)
+	if err = errors.Join(err, tmp.Close()); err != nil {
+		_ = os.Remove(editCopy)
+		return nil, err
+	}
+	failed := func(err error) (*persona.Persona, error) {
+		return nil, fmt.Errorf("%w\n%s was not changed; your edited copy is %s", err, projectFile, editCopy)
 	}
 
 	editor := os.Getenv("EDITOR")
 	if editor == "" {
 		editor = "vi"
 	}
-	editCmd := exec.Command(editor, projectFile) // #nosec G204 — intentional $EDITOR invocation
+	editCmd := exec.Command(editor, editCopy) // #nosec G204 — intentional $EDITOR invocation
 	editCmd.Stdin = cmd.InOrStdin()
 	editCmd.Stdout = cmd.OutOrStdout()
 	editCmd.Stderr = cmd.ErrOrStderr()
 	if err := editCmd.Run(); err != nil {
-		return nil, fmt.Errorf("editor exited with error: %w", err)
+		return failed(fmt.Errorf("editor exited with error: %w", err))
 	}
-	data, err := os.ReadFile(projectFile)
+	data, err := os.ReadFile(editCopy)
 	if err != nil {
-		return nil, fmt.Errorf("failed to re-read persona after edit: %w", err)
+		return failed(fmt.Errorf("failed to read the edited copy: %w", err))
 	}
-	return writer.Update(name, string(data))
+	updated, err := writer.UpdateFrom(name, original, string(data))
+	if err != nil {
+		return failed(err)
+	}
+	_ = os.Remove(editCopy)
+	return updated, nil
 }
 
 // personaFork copies a library persona into the project-local dir.

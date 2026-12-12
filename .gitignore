@@ -165,11 +165,9 @@ bower_components/
 # Build outputs
 dist/
 build/
-# Carve out the SvelteKit embed placeholder so //go:embed all:frontend/build
-# has at least one matching file on fresh checkouts. Real build output stays
-# gitignored via frontend/.gitignore.
-!cli/internal/server/frontend/build/
-!cli/internal/server/frontend/build/.gitkeep
+# Keep the browser embed placeholder in fresh checkouts.
+!cli/internal/docbrowser/web/build/
+!cli/internal/docbrowser/web/build/.gitkeep
 .next/
 out/
 .nuxt/
@@ -476,15 +474,9 @@ cli/gendoc
 **/playwright-report/
 **/demo-output/
 
-# Keep embedded frontend build (required for go:embed all:frontend/build)
-# Note: the embed target is build/, not dist/. dist/ is orphaned Vite output
-# and is ignored explicitly below.
-cli/internal/server/frontend/dist/
-
 .claude/worktrees/
 .claude/scheduled_tasks.lock
 # crush-tool skill dir is tool-managed scratch; its symlinks get materialized
 # into dirs by skill tooling, which dirties the worktree and halts ddx work
 # pre-claim (recurring worker-killer, see ddx-3885cce5). Untracked + ignored.
 .crush/
-cli/internal/server/frontend/public/sql-wasm.wasm

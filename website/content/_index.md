@@ -32,7 +32,7 @@ HERO_GRAPHIC_PLACEHOLDER -->
 
 <div class="hx-mb-12">
 {{< hextra/hero-subtitle >}}
-  The local-first platform for AI-assisted development.&nbsp;<br class="sm:hx-block hx-hidden" />Track work, dispatch agents, manage specs, and install workflow plugins — all from one CLI.
+  The local-first platform for AI-assisted development.&nbsp;<br class="sm:hx-block hx-hidden" />Manage specs, inspect document relationships and install workflow plugins from one CLI.
 {{< /hextra/hero-subtitle >}}
 </div>
 
@@ -75,14 +75,6 @@ HERO_GRAPHIC_PLACEHOLDER -->
     style="background: radial-gradient(ellipse at 50% 80%,rgba(142,53,163,0.15),hsla(0,0%,100%,0));"
   >}}
   {{< hextra/feature-card
-    title="Agent Dispatch"
-    subtitle="Run AI agents through one interface. Track token usage and costs across Claude, Codex, and Gemini."
-  >}}
-  {{< hextra/feature-card
-    title="MCP Server"
-    subtitle="Serve beads, documents, and execution history over MCP and HTTP. Remote supervisors can observe and steer work."
-  >}}
-  {{< hextra/feature-card
     title="Workflow-Agnostic"
     subtitle="DDx provides primitives. HELIX, your methodology, or none at all — DDx works with any approach."
   >}}
@@ -90,6 +82,6 @@ HERO_GRAPHIC_PLACEHOLDER -->
 
 <div class="hx-mt-16"></div>
 
-## See It In Action
+## Document Quickstart
 
 {{< asciinema src="07-quickstart" cols="100" rows="30" >}}

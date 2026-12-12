@@ -4,6 +4,17 @@ All notable changes to DDx are documented in this file.
 
 ## [Unreleased]
 
+### Removed: DDx server and work loop
+
+Before upgrading a host where the DDx background service is installed, run
+`ddx server uninstall` with the old binary. After upgrading, follow the
+[manual service removal steps](README.md#upgrading-from-a-release-with-the-server).
+If the host has `.ddx/tsnet`, remove that node from the network.
+
+The server, its web UI and the `worker`, `try`, `work` and `run` commands
+were removed under ADR-031, along with `ddx doctor --apply` and
+`ddx doctor --unjam`. Use `ddx doc browse` for documents and run agents directly.
+
 ### Fixed: demo recordings that exit before they produce frames
 
 `scripts/demos/cast-guard.sh` retries an asciinema cast whose output events total under 64 bytes. The render step skips a cast that stays under that floor instead of failing the whole demos workflow.

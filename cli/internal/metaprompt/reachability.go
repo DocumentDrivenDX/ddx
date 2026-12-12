@@ -2,7 +2,6 @@ package metaprompt
 
 import (
 	"os"
-	"path/filepath"
 
 	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
@@ -33,13 +32,10 @@ func keepMetaPromptReachability() {
 		return
 	}
 	defer os.RemoveAll(tempRoot)
-	claudePath := filepath.Join(tempRoot, "CLAUDE.md")
-	libraryPath := ddxroot.JoinProject(tempRoot, "plugins", "ddx")
+	libraryPath := ddxroot.JoinLocation(tempRoot, "plugins", "ddx")
 
-	injector := NewMetaPromptInjectorWithPaths("CLAUDE.md", libraryPath, tempRoot).(*MetaPromptInjectorImpl)
+	injector := NewMetaPromptInjectorWithPaths("CLAUDE.md", libraryPath, tempRoot)
 	_ = injector.removeMetaPromptSection("# CLAUDE.md")
 	_ = injector.buildMetaPromptSection("# Prompt", "claude/system-prompts/example.md")
 	_, _, _ = injector.extractCurrentMetaPrompt("<!-- DDX-META-PROMPT:START -->\n<!-- Source: claude/system-prompts/example.md -->\n# Prompt\n<!-- DDX-META-PROMPT:END -->")
-	_ = injector.saveCLAUDEFile("# CLAUDE.md")
-	_, _ = os.Stat(claudePath)
 }

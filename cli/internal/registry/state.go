@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
+	"github.com/DocumentDrivenDX/ddx/internal/safewrite"
 	"gopkg.in/yaml.v3"
 )
 
@@ -25,8 +26,12 @@ type InstalledState struct {
 	Installed []InstalledEntry `yaml:"installed"`
 }
 
-// installedStatePath returns the path to ~/.ddx/installed.yaml.
-func installedStatePath() (string, error) {
+// statePath returns ~/.ddx/installed.yaml, or the record of the machine-wide
+// packages, ${XDG_DATA_HOME}/ddx/global/installed.yaml.
+func statePath(global bool) (string, error) {
+	if global {
+		return filepath.Join(ddxroot.GlobalDir(), "installed.yaml"), nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("cannot determine home directory: %w", err)
@@ -34,13 +39,15 @@ func installedStatePath() (string, error) {
 	return ddxroot.JoinHome(home, "installed.yaml"), nil
 }
 
-// LoadState reads installed.yaml, returning an empty state if the file doesn't exist.
-func LoadState() (*InstalledState, error) {
-	path, err := installedStatePath()
+// LoadState reads the project install record. A missing file is an empty record.
+func LoadState() (*InstalledState, error) { return LoadStateFor(false) }
+
+// LoadStateFor reads the project or the global install record.
+func LoadStateFor(global bool) (*InstalledState, error) {
+	path, err := statePath(global)
 	if err != nil {
 		return nil, err
 	}
-
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return &InstalledState{}, nil
@@ -48,7 +55,6 @@ func LoadState() (*InstalledState, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading installed state: %w", err)
 	}
-
 	var state InstalledState
 	if err := yaml.Unmarshal(data, &state); err != nil {
 		return nil, fmt.Errorf("parsing installed state: %w", err)
@@ -56,26 +62,17 @@ func LoadState() (*InstalledState, error) {
 	return &state, nil
 }
 
-// SaveState writes installed.yaml.
-func SaveState(state *InstalledState) error {
-	path, err := installedStatePath()
+// File returns the record as a file to write.
+func (s *InstalledState) File(global bool) (safewrite.File, error) {
+	path, err := statePath(global)
 	if err != nil {
-		return err
+		return safewrite.File{}, err
 	}
-
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return fmt.Errorf("creating ~/.ddx directory: %w", err)
-	}
-
-	data, err := yaml.Marshal(state)
+	data, err := yaml.Marshal(s)
 	if err != nil {
-		return fmt.Errorf("marshaling installed state: %w", err)
+		return safewrite.File{}, fmt.Errorf("marshaling installed state: %w", err)
 	}
-
-	if err := os.WriteFile(path, data, 0644); err != nil {
-		return fmt.Errorf("writing installed state: %w", err)
-	}
-	return nil
+	return safewrite.File{Path: path, Data: data}, nil
 }
 
 // VerifyFiles checks whether any recorded files for the entry exist on disk.
@@ -135,42 +132,4 @@ func (s *InstalledState) Remove(name string) bool {
 		}
 	}
 	return false
-}
-
-// globalInstalledStatePath returns the path to ${XDG_DATA_HOME}/ddx/global/installed.yaml.
-func globalInstalledStatePath() string {
-	return filepath.Join(ddxroot.GlobalDir(), "installed.yaml")
-}
-
-// LoadGlobalState reads the global installed.yaml, returning an empty state if the file doesn't exist.
-func LoadGlobalState() (*InstalledState, error) {
-	path := globalInstalledStatePath()
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return &InstalledState{}, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("reading global installed state: %w", err)
-	}
-	var state InstalledState
-	if err := yaml.Unmarshal(data, &state); err != nil {
-		return nil, fmt.Errorf("parsing global installed state: %w", err)
-	}
-	return &state, nil
-}
-
-// SaveGlobalState writes the global installed.yaml.
-func SaveGlobalState(state *InstalledState) error {
-	path := globalInstalledStatePath()
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return fmt.Errorf("creating global state directory: %w", err)
-	}
-	data, err := yaml.Marshal(state)
-	if err != nil {
-		return fmt.Errorf("marshaling global state: %w", err)
-	}
-	if err := os.WriteFile(path, data, 0644); err != nil {
-		return fmt.Errorf("writing global state: %w", err)
-	}
-	return nil
 }

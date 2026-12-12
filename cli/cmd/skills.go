@@ -77,7 +77,7 @@ func (f *CommandFactory) defaultSkillCheckPaths() []string {
 	candidates := []string{
 		filepath.Join(projectRoot, "skills"),
 		filepath.Join(projectRoot, ".agents", "skills"),
-		filepath.Join(projectRoot, ".claude", "skills"), ddxroot.JoinProject(projectRoot, "plugins", "ddx"), filepath.Join(projectRoot, "cli", "internal", "skills"),
+		filepath.Join(projectRoot, ".claude", "skills"), ddxroot.JoinLocation(projectRoot, "plugins", "ddx"), filepath.Join(projectRoot, "cli", "internal", "skills"),
 	}
 
 	var paths []string

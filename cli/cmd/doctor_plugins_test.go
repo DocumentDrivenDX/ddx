@@ -34,7 +34,7 @@ func TestDoctorPluginsFlagReportsMissingManifest(t *testing.T) {
 			},
 		},
 	}
-	require.NoError(t, registry.SaveState(state))
+	saveInstalledFixture(t, state, false)
 
 	factory := NewCommandFactory(workDir)
 	output, err := executeWithStdoutCapture(t, factory.NewRootCommand(), "doctor", "--plugins")
@@ -60,7 +60,7 @@ func TestDoctorPluginsFlagAuditsLegacyUntypedPluginEntries(t *testing.T) {
 			},
 		},
 	}
-	require.NoError(t, registry.SaveState(state))
+	saveInstalledFixture(t, state, false)
 
 	factory := NewCommandFactory(workDir)
 	output, err := executeWithStdoutCapture(t, factory.NewRootCommand(), "doctor", "--plugins")
@@ -98,7 +98,7 @@ func TestDoctorPluginsFlagSkipsResourceEntries(t *testing.T) {
 			},
 		},
 	}
-	require.NoError(t, registry.SaveState(state))
+	saveInstalledFixture(t, state, false)
 
 	factory := NewCommandFactory(workDir)
 	output, err := executeWithStdoutCapture(t, factory.NewRootCommand(), "doctor", "--plugins")
@@ -158,7 +158,7 @@ install:
 			},
 		},
 	}
-	require.NoError(t, registry.SaveState(state))
+	saveInstalledFixture(t, state, false)
 
 	factory := NewCommandFactory(workDir)
 	output, err := executeWithStdoutCapture(t, factory.NewRootCommand(), "doctor", "--plugins")
@@ -214,7 +214,7 @@ install:
 			},
 		},
 	}
-	require.NoError(t, registry.SaveState(state))
+	saveInstalledFixture(t, state, false)
 
 	factory := NewCommandFactory(workDir)
 	output, err := executeWithStdoutCapture(t, factory.NewRootCommand(), "doctor", "--plugins")
@@ -259,7 +259,7 @@ api_version: 1
 			},
 		},
 	}
-	require.NoError(t, registry.SaveState(state))
+	saveInstalledFixture(t, state, false)
 
 	factory := NewCommandFactory(workDir)
 	output, err := executeWithStdoutCapture(t, factory.NewRootCommand(), "doctor", "--plugins")

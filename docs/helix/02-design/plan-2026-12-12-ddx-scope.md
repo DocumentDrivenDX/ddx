@@ -70,7 +70,7 @@ counts are production/test Go.
 | --- | --- | ---: | --- | --- |
 | **A** | Record the decision | specifications only | – | Large |
 | **B** | Take the run records out of the checkout | −9,723 files | A | Small |
-| **C** | DDx stops writing to git when it sets up, installs, updates or stamps. **Running now** | about +650/−470 so far | – | Large |
+| **C** | DDx stops writing to git when it sets up, installs, updates or stamps. **Built, not merged yet** | about +1,740/−2,100 | – | Large |
 | **D** | Give the document browser its own folder | 18 files moved, about 200 lines | pull request 72 | Medium |
 | **E** | Delete the server, its pages and the work loop commands | −98,700/−58,900 and −38,700 web lines | C, D | Medium |
 | **F** | Delete the agent package and the remaining commands around it | −69,400/−109,400 | E, and the skills have stopped calling `bead review` | Medium |
@@ -107,14 +107,20 @@ folders and is checked by a file list and a build.
 
 ### C. No git writes on set-up, install, update and stamp
 
-- **Files:** `cli/cmd/init.go`, `install.go`, `update.go`, the stamp commit in `doc.go`,
-  `cli/internal/registry`, settings loading and saving; FEAT-012, FEAT-015, SD-012.
-- **Scope:** preview and refuse before overwriting; no commits and no
-  `extensions.worktreeConfig`; settings round trip for retired keys. Tracker commits stay
-  until G (rule 4).
+- **Files:** the new writer `cli/internal/safewrite`; `cli/cmd/init.go`, `install.go`,
+  `update.go`, stamp and migrate in `doc.go`, `cli/internal/registry`, settings loading and saving; FEAT-012, FEAT-015, SD-012.
+- **Rule:** never ask git, always back up, one writer. These commands do not ask git
+  whether a file may be replaced, and git never stops them. One writer makes every
+  change under one lock. It copies the old file to a backup folder outside the project
+  before it replaces or removes it. FEAT-015, Safe Writes, has the details.
+- **Scope:** no commits and no `extensions.worktreeConfig`; settings round trip for
+  retired keys. Tracker commits stay until G (rule 4). The server's own plugin and
+  document actions do not use the writer; E deletes them in the same release.
 - **Proof:** in a test repository, each command leaves `HEAD`, branches, tags and
-  `.git/config` unchanged. Tests cover untracked and ignored files, a git error, a failed
-  backup, and a settings file with every retired key, loaded and saved.
+  `.git/config` unchanged. Every replaced file has a whole backup, whatever git knows
+  about it. A failed backup, a failed write or a kill at any step leaves the old file
+  whole, and two runs at once do not mix. A settings file with every retired key is
+  loaded and saved.
 
 ### D. Document browser in its own folder
 
@@ -143,6 +149,10 @@ folders and is checked by a file list and a build.
   `shared_helpers.go`; command registration and a version helper in
   `command_factory.go`; two checks in `doctor.go`; one helper used by `bead.go`. A trial
   compile without the command files found no other caller.
+- **Left without a caller, so delete:** the binding manager in
+  `internal/persona/binding.go`, and `SaveState` and `UninstallPackage` in
+  `internal/registry`. All three write files without the safe writer. Tests in `cmd` and
+  `registry` that prepare an install record with `SaveState` need another way.
 - **Stays until F:** `internal/agent`, because `bead`, `exec` and `ac` still use it.
 - **Stubs:** FEAT-002, 008, 010, 013, 020, 021, 026, 029; ADR-005, 006, 007, 021, 022,
   028, 029; SD-013, 019 to 022, 025; TD-029, 035, 038, 039, 040; API-001, 002; TP-002,
@@ -151,11 +161,45 @@ folders and is checked by a file list and a build.
 - **Dependencies:** `gqlgen`, `gqlparser`, `gorilla/websocket`, `tailscale.com`. Svelte,
   Tailwind, D3, the GraphQL packages, icons and fonts. Their steps in `ci.yml`,
   `heavy.yml`, `release.yml`, `security.yml` and the Makefile.
+- **Browser build before deleting `cli/internal/server`:**
+  - In `.github/workflows/release.yml`, give the browser a build step in
+    `cli/internal/docbrowser/web` with a frozen Bun install. Publish only
+    `cli/internal/docbrowser/web/build` and download to that path in both the
+    release test job and the build matrix.
+  - In `cli/Makefile`, remove the server’s `FRONTEND_*` variables and rules.
+    Keep the browser build and asset checks in `frontend-build` and
+    `frontend-verify`. In `web/release_workflow_test.go`, update
+    `releaseFrontendPath`, `releaseArtifactRoot`, and the two-path upload
+    rule for a single browser bundle. Remove the server verification fixtures
+    and keep the checks for incomplete browser bundles.
+  - In `.github/workflows/heavy.yml`, give the browser tests their own job
+    with a frozen Bun install. Remove the legacy frontend steps and keep the
+    release’s heavy-suite check. In `security.yml`, run the Bun audit from
+    `cli/internal/docbrowser/web`. In `ci.yml`, keep the dedicated release
+    workflow test pointed at `./internal/docbrowser/web`.
+  - In `scripts/verify-full.sh`, revise the recorded command and the suite to
+    run the browser tests from `cli/internal/docbrowser/web`. In
+    `cli/cmd/doctor.go`, keep the browser’s `node_modules` check and remove
+    the server path. Remove the server build exceptions in `.gitignore`
+    and `lefthook.yml`.
+  - In root `package.json`, remove the server design-token export and point the
+    E2E script at the browser. Update the frontend instructions in `README.md`,
+    `CLAUDE.md`, and `cli/cmd/CLAUDE.md` for the browser’s build and tests.
 - **Proof:** `go list -deps .` shows none of those modules. A `doc` command opens no
   network connection. `ddx --help` lists no server or loop command. Tests in `cmd`,
   `docgraph`, `docbrowser` and `bead`.
 - **Users:** the release note says to run `ddx server uninstall` with the old version
   first. A host that still has `.ddx/tsnet` must also remove that node from its network.
+- **Implementation notes.** Demo 07 moved forward from G because its recording
+  invoked the removed work command. It now validates and displays a document graph.
+  The `server` settings block is retired through C's settings loader. The
+  remaining `workers` settings are still used by agent code in F. The tracker
+  status command still reads active-work evidence through `internal/activework`;
+  F must remove that dependency before deleting the package.
+- **Dependency validation.** The optional Truss browser build in D uses an
+  external Go workspace with local replacements. The default release module
+  was tidied with a temporary overlay excluding the Truss-tagged graph-store
+  files. The source and build tags for the optional workspace stay in the tree.
 
 ### F. Agent package and the commands around it
 
@@ -170,6 +214,8 @@ folders and is checked by a file list and a build.
   `bead ac-check`. The first two need `internal/agent/preclaim_ac_quality.go` (164 lines);
   move it beside `internal/bead/accheck`. They go in G, after those skills have changed.
   If the skills have already changed when F starts, delete them here and skip the move.
+- **Left without a caller, so delete:** `Install` and its helpers in
+  `internal/skills/install.go`.
 - **Keep:** `ddx doc history`, `ddx doc diff`, `ddx doc changed`, `ddx artifact check-in`
   and `check-out`.
 - **Watch:** `command_factory.go:11-13` and `processmetrics` import the agent package in
@@ -194,6 +240,9 @@ folders and is checked by a file list and a build.
   changed and that change is published.
 - **Folders:** `cli/internal/bead`, `cmd/bead*.go`, `internal/gitlock`, `lockmetrics`,
   `jsonl`, the lock linter.
+- **First move the file lock.** The safe writer uses it and stays. `lock_unix.go` and
+  `lock_windows.go`, and `TryLock` with `errLockHeld` from `append.go`, move from
+  `internal/jsonl` into `internal/safewrite` before `jsonl` is deleted.
 - **Callers to change:** the `init` template and `AGENTS.md` block, `doctor`, the
   `.gitattributes` rules `init` writes, `bead` settings and `DDX_BEAD_BACKEND`, the DDx
   skill and its mirrored copies, the tracker hooks and scripts, the schema step in CI,
@@ -209,9 +258,14 @@ folders and is checked by a file list and a build.
 ### H. The rest
 
 - **Files:** `config`, `ddxroot` (no repositories or worktree list in the user's data
-  folder), `doctor`, `evidence` (one constant moves to `docgraph`), unused parts of
+  folder: after G nothing calls `Path` and `JoinProject`, which create them), `doctor`, `evidence` (one constant moves to `docgraph`), unused parts of
   `internal/git`; hooks and scripts that guard deleted code; README, website,
   library skills and prompts.
+- **Release blockers.** Remove server guidance in `website/content/docs/concepts/_index.md`,
+  `website/content/docs/concepts/architecture.md`, `website/content/docs/concepts/software-factory.md`
+  and `website/content/docs/ecosystem/_index.md`. Update the recording at
+  `website/static/demos/08-helix-quickstart.cast` and update the shipped skills
+  that teach `ddx run`, `ddx try` or `ddx work` before release.
 - **Keep:** `internal/git/exec.go`, the repository lookup, and the `merge-policy` hook.
 - **Proof:** the site builds and has no command page for a removed command. The three trial projects below pass.
 

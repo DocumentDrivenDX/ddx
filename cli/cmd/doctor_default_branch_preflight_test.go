@@ -53,8 +53,6 @@ func TestDoctor_DefaultBranchPreflightReportsMismatchedUpstream(t *testing.T) {
 			strings.Contains(remediation, "branch.master.merge") ||
 			strings.Contains(remediation, "upstream"),
 		"remediation must cover updating upstream tracking, got:\n%s", remediation)
-	assert.Contains(t, remediation, "--allow-non-default-branch",
-		"remediation must mention deliberate feature-branch override, got:\n%s", remediation)
 
 	// Full doctor path surfaces the failed check (❌), not only the advisory path.
 	factory := NewCommandFactory(workDir)
@@ -66,8 +64,6 @@ func TestDoctor_DefaultBranchPreflightReportsMismatchedUpstream(t *testing.T) {
 		strings.Contains(output, "refs/heads/main") &&
 			strings.Contains(output, "refs/remotes/origin/master"),
 		"doctor output must name both upstream and origin/HEAD:\n%s", output)
-	assert.Contains(t, output, "--allow-non-default-branch",
-		"doctor output must include override remediation:\n%s", output)
 }
 
 // TestDoctor_DefaultBranchPreflightReportsDetachedHEAD proves ddx doctor
@@ -212,4 +208,59 @@ func TestDoctor_DefaultBranchPreflightMatchingUpstreamPasses(t *testing.T) {
 		"passing checkout must not report hard-fail issues:\n%s", output)
 	assert.NotContains(t, output, "Default Branch Tracking Advisories",
 		"passing checkout must not report advisories:\n%s", output)
+}
+
+// setupDefaultBranchCmdFixture clones a bare origin seeded with one commit on
+// defaultBranch. The work dir tracks origin/<defaultBranch> and has
+// refs/remotes/origin/HEAD -> refs/remotes/origin/<defaultBranch>.
+func setupDefaultBranchCmdFixture(t *testing.T, defaultBranch string) (workDir, originDir string) {
+	t.Helper()
+	t.Setenv("DDX_DISABLE_UPDATE_CHECK", "1")
+
+	gitEnv := gitpkg.CleanEnv()
+	run := func(dir string, args ...string) {
+		t.Helper()
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		c.Env = gitEnv
+		out, err := c.CombinedOutput()
+		require.NoError(t, err, "git %v: %s", args, out)
+	}
+	runOut := func(dir string, args ...string) string {
+		t.Helper()
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		c.Env = gitEnv
+		out, err := c.CombinedOutput()
+		require.NoError(t, err, "git %v: %s", args, out)
+		return string(out)
+	}
+
+	originDir = t.TempDir()
+	run(originDir, "init", "--bare", "-b", defaultBranch)
+
+	seedDir := t.TempDir()
+	run(seedDir, "clone", originDir, ".")
+	run(seedDir, "config", "user.email", "test@ddx.test")
+	run(seedDir, "config", "user.name", "DDx Test")
+	require.NoError(t, os.WriteFile(filepath.Join(seedDir, "seed.txt"), []byte("seed\n"), 0o644))
+	run(seedDir, "add", "seed.txt")
+	run(seedDir, "commit", "-m", "chore: initial seed")
+	run(seedDir, "push", "-u", "origin", defaultBranch)
+
+	workDir = t.TempDir()
+	run(workDir, "clone", originDir, ".")
+	run(workDir, "config", "user.email", "test@ddx.test")
+	run(workDir, "config", "user.name", "DDx Test")
+
+	// Ensure origin/HEAD is a symbolic ref even on older git clones.
+	headCmd := exec.Command("git", "symbolic-ref", "refs/remotes/origin/HEAD")
+	headCmd.Dir = workDir
+	headCmd.Env = gitEnv
+	if out, err := headCmd.CombinedOutput(); err != nil || len(out) == 0 {
+		run(workDir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+defaultBranch)
+	}
+	require.Contains(t, runOut(workDir, "symbolic-ref", "refs/remotes/origin/HEAD"), "refs/remotes/origin/"+defaultBranch)
+
+	return workDir, originDir
 }

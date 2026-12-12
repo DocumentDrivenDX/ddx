@@ -18,70 +18,43 @@ PLATFORMS = \
 	linux/arm64 \
 	windows/amd64
 
-.PHONY: all build build-cli install-cli clean test test-full test-perf coverage-ratchet lint deps help obsidian-migrate obsidian-validate obsidian-test obsidian-dry-run obsidian-nav obsidian-revert bead-schema skill-schema gendocs frontend-build frontend-rebuild frontend-verify copy-skills go-discovery-verify eval-skill bench-graphql
+.PHONY: all build build-cli install-cli clean test test-full coverage-ratchet lint deps help obsidian-migrate obsidian-validate obsidian-test obsidian-dry-run obsidian-nav obsidian-revert bead-schema skill-schema gendocs frontend-build frontend-rebuild frontend-verify copy-skills go-discovery-verify eval-skill
 
 # Default target
 all: clean deps test build
 
-# Build SvelteKit frontend (required before Go build for //go:embed).
-# Skip rebuild when no source file is newer than the last build output.
-FRONTEND_SRC := $(shell find internal/server/frontend/src internal/server/frontend/static internal/server/frontend/browser -type f 2>/dev/null)
-FRONTEND_STAMP := internal/server/frontend/build/.frontend-build-stamp
-FRONTEND_VERIFY_DIR ?= internal/server/frontend/build
+# Build the embedded document browser when their inputs change.
+DOCBROWSER_WEB_DIR := internal/docbrowser/web
+DOCBROWSER_WEB_SRC := $(shell find $(DOCBROWSER_WEB_DIR)/browser $(DOCBROWSER_WEB_DIR)/src -type f)
+DOCBROWSER_WEB_STAMP := $(DOCBROWSER_WEB_DIR)/build/.frontend-build-stamp
+DOCBROWSER_WEB_VERIFY_DIR ?= $(DOCBROWSER_WEB_DIR)/build/browser
 
-frontend-build: $(FRONTEND_STAMP)
+frontend-build: $(DOCBROWSER_WEB_STAMP)
 
-$(FRONTEND_STAMP): $(FRONTEND_SRC) internal/server/frontend/package.json internal/server/frontend/svelte.config.js internal/server/frontend/vite.config.ts
-	@echo "Building SvelteKit frontend..."
-	cd internal/server/frontend && bun install --frozen-lockfile && bun run build
-	@touch internal/server/frontend/build/.gitkeep $(FRONTEND_STAMP)
+$(DOCBROWSER_WEB_STAMP): $(DOCBROWSER_WEB_SRC) $(addprefix $(DOCBROWSER_WEB_DIR)/,package.json bun.lock)
+	@echo "Building document browser..."
+	cd $(DOCBROWSER_WEB_DIR) && bun install --frozen-lockfile && bun run build
+	@touch $(dir $@).gitkeep $@
 
 # Force a frontend rebuild regardless of timestamps
 frontend-rebuild:
-	@echo "Rebuilding SvelteKit frontend (forced)..."
-	cd internal/server/frontend && bun install --frozen-lockfile && bun run build
+	@$(MAKE) --no-print-directory -B frontend-build
 	@$(MAKE) --no-print-directory frontend-verify
 
-# Verify the embedded frontend bundle is internally consistent: every
-# /_app/* asset referenced by index.html must exist on disk. Catches the
-# class of bug where index.html and the chunk dir get out of sync (partial
-# build, file restore, manual edit) and go:embed silently bakes in a
-# broken bundle that 404s every JS chunk to the SPA shell.
+# Verify that the embedded browser index and all its referenced assets exist.
 frontend-verify:
-	@echo "Verifying embedded frontend bundle integrity..."
-	@cd "$(FRONTEND_VERIFY_DIR)" && \
-	if [ ! -s index.html ]; then \
-		echo "frontend-verify: index.html is missing or empty — run 'make frontend-rebuild'"; \
-		exit 1; \
-	fi; \
-	refs=$$(grep -hoE '"/_app/[^"]+"' index.html | tr -d '"' | sort -u); \
-	if [ -z "$$refs" ]; then \
-		echo "frontend-verify: index.html references no /_app assets — run 'make frontend-rebuild'"; \
-		exit 1; \
-	fi; \
-	missing=0; \
-	for ref in $$refs; do \
-		path=".$$ref"; \
-		if [ ! -f "$$path" ]; then \
-			echo "  MISSING: $$ref"; \
-			missing=$$((missing+1)); \
-		fi; \
-	done; \
-	if [ $$missing -gt 0 ]; then \
-		echo "frontend-verify: $$missing referenced asset(s) missing — run 'make frontend-rebuild'"; \
-		exit 1; \
-	fi; \
-	if [ ! -s browser/index.html ]; then \
+	@if [ ! -s "$(DOCBROWSER_WEB_VERIFY_DIR)/index.html" ]; then \
 		echo "frontend-verify: browser bundle is missing or incomplete"; \
 		exit 1; \
 	fi; \
-	browser_refs=$$(grep -hoE "[\"']/assets/[^\"']+[\"']" browser/index.html | tr -d "\"'" | sort -u); \
+	cd "$(DOCBROWSER_WEB_VERIFY_DIR)" && \
+	browser_refs=$$(grep -hoE "[\"']/assets/[^\"']+[\"']" index.html | tr -d "\"'" | sort -u); \
 	if [ -z "$$browser_refs" ]; then \
 		echo "frontend-verify: browser bundle is missing or incomplete"; \
 		exit 1; \
 	fi; \
 	for ref in $$browser_refs; do \
-		if [ ! -f "browser$$ref" ] && [ ! -f "browser$$ref.gz" ]; then \
+		if [ ! -f ".$$ref" ] && [ ! -f ".$$ref.gz" ]; then \
 			echo "frontend-verify: browser bundle is missing or incomplete ($$ref)"; \
 			exit 1; \
 		fi; \
@@ -89,13 +62,13 @@ frontend-verify:
 	echo "  ok"
 
 # Verify that Go package discovery never descends into frontend node_modules.
-# The CLI module owns the server/frontend build, while node_modules is a
+# The CLI module owns the browser build, while its node_modules is a
 # separate nested module boundary used to keep third-party Go packages out of
 # `go list ./...` and `go test ./...`.
 go-discovery-verify:
 	@echo "Verifying Go discovery excludes frontend node_modules..."
-	@cd . && if go list ./... | grep -q 'frontend/node_modules'; then \
-		echo "go list discovered packages under internal/server/frontend/node_modules"; \
+	@packages=$$(go list ./...) && if printf '%s\n' "$$packages" | grep -q '/node_modules/'; then \
+		echo "go list discovered packages under node_modules"; \
 		exit 1; \
 	fi
 
@@ -147,29 +120,18 @@ deps:
 	go mod download
 	go mod tidy
 
+# Clear repository settings inherited from Git hooks before starting tests.
+TEST_ENV = . ../scripts/clear-git-local-env.sh &&
+
 # Run tests
 test: copy-skills go-discovery-verify
 	@echo "Running tests..."
-	go test -v -timeout 30m ./...
+	$(TEST_ENV) go test -v -timeout 30m ./...
 
 # Run full test suite with race detector and coverage (mirrors CI; opt-in for local pre-push verification)
 test-full: copy-skills
 	@echo "Running full test suite (race + coverage)..."
-	for var in $$(git rev-parse --local-env-vars 2>/dev/null); do unset "$$var"; done; \
-	CGO_ENABLED=1 go test -race -cover -timeout 30m ./...
-
-# Run the GraphQL perf harness (ddx-9ce6842a). Seeds a 10 × 500 bead fixture
-# and records baseline numbers under docs/helix/06-iterate/perf/. Override
-# the fixture size or the report date via BENCH_REPORT_DATE.
-BENCH_REPORT_DIR ?= $(abspath ../docs/helix/06-iterate/perf)
-BENCH_REPORT_DATE ?= $(shell date -u +%Y-%m-%d)
-bench-graphql:
-	@echo "Running GraphQL perf harness (fixture: 10 × 500 beads = 5,000)..."
-	@mkdir -p $(BENCH_REPORT_DIR)
-	DDX_BENCH_REPORT_DIR=$(BENCH_REPORT_DIR) \
-	DDX_BENCH_REPORT_DATE=$(BENCH_REPORT_DATE) \
-	go test -tags=perf ./internal/server/perf/ -run TestGraphQLPerfMatrix_Baseline -v -timeout 5m
-	@echo "Baseline report written to $(BENCH_REPORT_DIR)/$(BENCH_REPORT_DATE)-baseline.md"
+	$(TEST_ENV) CGO_ENABLED=1 go test -race -cover -timeout 30m ./...
 
 # Enforce the aggregate coverage ratchet recorded in coverage-baseline.yml.
 # Kept separate from `make test` because building a coverage profile across
@@ -179,23 +141,18 @@ COVERAGE_PROFILE ?= coverage.out
 COVERAGE_BASELINE ?= coverage-baseline.yml
 coverage-ratchet: copy-skills
 	@echo "Running coverage ratchet (go test -coverprofile=$(COVERAGE_PROFILE))..."
-	@go test -coverprofile=$(COVERAGE_PROFILE) -timeout 30m ./...
+	@$(TEST_ENV) go test -coverprofile=$(COVERAGE_PROFILE) -timeout 30m ./...
 	@go run ./tools/coverage-ratchet -profile $(COVERAGE_PROFILE) -baseline $(COVERAGE_BASELINE)
-
-# Run perf tests (excluded from default `make test`; use this target or CI perf job)
-test-perf:
-	@echo "Running perf tests (excluded from default test run)..."
-	go test -tags=perf ./internal/server/perf/... -v -timeout 5m
 
 # Validate the shared bead record schema
 bead-schema:
 	@echo "Validating bead record schema..."
-	go test ./internal/bead -run 'TestBeadRecordSchema' -count=1
+	$(TEST_ENV) go test ./internal/bead -run 'TestBeadRecordSchema' -count=1
 
 # Validate the shared readiness-checks payload schema
 readiness-schema:
 	@echo "Validating readiness-checks schema..."
-	go test ./internal/agent -run 'TestReadinessChecksSchema|TestBuildPreClaimIntakePrompt_UsesDocumentedReadinessSchema|TestPreClaimReadinessPromptSpecifiesOutputShapes' -count=1
+	$(TEST_ENV) go test ./internal/agent -run 'TestReadinessChecksSchema|TestBuildPreClaimIntakePrompt_UsesDocumentedReadinessSchema|TestPreClaimReadinessPromptSpecifiesOutputShapes' -count=1
 
 # Validate bundled skill metadata
 skill-schema:
@@ -276,9 +233,9 @@ obsidian-validate: build
 
 obsidian-test:
 	@echo "Running Obsidian integration tests..."
-	go test ./internal/obsidian/... -v
-	go test ./internal/obsidian/converter/... -v
-	go test ./internal/obsidian/validator/... -v
+	$(TEST_ENV) go test ./internal/obsidian/... -v
+	$(TEST_ENV) go test ./internal/obsidian/converter/... -v
+	$(TEST_ENV) go test ./internal/obsidian/validator/... -v
 
 obsidian-dry-run: build
 	@echo "Running Obsidian migration dry-run..."

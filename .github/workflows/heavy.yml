@@ -1,7 +1,7 @@
 # Heavy / expensive suites. NOT run on ordinary PRs.
 # Triggers: release.yml (scope=gate: integration + frontend e2e must pass before
 # publishing; release.yml already runs the -race suite and builds all targets),
-# weekly schedule + dispatch (scope full, includes perf), and PRs labelled
+# weekly schedule + dispatch (scope full, includes timing), and PRs labelled
 # `ci:full` (called from ci.yml). No `concurrency:` on purpose: when called, the
 # caller's group applies.
 name: Heavy
@@ -111,7 +111,7 @@ jobs:
 
 
   frontend-e2e:
-    name: Frontend Playwright E2E
+    name: Document Browser Playwright E2E
     # ubuntu-latest is 26.04. Playwright 1.59 cannot install Chromium there.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -132,11 +132,11 @@ jobs:
         bun-version: latest
 
     - name: Install frontend dependencies
-      working-directory: cli/internal/server/frontend
-      run: bun install
+      working-directory: cli/internal/docbrowser/web
+      run: bun install --frozen-lockfile
 
     - name: Build frontend bundle
-      working-directory: cli/internal/server/frontend
+      working-directory: cli/internal/docbrowser/web
       run: bun run build
 
     - name: Build CLI binary
@@ -144,16 +144,19 @@ jobs:
       run: make build
 
     - name: Install Playwright browsers
-      working-directory: cli/internal/server/frontend
+      working-directory: cli/internal/docbrowser/web
       run: bunx playwright install --with-deps chromium
 
     - name: Run frontend unit tests
-      working-directory: cli/internal/server/frontend
+      working-directory: cli/internal/docbrowser/web
       run: bun run test:unit -- --run
 
-    - name: Run frontend Playwright E2E tests
-      working-directory: cli/internal/server/frontend
-      run: bun run test:e2e:functional
+    - name: Run ordinary document browser Playwright E2E tests
+      env:
+        DDX_BROWSER_ORDINARY_BINARY: ${{ github.workspace }}/cli/build/ddx
+      working-directory: cli/internal/docbrowser/web
+      # TP-022 runs Truss cases separately in the opt-in Truss workspace.
+      run: bun run test:e2e --grep-invert '\(Truss\)'
 
 
   test-timing:
@@ -195,26 +198,3 @@ jobs:
           test-output.json
           test-timing-summary.md
         retention-days: 30
-
-
-  perf:
-    name: Perf Tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    defaults:
-      run:
-        working-directory: cli
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        ref: ${{ inputs.ref }}
-
-    - name: Set up Go
-      uses: actions/setup-go@v5
-      with:
-        go-version-file: 'cli/go.mod'
-        cache-dependency-path: cli/go.sum
-
-    - name: Run perf tests
-      run: make test-perf

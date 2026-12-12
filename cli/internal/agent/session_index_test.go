@@ -328,42 +328,13 @@ func TestRunViaServiceWithAppendsOneSessionIndexRow(t *testing.T) {
 	}
 }
 
-func TestProductionAgentExecutionPathsUseIndexedServiceWriter(t *testing.T) {
-	root := filepath.Join("..", "..")
-	checks := map[string]string{
-		"ddx run":        filepath.Join(root, "cmd", "run.go"),
-		"ddx try":        filepath.Join(root, "cmd", "try.go"),
-		"ddx work":       filepath.Join(root, "cmd", "work.go"),
-		"service writer": filepath.Join(root, "internal", "agent", "service_run.go"),
+func TestProductionServiceWriterAppendsSessionIndex(t *testing.T) {
+	data, err := os.ReadFile("service_run.go")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for name, path := range checks {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		text := string(data)
-		switch name {
-		case "service writer":
-			if !strings.Contains(text, "AppendSessionIndex(") {
-				t.Fatalf("%s does not append the session index", name)
-			}
-		case "ddx run":
-			if !strings.Contains(text, "RunWithConfigViaService") {
-				t.Fatalf("%s is not routed through RunWithConfigViaService", name)
-			}
-		case "ddx try":
-			if !strings.Contains(text, "ExecuteBeadWithConfig") {
-				t.Fatalf("%s is not routed through ExecuteBeadWithConfig", name)
-			}
-		case "ddx work":
-			if !strings.Contains(text, "writeExecuteLoopResult(") {
-				t.Fatalf("%s does not own the work result writer", name)
-			}
-		default:
-			if !strings.Contains(text, "RunViaService") && !strings.Contains(text, "RunWithConfigViaService") {
-				t.Fatalf("%s is not routed through RunViaService", name)
-			}
-		}
+	if !strings.Contains(string(data), "AppendSessionIndex(") {
+		t.Fatal("service_run.go does not append the session index")
 	}
 }
 

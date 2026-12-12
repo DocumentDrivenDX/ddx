@@ -21,7 +21,7 @@ func ExecutionWorktreeRoot(projectRoot string) string {
 		return normalizeExecutionWorktreeRoot(env, projectRoot)
 	}
 	if projectRoot != "" {
-		projectConfig := ddxroot.JoinProject(projectRoot, "config.yaml")
+		projectConfig := ddxroot.JoinLocation(projectRoot, "config.yaml")
 		if root := executionWorktreeRootFromFile(projectConfig, projectRoot); root != "" {
 			return root
 		}

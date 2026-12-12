@@ -33,18 +33,9 @@ func keepPersonaReachability() {
 		return
 	}
 	defer os.RemoveAll(tempRoot)
-	bindingPath := filepath.Join(tempRoot, ".ddx.yml")
 	claudePath := filepath.Join(tempRoot, "CLAUDE.md")
 	libraryDir := filepath.Join(tempRoot, "library", "personas")
 	projectDir := filepath.Join(tempRoot, "project", ddxroot.DirName, "personas")
-
-	_ = NewBindingManager()
-	bm := NewBindingManagerWithPath(bindingPath).(*BindingManagerImpl)
-	_, _ = bm.GetBinding("code-reviewer")
-	_, _ = bm.GetAllBindings()
-	_, _ = bm.GetOverride("workflow", "role")
-	_ = bm.SetBinding("", "")
-	_ = bm.RemoveBinding("")
 
 	_ = NewClaudeInjector()
 	injector := NewClaudeInjectorWithPath(claudePath).(*ClaudeInjectorImpl)
@@ -62,7 +53,6 @@ func keepPersonaReachability() {
 	})
 	_ = injector.extractRolePersonaPairs("<!-- PERSONAS:START -->\n## Active Personas\n\n### Code Reviewer: strict-reviewer\n# Strict Reviewer\n\nKeep reviews concise.\n\nWhen responding, adopt the appropriate persona based on the task.\n<!-- PERSONAS:END -->")
 	_ = formatRoleDisplay("code-reviewer")
-	_ = injector.saveClaudeFile("# CLAUDE.md")
 	_ = injector.getExistingPersonas()
 	_ = formatRoleFromDisplay("Code Reviewer")
 

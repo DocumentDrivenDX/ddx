@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/DocumentDrivenDX/ddx/internal/agent"
-	"github.com/DocumentDrivenDX/ddx/internal/agent/coordination"
 	"github.com/DocumentDrivenDX/ddx/internal/bead"
 	"github.com/DocumentDrivenDX/ddx/internal/config"
 	ddxexec "github.com/DocumentDrivenDX/ddx/internal/exec"
@@ -55,20 +54,6 @@ type CommandFactory struct {
 	// executeBeadGitOverride overrides git operations in execute-bead worker (for testing).
 	executeBeadGitOverride agent.GitOps
 
-	// executeBeadOrchestratorGitOverride overrides git operations in the
-	// execute-bead orchestrator (LandBeadResult) for testing.
-	executeBeadOrchestratorGitOverride agent.OrchestratorGitOps
-
-	// executeBeadLandingGitOverride overrides the LandingGitOps used by the
-	// single-bead CLI and the queue-work LandCoordinator for testing.
-	executeBeadLandingGitOverride agent.LandingGitOps
-
-	// executeBeadLandingAdvancerOverride, when non-nil, replaces the default
-	// Land() wrapper used by the interactive single-bead CLI with a custom
-	// callback. Tests inject this to assert on the number of land calls
-	// without needing a real git repo.
-	executeBeadLandingAdvancerOverride func(res *agent.ExecuteBeadResult) (*agent.LandResult, error)
-
 	// beadMigratorOverride, when non-nil, replaces the bead migrator factory
 	// so tests can capture migration options without hitting the real importer.
 	// The argument is the store root directory (same value as MigratorOptions.Dir).
@@ -76,58 +61,6 @@ type CommandFactory struct {
 
 	// syncGitRunnerOverride replaces the real git runner in 'ddx sync' (for testing).
 	syncGitRunnerOverride syncGitRunner
-
-	// tryExecutorOverride, when non-nil, replaces the real executor used by
-	// "ddx try". Injected by tests to observe claim/execute/outcome without
-	// shelling out to a real agent harness.
-	tryExecutorOverride agent.ExecuteBeadExecutor
-
-	// proseEvidenceHookOverride, when non-nil, replaces the default
-	// post-attempt prose evidence hook used by ddx try and ddx work. Tests
-	// inject this to assert hook invocation timing and behavior without
-	// running real git/docprose commands.
-	proseEvidenceHookOverride agent.ProseEvidenceHook
-
-	// durableAuditFinalizeOverride, when non-nil, replaces the default
-	// DDx-managed audit finalizer used by ddx try and ddx work after an
-	// attempt's durable tracker mutations are complete.
-	durableAuditFinalizeOverride func(report agent.ExecuteBeadReport) error
-
-	// resourceCheckerOverride, when non-nil, replaces the default execution
-	// resource preflight used by ddx try and ddx work.
-	resourceCheckerOverride agent.ExecutionResourceChecker
-
-	// resourcePressureCheckerOverride, when non-nil, replaces the default
-	// resource pressure checker used by ddx try, ddx work, and ddx server.
-	resourcePressureCheckerOverride agent.ResourcePressureChecker
-
-	// workBinaryPathOverride, when non-nil, resolves the installed ddx binary
-	// used for watch-mode self-refresh checks.
-	workBinaryPathOverride func() string
-
-	// workBinaryReexecOverride, when non-nil, replaces the in-place exec used
-	// by watch-mode self-refresh. Tests inject this to capture argv/env without
-	// replacing the process image.
-	workBinaryReexecOverride func(exe string, argv []string, env []string, dir string) error
-
-	// workInteractiveTerminalOverride, when non-nil, replaces the process
-	// terminal probe used by ddx work's headless routing guard. Tests use it to
-	// exercise the no-controlling-terminal path deterministically.
-	workInteractiveTerminalOverride func() bool
-
-	// workerScannerOverride, when non-nil, replaces the live-process worker
-	// scanner used by "ddx work status". Tests inject a fixed snapshot so
-	// the command can be exercised without spawning real worker processes.
-	workerScannerOverride workerStatusScanner
-
-	// preflightWarnOnce ensures the project-local skill layout warning fires at
-	// most once per process for long-running entrypoints (work, try).
-	preflightWarnOnce sync.Once
-
-	// serverListenAndServeOverride, when non-nil, replaces srv.ListenAndServeTLS
-	// in the server RunE. Used by tests to verify server startup behavior without
-	// actually binding to a port.
-	serverListenAndServeOverride func(string, string) error
 
 	// Custom viper instance for isolation
 	viperInstance *viper.Viper
@@ -140,7 +73,7 @@ type CommandFactory struct {
 	// Update dependency hooks let tests replace network and install behavior
 	// without mutating package-level globals.
 	updateFetchLatestReleaseForRepo func(string) (*update.GitHubRelease, error)
-	updateInstallPackage            func(*registry.Package, string) (registry.InstalledEntry, error)
+	updatePreparePackage            func(*registry.Package, string) (*registry.Prepared, error)
 }
 
 // NewCommandFactory creates a new command factory with default settings
@@ -152,7 +85,7 @@ func NewCommandFactory(workingDir string) *CommandFactory {
 		WorkingDir:                      workingDir,
 		viperInstance:                   viper.New(),
 		updateFetchLatestReleaseForRepo: update.FetchLatestReleaseForRepo,
-		updateInstallPackage:            registry.InstallPackage,
+		updatePreparePackage:            registry.PreparePackage,
 	}
 }
 
@@ -179,7 +112,7 @@ Get started:
   ddx init          Initialize DDx in your project
   ddx list          See available resources
   ddx doctor        Check installation and diagnose issues
-  ddx cleanup       Inspect and clean stale DDx execution resources
+  ddx doc browse    Open the local document browser
 
 More information:
   Documentation: https://github.com/DocumentDrivenDX/ddx
@@ -209,6 +142,16 @@ More information:
 
 	// Store flag values in command context for access by subcommands
 	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+		// These command families own their setup and have always skipped
+		// the root hooks that initialize configuration and check for updates.
+		if _, path, ok := strings.Cut(cmd.CommandPath(), " "); ok {
+			group, _, _ := strings.Cut(path, " ")
+			switch group {
+			case "doc", "artifact", "bead":
+				return nil
+			}
+		}
+
 		// Initialize config with the local viper instance
 		f.initConfig(cfgFile, libraryPath)
 
@@ -238,6 +181,7 @@ More information:
 
 	// Add all subcommands
 	f.registerSubcommands(rootCmd)
+	registerRetiredCommands(rootCmd)
 
 	// Keep the persona APIs in the static production graph. Cobra dispatch
 	// does not always show up in deadcode RTA, so this explicit hook keeps the
@@ -245,13 +189,6 @@ More information:
 	persona.KeepReachabilityForDeadcode()
 	metaprompt.KeepReachabilityForDeadcode()
 	metric.KeepReachabilityForDeadcode()
-	// Coordination client is wired into try/work bootstrap (ddx-2e49980d);
-	// keep domain + client constructors on the production graph.
-	coordination.KeepReachabilityForDeadcode()
-	agent.KeepCoordinationClientReachable()
-	// Run-record atomic publisher is ahead of try/work dispatch wiring;
-	// keep Publish/Read on the production graph (ddx-128c35f5).
-	agent.KeepReachabilityForDeadcode()
 	// Process-lifetime scratch owner marker is ahead of fixture producer and
 	// execution_cleanup wiring; keep the contract on the production graph
 	// (ddx-920db0a7).
@@ -268,6 +205,16 @@ func formattedVersion(version string) string {
 		return "v" + version
 	}
 	return version
+}
+
+func normalizeVersionCommit(commit string) string {
+	commit = strings.TrimSpace(commit)
+	switch strings.ToLower(commit) {
+	case "", "unknown", "dev", "none":
+		return ""
+	default:
+		return commit
+	}
 }
 
 func (f *CommandFactory) versionOutput() string {
@@ -312,6 +259,9 @@ func (f *CommandFactory) initConfig(cfgFile, libPath string) {
 func updateChecksDisabled(cmd *cobra.Command) bool {
 	if os.Getenv("DDX_DISABLE_UPDATE_CHECK") == "1" {
 		return true
+	}
+	if v, err := cmd.Flags().GetBool("check"); err == nil && v {
+		return true // the command checks for updates itself
 	}
 	if v, err := cmd.Flags().GetBool("no-update-check"); err == nil && v {
 		return true
@@ -643,17 +593,12 @@ PowerShell:
 	rootCmd.AddCommand(f.newAcCommand())
 	rootCmd.AddCommand(f.newDocCommand())
 	rootCmd.AddCommand(f.newCheckpointCommand())
-	rootCmd.AddCommand(f.newServerCommand())
-	rootCmd.AddCommand(f.newWorkerCommand())
 	rootCmd.AddCommand(f.newSkillsCommand())
 	rootCmd.AddCommand(f.newPluginCommand())
 	rootCmd.AddCommand(f.newSearchCommand())
 	rootCmd.AddCommand(f.newOutdatedCommand())
 	rootCmd.AddCommand(f.newVerifyCommand())
 	rootCmd.AddCommand(f.newJqCommand())
-	rootCmd.AddCommand(f.newRunCommand())
-	rootCmd.AddCommand(f.newWorkCommand())
-	rootCmd.AddCommand(f.newTryCommand())
 	rootCmd.AddCommand(f.newSyncCommand())
 
 	// Add prompts command group

@@ -11,13 +11,6 @@ The checked items on a bead that define when the bead is complete. Reviews
 check the criteria, not the developer's memory of the conversation. See
 [Architecture: Bead Lifecycle](../architecture/#bead-lifecycle).
 
-## Run Service
-
-The DDx subsystem that dispatches work to AI harnesses behind a unified
-prompt envelope. Handles routing, session logging, and the underlying
-invocation runtime that `ddx run` / `ddx try` / `ddx work` compose on top of.
-Comparison and adversarial review compose `ddx run` at the skill layer.
-
 ## Bead
 
 A self-contained unit of work with an ID, title, description, acceptance
@@ -34,14 +27,6 @@ Diffable, mergeable, branch-aware. Importable from and exportable to `bd`/`br`.
 The structured collection of agent-facing artifacts in a project — prompts,
 personas, patterns, templates, MCP server registry, and more. Versioned in
 git, syncable across projects.
-
-## `ddx run` / `ddx try` / `ddx work`
-
-The three-layer run architecture. `ddx run` is one agent invocation
-(layer 1). `ddx try <bead>` is one bead attempt in an isolated worktree
-(layer 2), wrapping one or more `ddx run` invocations. `ddx work` is one
-queue drain (layer 3), iterating `ddx try` until a stop condition is met.
-See [Run Architecture](../run-architecture/) and **FEAT-010**.
 
 ## Harness
 
@@ -71,7 +56,7 @@ DDx plugin lives at `<projectRoot>/.ddx/plugins/ddx/` after `ddx init`.
 
 A DDx design property: install operations only write under `<projectRoot>`,
 never under `~/`. Cloning the repo gives a collaborator the full DDx
-surface for the project. The single global artifact is `ddx-server`.
+surface for the project. The installed CLI is shared across projects.
 
 ## Prompt Envelope
 
@@ -88,15 +73,12 @@ through skills like `compare-prompts` and `adversarial-review`.
 ## Ready Queue
 
 The subset of beads whose dependencies are all closed — the work that's
-pickable right now. Surfaced via `ddx bead ready` and consumed by
-`ddx work`.
+pickable right now. Surfaced via `ddx bead ready`.
 
 ## Role
 
 An abstract function (e.g. "the reviewer", "the implementer") that a
-project binds to a specific persona in `.ddx.yml`. `ddx try` and `ddx work`
-dispatch by role; bindings decide which persona, and which tier of model,
-fulfills it.
+project binds to a specific persona in `.ddx.yml`. Bindings select the persona associated with a role.
 
 ## Skill
 
@@ -112,6 +94,4 @@ replaceable. See [the overview](../).
 
 ## Worktree (Isolated)
 
-A dedicated git worktree `ddx try` creates per bead attempt so the agent's
-edits never collide with the user's working tree. The worktree is merged
-back to the base ref on success or preserved for diagnosis on failure.
+A separate Git working directory for an agent or developer to edit files independently.

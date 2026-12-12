@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>DDx Document Browser</title>
+	</head>
+	<body>
+		<header class="toolbar">
+			<a class="brand" href="#" aria-label="DDx Documents home"
+				><strong>DDx</strong><span>Documents</span></a
+			>
+			<form id="search-form" role="search" autocomplete="off" hidden>
+				<input
+					id="search"
+					autocomplete="off"
+					aria-label="Search documents"
+					placeholder="Search documents"
+					type="search"
+					required
+				/>
+				<button>Search</button>
+			</form>
+			<button id="refresh" hidden>Refresh</button>
+			<button id="clear" hidden>Clear the copy</button>
+		</header>
+		<p id="status" role="status"></p>
+		<section id="consent" class="consent" aria-labelledby="consent-title" hidden>
+			<h1 id="consent-title">Save a copy of the documents</h1>
+			<p>
+				DDx stores the selected projects’ full document text and images on this computer without
+				encryption. Anyone who can use this browser profile can read the copy, including when ddx is
+				stopped. If ddx stops, another program that uses this port can read the saved copy.
+			</p>
+			<button id="copy">Load documents</button>
+		</section>
+		<div id="library" class="library" hidden>
+			<aside aria-label="Document library">
+				<label for="project">Project</label>
+				<select id="project"></select>
+				<p id="project-info"></p>
+				<ul id="failures" aria-label="Project scan issues"></ul>
+				<nav aria-label="Documents"><ul id="documents"></ul></nav>
+			</aside>
+			<main id="view" aria-label="Document workspace"></main>
+		</div>
+		<script type="module" src="/main.ts"></script>
+	</body>
+</html>

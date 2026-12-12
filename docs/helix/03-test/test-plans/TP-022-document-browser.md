@@ -103,12 +103,17 @@ While working, run only what covers the slice:
 ```bash
 cd cli && go test ./internal/docbrowser/...
 cd cli && go test ./internal/docgraph/... ./cmd/...
-cd cli/internal/server/frontend && bun run test:unit -- --run src/browse
-cd cli/internal/server/frontend && bunx playwright test -c browser/playwright.config.ts   # by hand; adding it to CI needs the owner
+(cd cli && make build)
+(cd cli/internal/docbrowser/web && bun run test:unit -- --run)
+# Ordinary CI coverage uses the embedded browser and full Chromium for T-UI-1's profile check.
+export DDX_BROWSER_ORDINARY_BINARY="$PWD/cli/build/ddx"
+(cd cli/internal/docbrowser/web && env -u DDX_BROWSER_BINARY -u DDX_EXPECT_WEFT_SYNC bun run test:e2e --grep-invert '\(Truss\)')
 # slice 7, needs the Truss module:
 cd cli && go test -tags truss ./internal/docbrowser/... -run 'TrussReal|TestStore'
 ```
 
-Before review, once: `cd cli && go test ./...` and `bun run test` in the
-frontend, then `lefthook run pre-commit`. CI runs the full suite on push; do not
+Run the Truss Playwright cases in the prepared Truss and Weft workspace. Set
+`DDX_BROWSER_BINARY` to the tagged binary and `DDX_EXPECT_WEFT_SYNC=1`.
+
+Before review, once: `cd cli && go test ./...` and the browser unit and Playwright commands above, then `lefthook run pre-commit`. CI runs the full suite on push; do not
 start it by hand or rerun it to get green.

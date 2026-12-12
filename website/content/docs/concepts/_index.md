@@ -87,8 +87,7 @@ Plan -> Execute -> Measure -> Adapt
 ```
 
 Planning updates specs, acceptance criteria, measurement expectations, and the
-bead DAG. Execution runs bounded tasks through `ddx run`, `ddx try`, and
-`ddx work`. Measurement reads tests, review verdicts, run evidence, costs,
+bead DAG. Developers run agents directly. Measurement reads tests, review verdicts, run evidence, costs,
 stale-doc signals, failed attempts, and operational feedback. Adaptation
 updates specs, refines beads, changes process assets, or stops.
 
@@ -119,11 +118,7 @@ documents. Better documents produce better code, every time.
   in the repository.
 - **Bead tracker** — work items with a dependency DAG, ready/blocked queues,
   and JSONL interchange. Beads are the unit of work agents execute.
-- **Agent service** — harness dispatch via `ddx run` (Claude, Codex, Gemini,
-  local models) with session logging and a single prompt envelope. Comparison
-  and adversarial review compose `ddx run` at the skill layer.
-- **Queue drain** — `ddx work` drains the bead queue with isolated worktrees,
-  automatic review, and recovery. `ddx try` handles one bead attempt.
+- **Document browser** — `ddx doc browse` opens the project library on loopback.
 - **Project-local install** — `ddx init` and `ddx plugin install <plugin>` only touch
   `<projectRoot>`. The only global artifact is `ddx-server`.
 - **Single `ddx` skill** — one consolidated skill, not a fleet. One surface
@@ -144,7 +139,5 @@ documents. Better documents produce better code, every time.
 - [Operator Loop](operator-loop/) — how DDx turns evidence into the next plan.
 - [Architecture](architecture/) — how beads, personas, and the
   project-local install model fit together.
-- [Run Architecture](run-architecture/) — the layered `ddx run` /
-  `ddx try` / `ddx work` model that drains the bead queue.
 - [Glossary](glossary/) — quick definitions for the terms used across the
   docs.

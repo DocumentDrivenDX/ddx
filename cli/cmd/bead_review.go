@@ -27,9 +27,8 @@ func (f *CommandFactory) newBeadReviewCommand() *cobra.Command {
 			"text, using the same deterministic prose checker as `ddx doc prose`.\n\n" +
 			"By default the commit is taken from the bead's closing_commit_sha field.\n" +
 			"Use --from-rev to override.\n\n" +
-			"Pipe the output into `ddx run`:\n\n" +
-			"  ddx bead review <id> | ddx run --prompt @-\n" +
-			"  ddx bead review <id> --output /tmp/review.md && ddx run --prompt /tmp/review.md",
+			"Save the prompt and pass it to your agent directly:\n\n" +
+			"  ddx bead review <id> --output review.md",
 		Args: cobra.ExactArgs(1),
 		RunE: f.runBeadReview,
 	}

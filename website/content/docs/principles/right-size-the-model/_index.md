@@ -49,13 +49,7 @@ See `docs/helix/00-discover/research/RSCH-006-right-size-the-model.md`.
 
 ## DDx response
 
-- **Harness configs declare capability tiers.** `ddx run
-  --harness=<name>` selects by capability, not by hardwired model;
-  harnesses can themselves cascade or be compared across models with
-  `compare-prompts` and `adversarial-review`.
-- **The drain loop escalates on review failure.** Cheap models run
-  first; failed reviews reopen the bead and route the retry to a
-  stronger model, mirroring FrugalGPT's cascade directly.
+- **Harness configuration** selects models according to the task and its constraints.
 - **Deterministic checks gate merge before any model gets a vote.**
   Tests, lints, and build steps must pass; review and implementation
   models do not get to override the linters.

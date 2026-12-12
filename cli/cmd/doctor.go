@@ -35,19 +35,10 @@ type DiagnosticIssue struct {
 // runDoctor implements the doctor command logic
 func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 	pathsStr, _ := cmd.Flags().GetString("paths")
-	unjam, _ := cmd.Flags().GetBool("unjam")
-	if unjam {
-		return f.runDoctorUnjam(cmd)
-	}
 	if pathsStr != "" {
 		return f.runDoctorScoped(strings.Fields(pathsStr))
 	}
-	if unjam, _ := cmd.Flags().GetBool("unjam"); unjam {
-		return f.runDoctorUnjam(cmd)
-	}
-
 	verbose, _ := cmd.Flags().GetBool("verbose")
-	applyHousekeeping, _ := cmd.Flags().GetBool("apply")
 	fix, _ := cmd.Flags().GetBool("fix")
 
 	fmt.Println("🩺 DDx Installation Diagnostics")
@@ -349,9 +340,9 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 
 	// Check 11: Sync failure marker — surfaces aborted 'ddx sync' runs.
 	fmt.Print("✓ Checking Sync Status... ")
-	syncFailurePath := ddxroot.JoinProject(f.WorkingDir, "sync-failure.json")
+	syncFailurePath := ddxroot.JoinLocation(f.WorkingDir, "sync-failure.json")
 	if ws := gitpkg.FindNearestDDxWorkspace(f.WorkingDir); ws != "" {
-		syncFailurePath = ddxroot.JoinProject(ws, "sync-failure.json")
+		syncFailurePath = ddxroot.JoinLocation(ws, "sync-failure.json")
 	}
 	if syncIssue := checkSyncFailure(syncFailurePath); syncIssue != nil {
 		fmt.Println("⚠️  Sync aborted")
@@ -362,80 +353,6 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 		issues = append(issues, *syncIssue)
 	} else {
 		fmt.Println("✅ Sync Status")
-	}
-
-	// Check 12: package.json locations — detect missing/stale node_modules.
-	fmt.Print("✓ Checking Execution Housekeeping... ")
-	housekeepingProjectRoot := resolveProjectRoot("", f.WorkingDir)
-	if housekeepingProjectRoot == "" {
-		housekeepingProjectRoot = f.WorkingDir
-	}
-	housekeepingRunner := newStartupHousekeepingRunner(housekeepingProjectRoot)
-	housekeepingReport, housekeepingErr := housekeepingRunner.scan(cmd.Context(), applyHousekeeping)
-	if housekeepingErr != nil {
-		fmt.Println("⚠️  Execution housekeeping scan failed")
-		issue := DiagnosticIssue{
-			Type:        "execution_housekeeping",
-			Description: housekeepingErr.Error(),
-			Remediation: []string{
-				"Inspect .ddx/workers, .ddx/executions, and the execution worktree root manually",
-				"Run 'ddx doctor --apply' again after fixing the underlying filesystem issue",
-			},
-		}
-		issues = append(issues, issue)
-		fmt.Printf("   ⚠️  %s\n", issue.Description)
-	} else {
-		if applyHousekeeping {
-			fmt.Printf("✅ stale worktrees=%d, stale worker dirs=%d, stale execution dirs=%d (applied)\n",
-				housekeepingReport.StaleWorktrees,
-				housekeepingReport.StaleWorkerDirs,
-				housekeepingReport.StaleExecutionDirs,
-			)
-		} else if housekeepingReport.StaleWorktrees > 0 || housekeepingReport.StaleWorkerDirs > 0 || housekeepingReport.StaleExecutionDirs > 0 {
-			fmt.Printf("⚠️  stale worktrees=%d, stale worker dirs=%d, stale execution dirs=%d\n",
-				housekeepingReport.StaleWorktrees,
-				housekeepingReport.StaleWorkerDirs,
-				housekeepingReport.StaleExecutionDirs,
-			)
-			issues = append(issues, DiagnosticIssue{
-				Type: "execution_housekeeping",
-				Description: fmt.Sprintf("Stale execution state detected (%d worktrees, %d worker dirs, %d execution dirs)",
-					housekeepingReport.StaleWorktrees,
-					housekeepingReport.StaleWorkerDirs,
-					housekeepingReport.StaleExecutionDirs,
-				),
-				Remediation: []string{
-					"Run 'ddx doctor --apply' to reap stale worktrees, worker dirs, and execution evidence",
-					"Adjust DDX_WORKTREE_REAP_MAX_AGE or DDX_EXECUTION_RETAIN_DAYS if the retention window is too aggressive",
-				},
-			})
-		} else {
-			fmt.Println("✅ No stale worktrees, worker dirs, or execution dirs")
-		}
-		for _, warning := range housekeepingReport.Warnings {
-			fmt.Printf("   ⚠️  %s (%s): %s\n", warning.Path, warning.Class, warning.Message)
-		}
-	}
-
-	// Check 12b: worker self-healing invariants — surfaces the final risks
-	// from the self-healing-workers plan (stale terminal suppression,
-	// PID/PGID liveness evidence mismatch, runtime JSONL merge/lock
-	// coverage, unresolved preserved-review gate, resource pressure) on the
-	// one doctor/status surface. Read-only in both dry-run and --apply: it
-	// never starts, stops, or reclaims workers or beads.
-	fmt.Print("✓ Checking Worker Self-Healing Invariants... ")
-	selfHealingIssues := checkWorkerSelfHealing(housekeepingProjectRoot)
-	if len(selfHealingIssues) == 0 {
-		fmt.Println("✅ No worker self-healing risks detected")
-	} else {
-		fmt.Printf("⚠️  %d risk(s) detected\n", len(selfHealingIssues))
-		for _, issue := range selfHealingIssues {
-			fmt.Printf("   ⚠️  %s\n", issue.Description)
-			for _, r := range issue.Remediation {
-				fmt.Printf("   💡 %s\n", r)
-			}
-		}
-		issues = append(issues, selfHealingIssues...)
 	}
 
 	// Check 13: package.json locations — detect missing/stale node_modules.
@@ -762,13 +679,12 @@ func checkNetwork() bool {
 // checkPermissions verifies file system permissions
 func checkPermissions() bool {
 	// Check if we can create files in the current directory
-	tempFile := "ddx-test-permissions"
-	file, err := os.Create(tempFile)
+	file, err := os.CreateTemp(".", "ddx-test-permissions-*")
 	if err != nil {
 		return false
 	}
 	_ = file.Close()
-	_ = os.Remove(tempFile)
+	_ = os.Remove(file.Name())
 	return true
 }
 
@@ -1086,7 +1002,6 @@ func checkDefaultBranchPreflight(workingDir string) []DiagnosticIssue {
 			switchHint + "  # switch to the default branch",
 			"git branch -u origin/" + res.DefaultBranch + "  # update upstream tracking",
 			"or: git config branch." + res.CurrentBranch + ".merge refs/heads/" + res.DefaultBranch,
-			"or: ddx work --allow-non-default-branch / ddx try --allow-non-default-branch for deliberate feature-branch drains",
 		}
 	case gitpkg.DefaultBranchBehind:
 		remediation = []string{
@@ -1130,7 +1045,7 @@ type packageJSONCheck struct {
 
 // knownPackageJSONDirs are the subdirectories (relative to workingDir) that
 // may contain a package.json. "" means the repo root itself.
-var knownPackageJSONDirs = []string{"", "website", "cli/internal/server/frontend"}
+var knownPackageJSONDirs = []string{"", "website", "cli/internal/docbrowser/web"}
 
 // checkPackageJSONLocations scans the known package.json locations under
 // workingDir and returns a DiagnosticIssue for each location where

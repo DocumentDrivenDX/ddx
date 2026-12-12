@@ -13,53 +13,6 @@ import (
 	"testing"
 )
 
-// routinglintExecutionFunctions are the CLI entry points that must NOT call
-// ResolveRoute. These are the "run/try/work" execution paths described in
-// the bead contract.
-var routinglintExecutionFunctions = []struct {
-	file string
-	fn   string
-}{
-	{file: "run.go", fn: "runRun"},
-	{file: "try.go", fn: "runTry"},
-	{file: "work.go", fn: "runWork"},
-}
-
-// TestRoutinglintNoResolveRouteInExecutionPaths verifies that execution-path
-// functions do not call .ResolveRoute(). Status/debug surfaces are allowed to
-// call ResolveRoute and are not scanned by this lint.
-func TestRoutinglintNoResolveRouteInExecutionPaths(t *testing.T) {
-	for _, target := range routinglintExecutionFunctions {
-		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, target.file, nil, 0)
-		if err != nil {
-			t.Fatalf("routinglint: parse %s: %v", target.file, err)
-		}
-
-		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Name.Name != target.fn {
-				continue
-			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				if sel.Sel.Name == "ResolveRoute" {
-					t.Errorf("routinglint: %s in %s calls .ResolveRoute() at %s — execution paths must pass operator constraints to Execute, not pre-resolve routes (CONTRACT-003 / ddx-da19756a)",
-						target.fn, target.file, fset.Position(call.Pos()))
-				}
-				return true
-			})
-		}
-	}
-}
-
 // TestRoutinglintNonStatusFilesDoNotCallResolveRoute verifies that non-test
 // cmd/ source files other than status/introspection surfaces do not call
 // .ResolveRoute().

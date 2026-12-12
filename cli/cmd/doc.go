@@ -12,10 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/docgraph"
 	internalgit "github.com/DocumentDrivenDX/ddx/internal/git"
-	"github.com/DocumentDrivenDX/ddx/internal/serverreg"
+	"github.com/DocumentDrivenDX/ddx/internal/safewrite"
 	"github.com/spf13/cobra"
 )
 
@@ -37,10 +36,6 @@ Examples:
   ddx doc deps helix.arch    # Show what a document depends on
   ddx doc dependents helix.prd  # Show what depends on a document`,
 		Aliases: []string{"docs"},
-		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			serverreg.TryRegisterAsync(f.WorkingDir)
-			return nil
-		},
 		Run: func(cmd *cobra.Command, args []string) {
 			_ = cmd.Help()
 		},
@@ -220,9 +215,24 @@ func (f *CommandFactory) newDocStampCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "stamp [paths...]",
 		Short: "Update review stamps on documents",
+		Long: `Update review stamps on documents.
+
+The command prints each file it changed. It does not commit them.
+
+` + backupHelp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			all, _ := cmd.Flags().GetBool("all")
 
+			// Lock before reading the documents that will be rewritten.
+			w, err := safewrite.New(f.docRoot())
+			if err != nil {
+				return err
+			}
+			w.Notice = cmd.ErrOrStderr()
+			if err := w.Lock(); err != nil {
+				return err
+			}
+			defer w.Close()
 			graph, err := f.buildDocGraph()
 			if err != nil {
 				return err
@@ -238,16 +248,9 @@ func (f *CommandFactory) newDocStampCommand() *cobra.Command {
 				targets = args
 			}
 
-			stamped, warnings, err := graph.Stamp(targets, time.Now())
+			stamped, warnings, err := graph.Stamp(targets, time.Now(), w)
 			if err != nil {
 				return err
-			}
-
-			// Load config for auto-commit settings (best-effort; ignore errors).
-			var acCfg internalgit.AutoCommitConfig
-			if cfg, cfgErr := config.LoadWithWorkingDir(f.docRoot()); cfgErr == nil && cfg.Git != nil {
-				acCfg.AutoCommit = cfg.Git.AutoCommit
-				acCfg.CommitPrefix = cfg.Git.CommitPrefix
 			}
 
 			for _, w := range warnings {
@@ -260,13 +263,6 @@ func (f *CommandFactory) newDocStampCommand() *cobra.Command {
 					path = doc.Path
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "stamped %s\n", path)
-				autoCommitPath := path
-				if ok && !filepath.IsAbs(autoCommitPath) {
-					autoCommitPath = filepath.Join(graph.RootDir, autoCommitPath)
-				}
-				if _, acErr := internalgit.AutoCommit(autoCommitPath, id, "stamp reviewed", acCfg); acErr != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: auto-commit failed for %s: %v\n", path, acErr)
-				}
 			}
 			return nil
 		},
@@ -358,7 +354,12 @@ func (f *CommandFactory) newDocMigrateCommand() *cobra.Command {
 
 Examples:
   ddx doc migrate
-  ddx doc migrate docs/`,
+  ddx doc migrate docs/
+
+Links and other repositories below the path are left alone, with a warning. If
+one document cannot be read or parsed, nothing is changed.
+
+` + backupHelp,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target := f.docRoot()
@@ -366,12 +367,27 @@ Examples:
 				target = args[0]
 			}
 
-			_, err := os.Stat(target)
+			info, err := os.Stat(target)
 			if err != nil {
 				return fmt.Errorf("path not found: %s", target)
 			}
+			root := target
+			if !info.IsDir() {
+				root = filepath.Dir(target)
+			}
 
-			convertCount := 0
+			// Lock before reading the documents that will be rewritten.
+			w, err := safewrite.New(root)
+			if err != nil {
+				return err
+			}
+			w.Notice = cmd.ErrOrStderr()
+			if err := w.Lock(); err != nil {
+				return err
+			}
+			defer w.Close()
+
+			var files []safewrite.File
 			skipCount := 0
 
 			err = filepath.WalkDir(target, func(path string, d fs.DirEntry, walkErr error) error {
@@ -379,9 +395,21 @@ Examples:
 					return walkErr
 				}
 				if d.IsDir() {
+					if d.Name() == ".git" {
+						return fs.SkipDir
+					}
+					if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil && path != target {
+						fmt.Fprintf(cmd.ErrOrStderr(), "warning: skipped %s: it is another repository\n", path)
+						return fs.SkipDir
+					}
 					return nil
 				}
 				if !strings.HasSuffix(d.Name(), ".md") {
+					return nil
+				}
+				if !d.Type().IsRegular() {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: skipped %s: it is a link or a special file\n", path)
+					skipCount++
 					return nil
 				}
 
@@ -411,17 +439,17 @@ Examples:
 				}
 
 				updated := []byte(fmt.Sprintf("---\n%s\n---\n%s", frontmatterText, body))
-				if err := os.WriteFile(path, updated, 0644); err != nil {
-					return err
-				}
-				convertCount++
+				files = append(files, safewrite.File{Path: path, Data: updated})
 				return nil
 			})
 			if err != nil {
 				return err
 			}
+			if err := w.Write(files); err != nil {
+				return err
+			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "migrated %d files, skipped %d files\n", convertCount, skipCount)
+			fmt.Fprintf(cmd.OutOrStdout(), "migrated %d files, skipped %d files\n", len(files), skipCount)
 			return nil
 		},
 	}

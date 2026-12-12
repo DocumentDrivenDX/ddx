@@ -4,8 +4,7 @@ weight: 3
 ---
 
 This page covers the concrete moving parts: how beads flow through the queue,
-how `ddx work` drains it by composing `ddx try` on top of `ddx run`, how
-personas attach to roles, and what the project-local install model means on
+how personas attach to roles, and what the project-local install model means on
 disk. For the layered run model in detail, see
 [Run Architecture](../run-architecture/).
 
@@ -59,75 +58,6 @@ an external tracker. They diff, they merge, they branch with the code.
 Importing from `bd`/`br` keeps you portable.
 {{< /callout >}}
 
-## The Run Architecture
-
-DDx drains the bead queue through three layered run primitives. Each
-higher layer composes the layer beneath it.
-
-```
-┌────────────────────────────────────────────────────┐
-│  ddx work — drain the bead queue                   │
-└────────────────────────────────────────────────────┘
-        │  iterates
-        ▼
-   ddx try <bead>  ── no ready beads ──▶ exit
-        │
-        ▼
-   create execution worktree from base rev
-        │
-        ▼
-   ddx run  (cheap tier)  with bead prompt
-        │
-        ▼
-   review by stronger model against acceptance criteria
-        │
-   ┌────┴────┐
-   pass      fail
-   │          │
-   ▼          ▼
-  merge     reopen bead, escalate to higher tier
-   │          │
-   └────┬─────┘
-        ▼
-   next bead
-```
-
-The three layers — `ddx run`, `ddx try`, `ddx work` — are **cost-tiered by
-design**: the implementer is a cheap model, the reviewer is a stronger one,
-and deterministic checks sit above review catching what slipped
-through. Failed reviews thread the findings into the next attempt's prompt
-so the escalating model knows exactly what was missed.
-
-`ddx work` is the user-facing queue-drain entry point. Under the hood it
-iterates `ddx try <bead>`, which in turn wraps one or more `ddx run`
-invocations. See [Run Architecture](../run-architecture/) for the layered
-contract and **FEAT-006** (agent service) plus **FEAT-010** (run
-architecture) for the underlying specifications.
-
-```mermaid
-flowchart TD
-    Start(["ddx work"]) --> Claim{"ready bead<br/>in queue?"}
-    Claim -- "no" --> Done(["exit"])
-    Claim -- "yes" --> Worktree["create execution<br/>worktree from base rev"]
-    Worktree --> Render["render bead prompt<br/>(persona + context)"]
-    Render --> RunImpl["run implementer agent<br/>(cheap tier)"]
-    RunImpl --> Review["review by stronger model<br/>against acceptance criteria"]
-    Review --> Pass{"AC pass?"}
-    Pass -- "no" --> Escalate["reopen bead, thread findings,<br/>escalate to higher tier"]
-    Escalate --> Claim
-    Pass -- "yes" --> Merge["merge to base"]
-    Merge --> Push{"push race?"}
-    Push -- "yes" --> Recover["auto-recover:<br/>rebase / retry"]
-    Recover --> Merge
-    Push -- "no" --> Close["close bead"]
-    Close --> Claim
-
-    classDef cheap fill:#dcfce7,stroke:#15803d,color:#1e293b;
-    classDef strong fill:#fae8ff,stroke:#a21caf,color:#1e293b;
-    class RunImpl cheap;
-    class Review strong;
-```
-
 ## Personas and Role Binding
 
 A **persona** is a document that shapes how an agent behaves. DDx ships
@@ -152,8 +82,7 @@ code change.
 
 This separation is why the layered run architecture's cost tiering works
 cleanly — the implementer role binds to a cheap-tier persona, the reviewer
-role binds to a strong-tier one, and `ddx work` never hardcodes a model
-name.
+role binds to a strong-tier one.
 
 ```mermaid
 flowchart LR
@@ -202,7 +131,7 @@ After `ddx init`:
 │   ├── config.yaml          # project DDx config
 │   ├── plugins/             # installed plugins (local only)
 │   │   └── ddx/             # the default DDx plugin (library)
-│   ├── executions/          # ddx try / ddx work evidence
+│   ├── executions/          # historical execution evidence
 │   └── beads/               # bead store (JSONL)
 ├── .agents/
 │   └── skills/              # agent-facing skills
@@ -269,8 +198,7 @@ See **FEAT-023** for the full sync specification.
 ## How the Pieces Fit
 
 The bead tracker decides **what** to do. The persona system decides **how**
-the agent should approach it. The three-layer run architecture
-(`ddx run` / `ddx try` / `ddx work`) runs the agent and routes results. The
+the agent should approach it. Developers run agents directly. The
 project-local install model means all of that is in the repo, not in a
 developer's home directory or a remote service.
 

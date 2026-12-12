@@ -164,8 +164,6 @@ func TestReplay_OverridesAppliedToDispatch(t *testing.T) {
 	factory := NewCommandFactory(dir)
 	factory.AgentRunnerOverride = fakeRunner
 	factory.executeBeadGitOverride = git
-	factory.executeBeadOrchestratorGitOverride = git
-	factory.executeBeadLandingAdvancerOverride = fakeLandingAdvancerFromGit(git)
 
 	root := factory.NewRootCommand()
 	_, err := executeCommand(root, "bead", "replay", attemptID,
@@ -209,8 +207,6 @@ func TestReplay_DoesNotCountTowardBeadAttemptHistory(t *testing.T) {
 	factory := NewCommandFactory(dir)
 	factory.AgentRunnerOverride = &fakeAgentRunner{result: &agent.Result{ExitCode: 0}}
 	factory.executeBeadGitOverride = git
-	factory.executeBeadOrchestratorGitOverride = git
-	factory.executeBeadLandingAdvancerOverride = fakeLandingAdvancerFromGit(git)
 
 	root := factory.NewRootCommand()
 	_, err := executeCommand(root, "bead", "replay", attemptID)
@@ -263,8 +259,6 @@ func TestReplay_AppendsMetricsRowWithReplayOf(t *testing.T) {
 	factory := NewCommandFactory(dir)
 	factory.AgentRunnerOverride = &fakeAgentRunner{result: &agent.Result{ExitCode: 0}}
 	factory.executeBeadGitOverride = git
-	factory.executeBeadOrchestratorGitOverride = git
-	factory.executeBeadLandingAdvancerOverride = fakeLandingAdvancerFromGit(git)
 
 	root := factory.NewRootCommand()
 	_, err := executeCommand(root, "bead", "replay", attemptID)
@@ -321,8 +315,6 @@ func TestReplay_PrintsComparison(t *testing.T) {
 	factory := NewCommandFactory(dir)
 	factory.AgentRunnerOverride = &fakeAgentRunner{result: &agent.Result{ExitCode: 0}}
 	factory.executeBeadGitOverride = git
-	factory.executeBeadOrchestratorGitOverride = git
-	factory.executeBeadLandingAdvancerOverride = fakeLandingAdvancerFromGit(git)
 
 	root := factory.NewRootCommand()
 	out, err := executeCommand(root, "bead", "replay", attemptID)
@@ -384,8 +376,6 @@ func TestReplayBench_MultipleVariantsInParallel(t *testing.T) {
 	factory := NewCommandFactory(dir)
 	factory.AgentRunnerOverride = fakeRunner
 	factory.executeBeadGitOverride = git
-	factory.executeBeadOrchestratorGitOverride = git
-	factory.executeBeadLandingAdvancerOverride = fakeLandingAdvancerFromGit(git)
 
 	root := factory.NewRootCommand()
 	out, err := executeCommand(root, "bead", "replay-bench", beadID,

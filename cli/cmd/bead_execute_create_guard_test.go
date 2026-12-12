@@ -2,16 +2,10 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/DocumentDrivenDX/ddx/internal/agent"
-	"github.com/DocumentDrivenDX/ddx/internal/bead"
-	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -114,39 +108,4 @@ func TestExecuteBeadDecompositionRequiresCurrentParent(t *testing.T) {
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "missing_parent_labels:kind:bug")
-}
-
-func TestWorkStatusDropsStaleRunStateWhenWorkerPidGone(t *testing.T) {
-	projectRoot := t.TempDir()
-	store := bead.NewStore(filepath.Join(projectRoot, ddxroot.DirName))
-	require.NoError(t, store.Init(context.Background()))
-	require.NoError(t, store.Create(context.Background(), &bead.Bead{ID: "ddx-dead-runstate", Title: "Dead run-state"}))
-
-	now := time.Now().UTC()
-	require.NoError(t, agent.WriteRunState(projectRoot, agent.RunState{
-		BeadID:      "ddx-dead-runstate",
-		AttemptID:   "attempt-dead-runstate",
-		PID:         definitelyDeadPID(),
-		StartedAt:   now.Add(-time.Minute),
-		RefreshedAt: now,
-		ExpiresAt:   now.Add(time.Minute),
-	}))
-
-	factory := NewCommandFactory(projectRoot)
-	factory.workerScannerOverride = fixedScanner{workers: nil}
-	out, err := executeCommand(factory.NewRootCommand(), "work", "status", "--project", projectRoot, "--json")
-	require.NoError(t, err)
-
-	var report WorkStatusReport
-	require.NoError(t, json.Unmarshal([]byte(out), &report))
-	assert.Zero(t, report.ActiveWork.Count)
-	assert.NotContains(t, report.ActiveWork.BeadIDs, "ddx-dead-runstate")
-}
-
-func definitelyDeadPID() int {
-	pid := os.Getpid() + 1000000
-	for processAlive(pid) {
-		pid++
-	}
-	return pid
 }

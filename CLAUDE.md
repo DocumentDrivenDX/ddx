@@ -7,17 +7,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 DDx (Document-Driven Development eXperience) is the shared infrastructure platform for document-driven development. It provides the tools that developers and workflow systems (like HELIX) use to manage the documents AI agents consume to build software.
 
 DDx is one layer in a three-project stack:
-- **DDx** (this repo) — platform services: document library, bead tracker, agent service, personas, templates, git sync
- - **DDx** (this repo) — platform services: document library, bead tracker, execution primitives, personas, templates, git sync
+- **DDx** (this repo) — document library, browser, personas, skills and plugins
 - **HELIX** (`~/Projects/helix`) — workflow methodology: phases, gates, supervisory dispatch, bounded actions
 - **Dun** (`~/Projects/dun`) — quality check runner: check discovery, execution, agent-friendly output
 
 ## Architecture
 
-This monorepo produces three artifacts:
-- **`ddx` CLI** (`/cli/`): Go binary — document library mgmt, bead tracker, `run`/`try`/`work`, personas, templates, git sync
-- **`ddx-server`** (planned): Web server + MCP endpoints for document and bead access
-- **`ddx.github.io`** (`/website/`): Hugo promotional site
+The repository builds the Go CLI with an embedded document browser and a Hugo documentation site.
 
 ### Key Components
 
@@ -62,22 +58,16 @@ make build-all      # Build for all platforms
 make release        # Create release archives
 ```
 
-### Frontend Development (SvelteKit)
-
-The web UI is a SvelteKit application built with Bun. Run from the repository root:
+### Document Browser Development
 
 ```bash
-# Install frontend dependencies and start dev server
-cd cli/internal/server/frontend && bun install && bun run dev
-
-# Run unit tests
-bun run test
-
-# Run e2e tests with Playwright
-bun run test:e2e
+make -C cli build
+cd cli/internal/docbrowser/web
+bun install --frozen-lockfile
+bun run test:unit -- --run
+bunx playwright install chromium
+DDX_BROWSER_ORDINARY_BINARY="$PWD/../../../build/ddx" bun run test:e2e --grep-invert '\(Truss\)'
 ```
-
-Frontend build output is embedded into the Go binary via `//go:embed`.
 
 ### Project Structure Navigation
 
@@ -180,14 +170,9 @@ The CLI follows a noun-verb command structure for clarity and consistency:
 - `ddx bead import/export` - JSONL interchange with bd/br
 - `ddx bead migrate` - Externalize closed-bead events to `.ddx/attachments/` and move eligible closed beads into `.ddx/beads-archive.jsonl`. Idempotent; safe to re-run.
 
-**Queue Work:**
-  - `ddx work` - Drain the bead execution queue
-
-**Execution:**
-- `ddx run --harness=<name> --prompt <file>` - Invoke the service once
-- `ddx try <id> [--from <rev>]` - Run one bead in an isolated worktree
-- `ddx work` - Drain the bead queue
-- `ddx log` - Session history
+**Documents:**
+- `ddx doc validate` - Check the document graph
+- `ddx doc browse` - Open the local browser
 
 **Resource Commands:**
 - `ddx prompts list/show` - AI prompts
@@ -212,14 +197,6 @@ Plugin and persona lookup follows project > global > baked-in precedence (`ddx-9
 ## When filing beads
 
 Bead descriptions + AC must be sufficient context for a sub-agent to execute the work without operator hand-curation (principle P7, `docs/helix/06-iterate/reliability-principles.md`). Before invoking `ddx bead create`, walk the 8-criterion rubric in `docs/helix/06-iterate/bead-authoring-template.md`: title clarity, root cause with file:line, numbered AC with specific test names, wired-in assertion, `cd cli && go test` + lefthook gate, labels with cross-refs, parent + deps, standalone description (no `/tmp/*`, no chat references). Beads scoring < 7/8 will fail in autonomous drain.
-
-See docs/helix/06-iterate/reliability-principles.md for the 7 reliability principles applied to ddx try / ddx work execution.
-
-## Execution Evidence Convention
-
-`.ddx/executions/` is **per-machine working state** — it is listed in `.gitignore` and is NOT committed to git. Files written there by agents (prompt.md, result.json, manifest.json, etc.) exist only on the local machine. The durable audit trail is the events stream in `.ddx/attachments/`, not the execution dirs.
-
-When a bead's acceptance criteria asks for an investigation report, findings document, or any other freestanding non-source artifact, the agent must write that artifact under the per-attempt evidence directory `.ddx/executions/<run-id>/` (the `{{.AttemptDir}}` slot in execute-bead prompts). **Never write reports to `/tmp` or any path outside the repository working directory** — such paths are invisible to the post-execution reviewer and do not survive between machines. If the bead names a specific tracked in-repo path for the report, use that path; otherwise default to `.ddx/executions/<run-id>/<short-name>.md` (which will be on-disk but untracked).
 
 ## When filing beads
 

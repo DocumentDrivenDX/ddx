@@ -20,8 +20,6 @@ var agentAndServerCallerPackages = []string{
 	"internal/agent",
 	"internal/agent/try",
 	"internal/agent/coordination",
-	"internal/server",
-	"internal/server/graphql",
 	"internal/escalation",
 }
 
@@ -36,7 +34,7 @@ var agentAndServerConcreteStoreAllowlist = map[string]string{
 }
 
 // TestCallerMigration_AgentAndServerUseInterfaces AST-scans production sources
-// under the agent, agent/try, server, server/graphql, and escalation packages
+// under the agent, agent/try, agent/coordination and escalation packages
 // for concrete *bead.Store type usage outside the documented
 // construction/test-fixture allowlist.
 func TestCallerMigration_AgentAndServerUseInterfaces(t *testing.T) {

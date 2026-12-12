@@ -29,17 +29,7 @@ plan becomes executable.
 
 ## Execute
 
-Execution runs bounded work against the bead queue.
-
-The execution stack is:
-
-- `ddx run` — one agent invocation
-- `ddx try <bead>` — one bead attempt in an isolated worktree
-- `ddx work` — a queue drain that iterates bead attempts
-
-Each attempt starts from a narrow contract and a fresh context. The result is
-captured as commits, run records, review output, preserved worktrees, and bead
-events.
+Run your agent directly, using the project documents as context.
 
 ## Measure
 

@@ -258,7 +258,7 @@ pre-commit:
       <<: *go_checks
       name: "Go Tests"
       glob: "cli/**/*.go"
-      run: sh ../scripts/lefthook-go-test.sh {staged_files}
+      run: . ../scripts/clear-git-local-env.sh && sh ../scripts/lefthook-go-test.sh {staged_files}
       skip:
         - merge
         - rebase
@@ -476,7 +476,7 @@ ci:
       run: |
         # Check for actual merge conflict markers (exactly 7 characters followed by space or newline)
         conflicts=$(find . -type f ! -path "./.git/*" ! -path "./cli/.git/*" ! -name "lefthook.yml" \
-          ! -path "*/node_modules/*" ! -path "*/.svelte-kit/*" ! -path "./cli/internal/server/frontend/build/*" \
+          ! -path "*/node_modules/*" ! -path "*/.svelte-kit/*" ! -path "./cli/internal/docbrowser/web/build/*" \
           ! -path "./website/public/*" ! -path "./cli/build/*" \
           -exec grep -l "^<<<<<<<[ \t]\|^=======\$\|^>>>>>>>[ \t]\|^||||||[ \t]" {} \; 2>/dev/null | head -1)
         if [ -n "$conflicts" ]; then
@@ -504,7 +504,7 @@ ci:
       # internal/agent already exceed on CI hardware. A kill truncates the
       # package mid-run, so CI reports failure and silently skips the
       # remaining tests (cmd coverage fell to 33% vs 68% locally).
-      run: 'go test -race -cover -timeout 30m ./...'
+      run: . ../scripts/clear-git-local-env.sh && go test -race -cover -timeout 30m ./...
 
     bead-schema:
       <<: *go_checks

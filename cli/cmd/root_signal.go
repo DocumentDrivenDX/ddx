@@ -35,14 +35,19 @@ func executeRootCommand(rootCmd *cobra.Command, ctx context.Context, stop func()
 	cancelAnnounce := newGracefulCancelAnnouncer(rootCmd.ErrOrStderr(), stop)
 
 	done := make(chan struct{})
+	finished := make(chan struct{})
 	go func() {
+		defer close(finished)
 		select {
 		case <-ctx.Done():
 			cancelAnnounce()
 		case <-done:
 		}
 	}()
-	defer close(done)
+	defer func() {
+		close(done)
+		<-finished
+	}()
 
 	err := rootCmd.ExecuteContext(ctx)
 	if ctx.Err() != nil {

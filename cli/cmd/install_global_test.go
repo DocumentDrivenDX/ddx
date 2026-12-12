@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -469,15 +470,10 @@ func TestInstallGlobal_WritesToGlobalTreeAndAgentLinks(t *testing.T) {
 		},
 	}
 
-	entry, err := registry.InstallPackage(pkg, globalDir)
-	require.NoError(t, err, "global install must succeed")
-
-	// Record the entry in the global state file (as runPluginInstall does for non-local installs).
-	loadState, saveState := selectInstallState(true)
-	state, err := loadState()
+	prepared, err := registry.PreparePackage(pkg, globalDir)
 	require.NoError(t, err)
-	state.AddOrUpdate(entry)
-	require.NoError(t, saveState(state))
+	factory := NewCommandFactory(t.TempDir())
+	require.NoError(t, factory.installPackages([]*registry.Prepared{prepared}, nil, true, io.Discard, io.Discard), "global install must succeed")
 
 	// Assert: plugin dir exists in global XDG tree.
 	globalPluginDir := filepath.Join(xdgDataHome, "ddx", "global", "plugins", pluginName)
@@ -492,7 +488,7 @@ func TestInstallGlobal_WritesToGlobalTreeAndAgentLinks(t *testing.T) {
 	}
 
 	// Assert: entry recorded in global state file only.
-	globalState, err := registry.LoadGlobalState()
+	globalState, err := registry.LoadStateFor(true)
 	require.NoError(t, err)
 	assert.NotNil(t, globalState.FindInstalled(pluginName),
 		"global state must contain the installed entry")
@@ -525,7 +521,7 @@ func TestPluginListGlobal_EnumeratesFromGlobalTier(t *testing.T) {
 			{Name: "helix", Version: "1.0.0", Type: registry.PackageTypeWorkflow},
 		},
 	}
-	require.NoError(t, registry.SaveGlobalState(globalState))
+	saveInstalledFixture(t, globalState, true)
 
 	factory := NewCommandFactory(workDir)
 
@@ -597,7 +593,7 @@ func TestPluginShowGlobal_ReportsFromGlobalTier(t *testing.T) {
 			{Name: "helix", Version: "2.0.0", Type: registry.PackageTypeWorkflow, Source: "https://example.com/helix"},
 		},
 	}
-	require.NoError(t, registry.SaveGlobalState(globalState))
+	saveInstalledFixture(t, globalState, true)
 
 	factory := NewCommandFactory(workDir)
 

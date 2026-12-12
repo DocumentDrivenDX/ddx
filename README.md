@@ -6,22 +6,7 @@
 
 > Documents drive the agents. DDx drives the documents.
 
-<p align="center">
-  <img src="website/static/demos/07-quickstart.gif" alt="DDx quickstart — init, install helix, create beads" width="700">
-</p>
-
-**[Full Documentation →](https://DocumentDrivenDX.github.io/ddx/)**
-
-## What You Just Saw
-
-DDx + HELIX takes a project from zero to working software:
-
-1. `ddx init` — create a document library
-2. `ddx plugin install helix` — install the HELIX workflow plugin
-3. Agent frames the project — creates PRD, feature specs, and tracker beads
-4. Agent builds it — TDD, one commit per bead, all tests passing
-5. Agent evolves it — adds a feature, updates specs, extends code
-6. `ddx bead list` — every step tracked, every bead closed
+[Watch the document quickstart](https://DocumentDrivenDX.github.io/ddx/docs/getting-started/).
 
 ## Quick Start
 
@@ -42,52 +27,33 @@ ddx plugin install helix
 # Explore
 ddx doctor
 ddx persona list
-ddx bead list
+ddx doc validate
+ddx doc browse
 ```
 
-## Pre-claim Intake and Silent-Idle Diagnosis
+## Upgrading from a release with the server
 
-Before a bead is claimed, DDx runs the pre-claim intake hook and evaluates the
-shared `readiness_checks` payload. The intake contract accepts these canonical
-verdict forms:
+Remove any installed DDx background service to stop its automatic restarts.
+Before upgrading, run `ddx server uninstall` with the old binary. After upgrading,
+use the steps for your platform.
 
-- JSON bool `true` -> `pass`
-- JSON bool `false` -> `fail`
-- JSON strings are passed through after trimming
-- `null` or absent -> empty
+**macOS**
 
-See `ClassifyReadinessWithMode`
-(`cli/internal/agent/readiness_classification.go:56-115`) for the mapping from
-readiness classifications to worker behavior. The worker treats the shared
-schema as a read-only intake contract and classifies the verdict into one of
-the following failure classes:
+```bash
+launchctl bootout "gui/$(id -u)/com.documentdrivendx.ddx-server"
+rm -f "$HOME/Library/LaunchAgents/com.documentdrivendx.ddx-server.plist"
+```
 
-- `system_unready` / `intake_error` are hard errors from the hook, but the
-  worker fail-opens and skips the claim instead of parking the bead.
-- `needs_refine` is warn-only in warn mode and becomes operator-attention /
-  park in block mode.
-- `operator_required` parks the bead.
-- `needs_split` parks the bead for decomposition.
+**Linux**
 
-If the worker idles on a full queue, inspect the latest
-`.ddx/agent-logs/agent-loop-*.jsonl` file and start with `loop.idle` events.
-Repeated identical blocker details are escalated after
-`preClaimIdleEscalationThreshold` cycles (`ddx-df77e668`), so a silent stall
-with the same fingerprint should eventually become a
-`loop.operator_attention` signal instead of looping forever. Track the exact
-blocker detail, and distinguish `preclaim_systemic` from
-`preclaim_tracker_contention`.
+```bash
+systemctl --user disable --now ddx-server.service
+rm -f "$HOME/.config/systemd/user/ddx-server.service"
+systemctl --user daemon-reload
+```
 
-For a queue that is technically moving but still claims very slowly, use the
-claim-success-rate warning knobs `--claim-rate-window` and
-`--claim-rate-threshold` to surface the low-claim-rate condition. `ddx work --watch`
-emits the warning to the operator stream once the rolling success rate over a
-full window falls at or below the threshold, so a low-claim loop is visible
-even when the queue is not fully idle. Use the latest agent loop log plus
-`ddx work status` to distinguish slow progress from a silent intake failure.
-
-**Related reliability context:** AR-2026-05-17 follow-up; lock handling
-(ddx-57c40485); route-resolution wedge handling (ddx-8f2e0ebf).
+If the host has `.ddx/tsnet`, remove its node from your network as well.
+Browse documents with `ddx doc browse` and run agents directly.
 
 ## Development
 
@@ -110,49 +76,20 @@ deployment source is needed. Use `./install.sh --from-build --no-shell --prefix
 
 ```bash
 cd cli
-make dev      # Start Go development server
+make build    # Build the CLI and browser
 make test     # Run all tests
 ```
 
-### Frontend Development (SvelteKit)
-
-The web UI is built with SvelteKit and Bun:
+### Document Browser Development
 
 ```bash
-# Install dependencies and start dev server
-cd cli/internal/server/frontend && bun install && bun run dev
-
-# Run unit tests
-bun run test
-
-# Run e2e tests with Playwright
-bun run test:e2e
+make -C cli build
+cd cli/internal/docbrowser/web
+bun install --frozen-lockfile
+bun run test:unit -- --run
+bunx playwright install chromium
+DDX_BROWSER_ORDINARY_BINARY="$PWD/../../../build/ddx" bun run test:e2e --grep-invert '\(Truss\)'
 ```
-
-## Build Something
-
-```bash
-# Frame: create specs and work items
-ddx run --harness claude --prompt frame-prompt.md
-
-# Build: agent implements per specs, TDD, closes beads
-ddx try ddx-abc12345
-
-# Evolve: add a feature
-ddx work
-
-# Inspect
-ddx bead list          # all beads tracked
-ddx log                 # history
-ddx doc history PRD-001  # spec evolution
-ddx metric list        # metric artifacts
-ddx metric show MET-001  # metric definition + recent history
-```
-
-`ddx metric` inspection commands are read-only projections over the exec
-substrate. `ddx metric run <MET-id>` is the convenience wrapper for
-`ddx exec run <definition-id>` that resolves the latest active definition
-bound to the metric artifact.
 
 ## Key Commands
 
@@ -164,9 +101,8 @@ bound to the metric artifact.
 | [Prose quality support](docs/prose-quality.md) | Guidance for `ddx doc prose --changed` and prose config |
 | `ddx bead create/list/ready` | Track work items |
 | `ddx metric list/show/validate/run/history/compare/trend` | Inspect metric artifacts and run history |
-| `ddx run` | Invoke an AI agent once |
-| `ddx try` | Execute a specific bead |
-| `ddx work` | Drain the bead queue |
+| `ddx doc validate` | Check the document graph |
+| `ddx doc browse` | Open the document browser |
 | `ddx log` | View history |
 | `ddx persona bind` | Assign personas to roles |
 

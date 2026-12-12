@@ -11,12 +11,7 @@ ddx:
 **ID:** FEAT-001
 **Status:** In Progress
 
-Active scope (2026-12-03): the commands in the kept rows below. `ddx update`
-is not a requirement; delete the registered command in the cleanup pass.
-`ddx runs`, `ddx tries`, and `ddx work workers` are withdrawn until a later
-design names one record layout. Attempt evidence is
-`.ddx/executions/<attempt-id>/`.
-See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
+Active scope follows [ADR-031](../../02-design/adr/ADR-031-ddx-is-a-document-tool.md).
 **Priority:** P0
 **Owner:** DDx Team
 
@@ -26,7 +21,8 @@ See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
 
 ## Overview
 
-The `ddx` CLI is the local operator surface for the active product: workspace setup, artifacts, the doc graph, beads, `ddx run` / `ddx try` / `ddx work`, git, and the `ddx` skill. It does not require a server.
+The `ddx` CLI manages the document library, graph, browser, history, skills,
+plugins and personas. Tracker and execution primitives are pending retirement.
 
 ## Requirements
 
@@ -40,7 +36,7 @@ The `ddx` CLI is the local operator surface for the active product: workspace se
    bindings (flag-based interface: `--list`, `--show <name>`, `--bind <name>`,
    `--role <name>`, `--tag <name>`)
 5. ~~`ddx mcp list/install`~~ — **deprecated**. Removed to avoid confusion
-   with DDx's own MCP server (FEAT-002).
+   with MCP hosts.
 6. `ddx doctor` — validate library structure, config, git setup, dependencies
 7. ~~`ddx update`~~ — **removed**. Use `ddx upgrade` for the binary,
    `ddx init --force` for shipped project skill/bootstrap refresh, and
@@ -49,51 +45,26 @@ The `ddx` CLI is the local operator surface for the active product: workspace se
 10. `ddx status` / `ddx log` — show sync state and change history
 11. Meta-prompt injection into CLAUDE.md during init
 11b. Project version tracking via `.ddx/versions.yaml` — stamps `ddx_version` on init, gates old binaries from running against newer projects, hints when skills are stale (FEAT-015)
+11c. Retired settings — `agent`, `cost`, `evidence_caps`, `executions`, `git`, `review_max_retries`, `server`, `triage` and `workers` remain valid in old files. After one leaves the schema, a project or global file that still has it loads, and every command that saves settings keeps its value on disk, with YAML aliases resolved. A key that was never valid still fails validation
 
 **Bead Tracker (implemented — FEAT-004)**
 12. `ddx bead create/show/update/close` — work item CRUD with `--set key=value` for custom fields
 13. `ddx bead list/ready/blocked/status` — query and filter beads
 14. `ddx bead dep add/remove/tree` — dependency DAG management
-15. `ddx bead import/export` — JSONL interchange with bd/br
+15. `ddx bead import/export` — JSONL interchange
 15b. `ddx bead evidence` — attach execution evidence to a bead
 16. Claim/unclaim semantics for agent coordination
-17. bd-compatible schema (issue_type, owner, created_at, dependencies)
+17. Tracker schema includes issue_type, owner, created_at and dependencies
 18. Configurable ID prefix (auto-detected from repo name)
-19. Backend abstraction (jsonl/bd/br)
+19. Tracker storage backend abstraction
 
-**Task Execution (top-level — FEAT-006/FEAT-010)**
-20. `ddx run --min-power <n> [--max-power <n>] --prompt <file>` — layer-1: invoke an AI agent with requested abstract power bounds; Fizeau owns concrete route selection within those bounds
-20b. ~~`ddx run --top-power`~~ — **removed**. Use the explicit public power
-     scale (`--min-power 10`) when the operator wants the contract maximum; DDx
-     does not query a model/power catalog or choose the concrete route.
-20c. `ddx run --effort <level>` — pass non-routing reasoning/effort intent to Fizeau
-20c-1. `ddx run --harness <name> --provider <name> --model <name>` — optional passthrough constraints sent unchanged to Fizeau; DDx does not validate, resolve, fallback, branch on, or widen them
-20d. `ddx try <bead> [--from <rev>]` — layer-2: bead attempt in isolated worktree with merge-or-preserve semantics (preserve is outcome-driven; non-landed results stay under `refs/ddx/iterations/`)
-20e. `ddx work` — layer-3: drain the bead execution queue (mechanical drain; supervisory decisions stay in plugins/HELIX)
-21. ~~`--quorum=majority --harnesses=a,b`~~ — **removed**. Multi-agent consensus moves to the `compare-prompts` skill (FEAT-011); no `--quorum` flag in core.
+**Retired commands**
 
-**Run Evidence & Layer Namespaces**
-21a. ~~`ddx runs`~~ — **withdrawn** (2026-12-03). No cross-layer namespace.
-21b. ~~`ddx tries`~~ — **withdrawn**. Layer-2 evidence stays on the attempt bundle.
-21c. ~~`ddx work workers`~~ — **withdrawn**. Worker management is not a separate namespace.
+`ddx server`, `ddx worker`, `ddx try`, `ddx work` and `ddx run` report their
+removal and an alternative in one line, then exit with a nonzero status.
+`ddx doc browse` opens the document browser. Run agents directly.
 
-**Task Execution Boundary (FEAT-006/FEAT-010)**
-
-DDx owns the public workflow verbs `ddx run`, `ddx try`, and `ddx work`.
-Fizeau owns routing, provider/model discovery, and concrete routing decisions.
-DDx does not mount the retired `legacy agent` workflow namespace, does not
-provide aliases for it, and does not keep any legacy workflow verbs under that
-namespace.
-
-22. Fizeau diagnostics, if exposed, remain read-only and separate from the
-    workflow verbs; DDx may surface them only as Fizeau-owned observability, not
-    as workflow aliases.
-23. Run evidence for a bead attempt lives in
-    `.ddx/executions/<attempt-id>/`. Token and cost figures that Fizeau
-    reports are stored with that attempt (FEAT-014) and summarized by
-    `ddx metrics` (FEAT-016). There is no `ddx runs metrics` command.
-
-**Execution Service (in progress — FEAT-010)**
+**Execution Service (pending retirement)**
 26. `ddx exec list [--artifact ID]` — list execution definitions
 27. `ddx exec show <id>` — show one execution definition
 28. `ddx exec validate <id>` — validate an execution definition and its linked artifacts
@@ -112,7 +83,8 @@ namespace.
 37. `ddx doc validate` — check frontmatter, deps, orphans
 37b. `ddx doc history/diff/changed` — git-aware document history (FEAT-012)
 37c. `ddx doc migrate` — convert dun: frontmatter to ddx:
-37d. `ddx checkpoint <name> [--list] [--restore]` — lightweight git tag checkpoints (FEAT-012)
+37d. `ddx doc browse` — open the embedded read-only browser
+37e. `ddx checkpoint <name> [--list] [--restore]` — lightweight git tag checkpoints (FEAT-012)
 
 **Package Registry (in progress — FEAT-009)**
 38. `ddx plugin install <name>` — install plugins from registries
@@ -151,7 +123,7 @@ namespace.
 ## Out of Scope
 
 - Workflow enforcement (HELIX)
-- Document editing UI (ddx-server web UI)
+- Document editing UI
 - Loop orchestration / supervisory dispatch (HELIX)
 
 ## Design References

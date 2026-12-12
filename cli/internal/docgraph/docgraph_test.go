@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
+	"github.com/DocumentDrivenDX/ddx/internal/safewrite"
 	"github.com/DocumentDrivenDX/ddx/internal/testutils"
+	"github.com/stretchr/testify/require"
 )
 
 func setupTestRepo(t *testing.T, files map[string]string) string {
@@ -303,6 +305,15 @@ func TestDependentIDs(t *testing.T) {
 	}
 }
 
+func lockedWriter(t *testing.T, graph *Graph) *safewrite.Writer {
+	t.Helper()
+	w, err := safewrite.New(graph.RootDir)
+	require.NoError(t, err)
+	require.NoError(t, w.Lock())
+	t.Cleanup(w.Close)
+	return w
+}
+
 func TestStamp(t *testing.T) {
 	root := setupTestRepo(t, map[string]string{
 		"docs/prd.md":  "---\nddx:\n  id: helix.prd\n---\n# PRD\n",
@@ -314,7 +325,7 @@ func TestStamp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stamped, warnings, err := graph.Stamp([]string{"helix.arch"}, time.Now())
+	stamped, warnings, err := graph.Stamp([]string{"helix.arch"}, time.Now(), lockedWriter(t, graph))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +357,7 @@ func TestStampAll(t *testing.T) {
 
 	graph, _ := BuildGraph(root)
 	allIDs := graph.All()
-	stamped, _, err := graph.Stamp(allIDs, time.Now())
+	stamped, _, err := graph.Stamp(allIDs, time.Now(), lockedWriter(t, graph))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +386,7 @@ func TestStampWritesDDxNamespace(t *testing.T) {
 	})
 
 	graph, _ := BuildGraph(root)
-	_, _, err := graph.Stamp([]string{"legacy.doc"}, time.Now())
+	_, _, err := graph.Stamp([]string{"legacy.doc"}, time.Now(), lockedWriter(t, graph))
 	if err != nil {
 		t.Fatal(err)
 	}

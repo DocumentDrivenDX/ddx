@@ -40,7 +40,6 @@ The config loader populates it from the `git` section via Viper.
 ```
 
 Examples:
-- `docs(FEAT-001): stamp [ddx: doc-stamp]`
 - `docs(FEAT-001): write via MCP [ddx: mcp-write]`
 - `docs(FEAT-001): write via HTTP [ddx: http-write]`
 
@@ -60,6 +59,9 @@ Behavior:
 3. Stages `filePath` with `git add`.
 4. Commits with `--no-verify` and a structured message.
 5. Times out after 30 seconds.
+
+`ddx init`, `ddx plugin install` and `ddx doc stamp` do not use this helper or any
+other git write. They print the files they changed.
 
 `"prompt"` mode is reserved for interactive CLI callers; MCP/HTTP callers
 always use `"always"`.

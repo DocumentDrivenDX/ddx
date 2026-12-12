@@ -108,7 +108,7 @@ install:
 	assert.True(t, os.IsNotExist(statErr), "no plugin tree should be written under $HOME on rejection")
 }
 
-func TestInstallLocalPreservesExistingProjectPluginDirUnlessForced(t *testing.T) {
+func TestInstallLocalPreservesExistingProjectPluginDir(t *testing.T) {
 	workDir := t.TempDir()
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
@@ -151,7 +151,7 @@ Sample skill body.
 	factory := NewCommandFactory(workDir)
 	output, err := executeCommand(factory.NewRootCommand(), "plugin", "install", "sample-plugin", "--local", localPlugin)
 	require.Error(t, err, output)
-	assert.Contains(t, err.Error(), "already exists")
+	assert.Contains(t, err.Error(), "a folder stands there")
 
 	homePluginDir := filepath.Join(homeDir, ddxroot.DirName, "plugins", "sample-plugin")
 	_, statErr := os.Lstat(homePluginDir)
@@ -165,27 +165,10 @@ Sample skill body.
 	require.NoError(t, err)
 	assert.Equal(t, "keep me", string(sentinelBytes))
 
-	forceOut, forceErr := executeCommand(factory.NewRootCommand(), "plugin", "install", "sample-plugin", "--local", localPlugin, "--force")
-	require.NoError(t, forceErr, forceOut)
-
-	// After --force, the project-local plugin dir is a developer symlink to
-	// the local plugin checkout.
-	projectInfo, err = os.Lstat(projectPluginDir)
-	require.NoError(t, err)
-	require.True(t, projectInfo.Mode()&os.ModeSymlink != 0, "project plugin path must be a local symlink")
-	linkTarget, err := os.Readlink(projectPluginDir)
-	require.NoError(t, err)
-	assert.Equal(t, localPlugin, linkTarget)
-
-	// Plugin file is visible through the symlinked project path.
-	_, statErr = os.Stat(filepath.Join(projectPluginDir, "skills", "sample-skill", "SKILL.md"))
-	assert.NoError(t, statErr, "plugin tree must be copied under project")
-
-	_, statErr = os.Lstat(homePluginDir)
-	assert.True(t, os.IsNotExist(statErr), "FEAT-015: no $HOME write even on --force")
-
-	_, statErr = os.Stat(sentinel)
-	assert.True(t, os.IsNotExist(statErr), "sentinel file should be removed when the directory is replaced")
+	_, err = executeCommand(factory.NewRootCommand(), "plugin", "install", "sample-plugin", "--local", localPlugin, "--force")
+	require.Error(t, err, "--force must not delete a folder either")
+	assert.FileExists(t, sentinel)
+	assert.NoDirExists(t, filepath.Join(workDir, ".agents"), "a refusal must change nothing")
 }
 
 func TestPluginInstallLocalDoesNotRewriteInstalledState(t *testing.T) {
@@ -383,30 +366,6 @@ Body.
 	assertLocalSymlink(t, filepath.Join(workDir, ddxroot.DirName, "plugins", "ddx"), libraryRoot)
 	assertLocalSymlink(t, filepath.Join(workDir, ".agents", "skills", "ddx"), skillDir)
 	assertLocalSymlink(t, filepath.Join(workDir, ".claude", "skills", "ddx"), skillDir)
-}
-
-func TestAddLocalOverlayIgnoresCoversSymlinkAndDirectoryForms(t *testing.T) {
-	repoRoot := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(repoRoot, ".git", "info"), 0o755))
-
-	require.NoError(t, addLocalOverlayIgnores(repoRoot, []string{".ddx/plugins/helix"}))
-
-	data, err := os.ReadFile(filepath.Join(repoRoot, ".git", "info", "exclude"))
-	require.NoError(t, err)
-	text := string(data)
-	assert.Contains(t, text, ".ddx/plugins/helix\n")
-	assert.Contains(t, text, ".ddx/plugins/helix/\n")
-}
-
-func TestAddLocalOverlayIgnoresCreatesMissingGitInfoDir(t *testing.T) {
-	repoRoot := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(repoRoot, ".git"), 0o755))
-
-	require.NoError(t, addLocalOverlayIgnores(repoRoot, []string{".ddx/plugins/helix"}))
-
-	data, err := os.ReadFile(filepath.Join(repoRoot, ".git", "info", "exclude"))
-	require.NoError(t, err)
-	assert.Contains(t, string(data), ".ddx/plugins/helix\n")
 }
 
 func TestPluginInstallLocalCopiesScriptOnlyWhenManifestDeclaresIt(t *testing.T) {

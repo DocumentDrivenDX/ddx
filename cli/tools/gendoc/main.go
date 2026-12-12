@@ -101,7 +101,7 @@ func writeIndex(outDir string, root *cobra.Command) error {
 		if sub.Hidden {
 			continue
 		}
-		if sub.Name() == "agent" {
+		if sub.Name() == "agent" || sub.Name() == "help" {
 			continue
 		}
 		name := sub.Name()
@@ -169,7 +169,7 @@ func commandDocName(c *cobra.Command) string {
 }
 
 func normalizeLegacyDocs(outDir string) error {
-	agentNotice := "This legacy page is retained for historical context only. Use `ddx run`, `ddx try`, `ddx work`, and skill workflows such as `compare-prompts` or `adversarial-review` for current work.\n"
+	agentNotice := "This legacy page is retained for historical context only. Run your agent directly. Use `ddx doc browse` to browse documents.\n"
 
 	agentPages, err := filepath.Glob(filepath.Join(outDir, "ddx_agent*.md"))
 	if err != nil {
@@ -213,16 +213,6 @@ func normalizeLegacyDocs(outDir string) error {
 	}
 	content := filteredRoot.String()
 	if err := os.WriteFile(rootDoc, []byte(content), 0o644); err != nil {
-		return err
-	}
-
-	workDoc := filepath.Join(outDir, "ddx_work.md")
-	raw, err = os.ReadFile(workDoc)
-	if err != nil {
-		return err
-	}
-	content = strings.ReplaceAll(string(raw), "ddx "+"agent execute-bead <id> --from HEAD", "ddx try <id> --from HEAD")
-	if err := os.WriteFile(workDoc, []byte(content), 0o644); err != nil {
 		return err
 	}
 

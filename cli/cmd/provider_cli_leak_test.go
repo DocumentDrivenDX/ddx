@@ -2,14 +2,12 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
-	"testing"
 	"time"
 )
 
@@ -30,37 +28,7 @@ type providerCLIDescendant struct {
 	Comm string
 }
 
-// TestCmdTestsDoNotSpawnRealProviderCLIs reuses representative cmd tests and
-// checks only descendants of this test process, so unrelated interactive
-// provider sessions on the host are ignored.
-func TestCmdTestsDoNotSpawnRealProviderCLIs(t *testing.T) {
-	cases := []struct {
-		name string
-		fn   func(*testing.T)
-	}{
-		{
-			name: "TestWorkResourceExhaustionEndToEnd_StopsBeforeNextClaim",
-			fn:   TestWorkResourceExhaustionEndToEnd_StopsBeforeNextClaim,
-		},
-		{
-			name: "TestWorkUnderSpecifiedRoutingDelegatesToFizeau",
-			fn:   TestWorkUnderSpecifiedRoutingDelegatesToFizeau,
-		},
-	}
-
-	for _, tc := range cases {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			t.Cleanup(func() {
-				if err := ensureNoRealProviderCLIDescendants(os.Getpid()); err != nil {
-					t.Fatalf("provider descendant leak check failed: %v", err)
-				}
-			})
-			tc.fn(t)
-		})
-	}
-}
-
+// TestMain uses this guard to catch provider processes left by the command tests.
 func ensureNoRealProviderCLIDescendants(rootPID int) error {
 	if runtime.GOOS == "windows" {
 		return nil

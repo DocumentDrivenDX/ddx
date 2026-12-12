@@ -52,24 +52,17 @@ intent:
 Authoring and managing work items: `ddx bead create`, metadata, labels,
 spec-id, acceptance criteria, dependency edges.
 
-### work
-
-Draining the queue end-to-end: `ddx work` to pick ready beads, `ddx try` to
-attempt one bead in an isolated worktree, claim → build → verify → close.
-
 ### review
 
 Two concepts under one roof. *Bead review* (`ddx bead review <id>`) grades a
-completed bead against its acceptance criteria. *Comparison review* composes
-multiple `ddx run` invocations to cross-check work, and
+completed bead against its acceptance criteria. *Comparison review* runs
+several independent reviews, and
 *adversarial-review* adds a critic-focused pass when you need stronger
 pressure testing.
 
 ### agents
 
-Dispatching agents via `ddx run`: power bounds (`--min-power` / `--max-power`),
-harness/provider/model passthrough constraints, and persona bindings (`ddx
-persona list/show/bind`).
+Manage the personas supplied to agents with `ddx persona list/show/bind`.
 
 ### status
 
