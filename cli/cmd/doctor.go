@@ -349,9 +349,9 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 
 	// Check 11: Sync failure marker — surfaces aborted 'ddx sync' runs.
 	fmt.Print("✓ Checking Sync Status... ")
-	syncFailurePath := ddxroot.JoinProject(f.WorkingDir, "sync-failure.json")
+	syncFailurePath := ddxroot.JoinLocation(f.WorkingDir, "sync-failure.json")
 	if ws := gitpkg.FindNearestDDxWorkspace(f.WorkingDir); ws != "" {
-		syncFailurePath = ddxroot.JoinProject(ws, "sync-failure.json")
+		syncFailurePath = ddxroot.JoinLocation(ws, "sync-failure.json")
 	}
 	if syncIssue := checkSyncFailure(syncFailurePath); syncIssue != nil {
 		fmt.Println("⚠️  Sync aborted")

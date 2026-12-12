@@ -68,6 +68,13 @@ func ExistingJoinProject(ctx context.Context, projectRoot string, elems ...strin
 	return filepath.Join(parts...), true
 }
 
+// JoinLocation joins elems to Location, so it creates nothing.
+func JoinLocation(projectRoot string, elems ...string) string {
+	return filepath.Join(append([]string{Location(context.Background(), projectRoot)}, elems...)...)
+}
+
+// JoinProject joins elems to Path, so it can create a git repository. Use it only
+// for tracker, run and server state; every other command uses JoinLocation.
 func JoinProject(projectRoot string, elems ...string) string {
 	return JoinProjectContext(context.Background(), projectRoot, elems...)
 }
@@ -228,7 +235,7 @@ func xdgDataHome() string {
 }
 
 func LoadWorktreeRegistry(ctx context.Context, projectRoot string) (WorktreeRegistry, error) {
-	root := Path(ctx, projectRoot)
+	root := Location(ctx, projectRoot)
 	return readWorktreeRegistry(filepath.Join(root, "worktrees.json"))
 }
 

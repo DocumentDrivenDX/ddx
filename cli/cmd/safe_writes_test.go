@@ -465,6 +465,46 @@ func TestPersonaCommands_BackUpWhatTheyReplace(t *testing.T) {
 	}
 }
 
+func TestPersonaEdit_EditorWorksOnACopy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the editor is a shell script")
+	}
+	const old = "---\nname: mine\nroles: [a]\ndescription: d\n---\nold text\n"
+	for name, tt := range map[string]struct{ script, wantErr, wantFile string }{
+		"valid":             {`sed s/old/new/ "$1" > x && cat x > "$1"`, "", strings.Replace(old, "old", "new", 1)},
+		"editor fails":      {`echo half > "$1"; exit 3`, "editor exited with error", old},
+		"not valid":         {`echo "--- broken" > "$1"`, "persona", old},
+		"changed meanwhile": {`echo edited >> "$1"; echo theirs > .ddx/personas/mine.md`, "changed by someone else", "theirs\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolateHome(t)
+			te := NewTestEnvironment(t)
+			te.CreateDefaultConfig()
+			t.Chdir(te.Dir)
+			t.Setenv("TMPDIR", t.TempDir())
+			path := filepath.Join(te.Dir, ".ddx", "personas", "mine.md")
+			writeString(t, path, old)
+			editor := filepath.Join(t.TempDir(), "editor")
+			require.NoError(t, os.WriteFile(editor, []byte("#!/bin/sh\n"+tt.script+"\n"), 0o755))
+			t.Setenv("EDITOR", editor)
+
+			output, err := te.RunCommand("persona", "edit", "mine")
+			assert.Equal(t, tt.wantFile, readString(t, path))
+			copies, globErr := filepath.Glob(filepath.Join(os.TempDir(), "ddx-persona-*.md"))
+			require.NoError(t, globErr)
+			if tt.wantErr == "" {
+				require.NoError(t, err, output)
+				assert.Equal(t, []string{old}, backupsOf(t, path))
+				assert.Empty(t, copies)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+			require.Len(t, copies, 1, "the edit must not be lost")
+			assert.ErrorContains(t, err, copies[0])
+		})
+	}
+}
+
 // TestPersonaNewAndFork_SameNameAtOnce: one run makes the file, the others
 // must see it and stop.
 func TestPersonaNewAndFork_SameNameAtOnce(t *testing.T) {

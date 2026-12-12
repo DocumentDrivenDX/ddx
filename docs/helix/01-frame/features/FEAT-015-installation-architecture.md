@@ -243,8 +243,11 @@ Desired behavior:
    - The exception is the server (`ddx server`): its plugin, document and role binding
      actions do not take the lock. Until the server is removed, do not use them while a
      ddx command runs. `ddx artifact regenerate` does not take it either and goes too
-   - `ddx persona edit` without `--body` opens the file itself in the editor. What the
-     editor saves is not backed up and does not take the lock
+   - `ddx persona edit` without `--body` opens a copy in the editor. The result goes
+     through the writer only when it is valid and the persona has not changed
+     meanwhile. Otherwise the persona stays, and the message names the edited copy
+   - Looking up the state folder of a project creates nothing. Tracker, run and server
+     commands still create a git repository there until they are removed
    - `ddx persona load` stops with an error when `CLAUDE.md` is a link
    - Refuses a backup folder or lock inside `.git` or inside a folder that the
      command writes to, also in `--check`. The home folder itself can therefore not

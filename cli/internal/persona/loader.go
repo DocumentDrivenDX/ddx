@@ -75,7 +75,7 @@ func resolveProjectPersonasDir(workingDir string) string {
 	if workingDir == "" {
 		return ""
 	}
-	return ddxroot.JoinProject(workingDir, "personas")
+	return ddxroot.JoinLocation(workingDir, "personas")
 }
 
 // LoadPersona loads a persona by name. Project-local personas override

@@ -1,6 +1,7 @@
 package persona
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -87,6 +88,16 @@ func (w *ProjectPersonaWriter) Create(name string, body string) (*Persona, error
 // persona exists only as a library persona, the update is rejected with
 // ErrorReadOnlyLibrary.
 func (w *ProjectPersonaWriter) Update(name string, body string) (*Persona, error) {
+	return w.update(name, nil, body)
+}
+
+// UpdateFrom is Update for an edit that began with the text original. It fails
+// if the persona has changed since.
+func (w *ProjectPersonaWriter) UpdateFrom(name string, original []byte, body string) (*Persona, error) {
+	return w.update(name, &original, body)
+}
+
+func (w *ProjectPersonaWriter) update(name string, original *[]byte, body string) (*Persona, error) {
 	if w.workingDir == "" {
 		return nil, NewPersonaError(ErrorNoProjectContext, "a project working directory is required to update a persona", nil)
 	}
@@ -108,6 +119,13 @@ func (w *ProjectPersonaWriter) Update(name string, body string) (*Persona, error
 		}
 		return nil, NewPersonaError(ErrorPersonaNotFound,
 			fmt.Sprintf("project persona '%s' not found", name), nil)
+	}
+	if original != nil {
+		current, err := os.ReadFile(filePath)
+		if err != nil || !bytes.Equal(current, *original) {
+			return nil, NewPersonaError(ErrorFileOperation,
+				fmt.Sprintf("persona '%s' was changed by someone else during the edit", name), err)
+		}
 	}
 	normalized, err := normalizePersonaBody(name, body)
 	if err != nil {

@@ -33,7 +33,7 @@ func GlobalPluginDir(name string) string {
 // For baked-in, path is empty — callers should use defaultplugin.FS().
 // Any other unresolved name returns a non-nil error.
 func ResolvePlugin(ctx context.Context, projectRoot, name string) (path string, layer string, err error) {
-	projectPluginPath := filepath.Join(ddxroot.Path(ctx, projectRoot), "plugins", name)
+	projectPluginPath := filepath.Join(ddxroot.Location(ctx, projectRoot), "plugins", name)
 	if info, statErr := os.Stat(projectPluginPath); statErr == nil && info.IsDir() {
 		return projectPluginPath, "project", nil
 	}

@@ -224,7 +224,7 @@ folders and is checked by a file list and a build.
 ### H. The rest
 
 - **Files:** `config`, `ddxroot` (no repositories or worktree list in the user's data
-  folder), `doctor`, `evidence` (one constant moves to `docgraph`), unused parts of
+  folder: after G nothing calls `Path` and `JoinProject`, which create them), `doctor`, `evidence` (one constant moves to `docgraph`), unused parts of
   `internal/git`; hooks and scripts that guard deleted code; README, website,
   library skills and prompts.
 - **Keep:** `internal/git/exec.go`, the repository lookup, and the `merge-policy` hook.

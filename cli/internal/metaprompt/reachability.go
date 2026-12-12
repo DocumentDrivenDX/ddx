@@ -32,7 +32,7 @@ func keepMetaPromptReachability() {
 		return
 	}
 	defer os.RemoveAll(tempRoot)
-	libraryPath := ddxroot.JoinProject(tempRoot, "plugins", "ddx")
+	libraryPath := ddxroot.JoinLocation(tempRoot, "plugins", "ddx")
 
 	injector := NewMetaPromptInjectorWithPaths("CLAUDE.md", libraryPath, tempRoot)
 	_ = injector.removeMetaPromptSection("# CLAUDE.md")
