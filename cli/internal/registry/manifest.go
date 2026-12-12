@@ -25,14 +25,15 @@ func (i ValidationIssue) Error() string {
 }
 
 type packageManifestRaw struct {
-	Name        string         `yaml:"name"`
-	Version     string         `yaml:"version"`
-	Description string         `yaml:"description"`
-	Type        string         `yaml:"type"`
-	Source      string         `yaml:"source"`
-	APIVersion  any            `yaml:"api_version"`
-	Install     PackageInstall `yaml:"install"`
-	Keywords    []string       `yaml:"keywords"`
+	Name        string              `yaml:"name"`
+	Version     string              `yaml:"version"`
+	Description string              `yaml:"description"`
+	Type        string              `yaml:"type"`
+	Source      string              `yaml:"source"`
+	APIVersion  any                 `yaml:"api_version"`
+	Install     PackageInstall      `yaml:"install"`
+	Keywords    []string            `yaml:"keywords"`
+	Doctor      PackageDoctorConfig `yaml:"doctor"`
 }
 
 // knownManifestKeys is the set of top-level keys consumed by the current
@@ -48,6 +49,7 @@ var knownManifestKeys = map[string]struct{}{
 	"api_version": {},
 	"install":     {},
 	"keywords":    {},
+	"doctor":      {},
 }
 
 // LoadPackageManifest reads and validates package.yaml from root.
@@ -57,7 +59,12 @@ func LoadPackageManifest(root string) (*Package, []ValidationIssue, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	return ParsePackageManifest(manifestPath, data)
+}
 
+// ParsePackageManifest validates package.yaml contents from data.
+// manifestPath is used only in error messages.
+func ParsePackageManifest(manifestPath string, data []byte) (*Package, []ValidationIssue, error) {
 	var raw packageManifestRaw
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		issue := ValidationIssue{
@@ -191,6 +198,7 @@ func validatePackageManifest(path string, raw packageManifestRaw) (*Package, []V
 		APIVersion:  apiVersion,
 		Install:     raw.Install,
 		Keywords:    append([]string(nil), raw.Keywords...),
+		Doctor:      raw.Doctor,
 	}
 	return pkg, issues
 }

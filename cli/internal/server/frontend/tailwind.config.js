@@ -23,7 +23,9 @@ const semanticColors = {
 	'fg-ink': colors.text,
 	'fg-muted': '#6B6558',
 	'dark-fg-ink': '#EDE6D6',
-	'dark-fg-muted': '#8E8674',
+	// #8E8674 is 4.32:1 on dark-bg-surface and 3.94:1 on dark-bg-elevated.
+	// #A39A86 stays muted and clears WCAG AA 4.5:1 on both surfaces.
+	'dark-fg-muted': '#A39A86',
 
 
 	'border-line': '#E4DDD0',

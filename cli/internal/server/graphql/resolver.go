@@ -197,11 +197,6 @@ func notInActiveProduct(name string) error {
 // BeadsStatus is the resolver for the beadsStatus field.
 // Implemented in resolver_beads.go.
 
-// BeadDepTree is the resolver for the beadDepTree field.
-func (r *queryResolver) BeadDepTree(ctx context.Context, beadID string) (string, error) {
-	return "", notInActiveProduct("beadDepTree")
-}
-
 // Bead is the resolver for the bead field.
 func (r *queryResolver) Bead(ctx context.Context, id string) (*Bead, error) {
 	snap, ok := r.State.GetBeadSnapshot(id)
@@ -260,36 +255,6 @@ func (r *queryResolver) Doc(ctx context.Context, id string) (*Document, error) {
 // Search is the resolver for the search field.
 func (r *queryResolver) Search(ctx context.Context, query string, first *int, after *string, last *int, before *string) (*SearchResultConnection, error) {
 	return nil, notInActiveProduct("search")
-}
-
-// Health is the resolver for the health field.
-func (r *queryResolver) Health(ctx context.Context) (*HealthStatus, error) {
-	return nil, notInActiveProduct("health")
-}
-
-// Ready is the resolver for the ready field.
-func (r *queryResolver) Ready(ctx context.Context) (*ReadyStatus, error) {
-	return nil, notInActiveProduct("ready")
-}
-
-// MetricsSummary is the resolver for the metricsSummary field.
-func (r *queryResolver) MetricsSummary(ctx context.Context, since *string) (*AggregateSummary, error) {
-	return nil, notInActiveProduct("metricsSummary")
-}
-
-// MetricsCost is the resolver for the metricsCost field.
-func (r *queryResolver) MetricsCost(ctx context.Context, since *string, bead *string, feature *string) (*CostReport, error) {
-	return nil, notInActiveProduct("metricsCost")
-}
-
-// MetricsCycleTime is the resolver for the metricsCycleTime field.
-func (r *queryResolver) MetricsCycleTime(ctx context.Context, since *string) (*CycleTimeReport, error) {
-	return nil, notInActiveProduct("metricsCycleTime")
-}
-
-// MetricsRework is the resolver for the metricsRework field.
-func (r *queryResolver) MetricsRework(ctx context.Context, since *string) (*ReworkReport, error) {
-	return nil, notInActiveProduct("metricsRework")
 }
 
 // ProviderStatuses is the resolver for the providerStatuses field.

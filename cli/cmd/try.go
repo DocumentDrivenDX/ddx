@@ -483,7 +483,7 @@ func (f *CommandFactory) runTry(cmd *cobra.Command, args []string) error {
 		})
 	}
 	finalizeDurableAudit, flushDurableAudit := f.buildAttemptAuditFinalizers(projectRoot, store)
-	result, runErr := worker.Run(cmd.Context(), rcfg, agent.ExecuteBeadLoopRuntime{
+	loopRuntime := agent.ExecuteBeadLoopRuntime{
 		Mode:                    executeloop.ModeOnce,
 		IgnoreCooldown:          forceClaim,
 		CooldownOverrideReason:  forceReason,
@@ -509,7 +509,9 @@ func (f *CommandFactory) runTry(cmd *cobra.Command, args []string) error {
 		FinalizeDurableAudit:   finalizeDurableAudit,
 		FlushDurableAudit:      flushDurableAudit,
 		NoReview:               noReview,
-	})
+	}
+	applyAttemptWallClockToLoopRuntime(&loopRuntime, attemptWallClock, cmd.Flags().Changed("attempt-wall-clock"))
+	result, runErr := worker.Run(cmd.Context(), rcfg, loopRuntime)
 	if runErr != nil {
 		if (errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded)) && result != nil && len(result.Results) > 0 {
 			writeTryResult(cmd.OutOrStdout(), result.Results[0])

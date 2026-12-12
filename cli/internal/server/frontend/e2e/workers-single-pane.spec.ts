@@ -254,8 +254,10 @@ test('opens worker detail with current bead and captured output', async ({ page 
 	// Captured output from workerLog.stdout must appear.
 	await expect(page.getByText('Booting agent harness...')).toBeVisible();
 
-	// Stop action must be available for a running worker.
-	await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+	// Stop action must be available for a running worker. The list also renders
+	// Stop on each active row, so scope this to the detail panel.
+	const detailPanel = page.locator('div.fixed.top-0.right-0.max-w-2xl');
+	await expect(detailPanel.getByRole('button', { name: 'Stop' })).toBeVisible();
 });
 
 // TC-016 federation row — federation scope listing shows hub and spoke workers.
@@ -292,11 +294,12 @@ test('shows hub and spoke workers in federation scope', async ({ page }) => {
 				})
 			});
 		} else if (body.query.includes('Workers') && !body.query.includes('WorkerDetail')) {
+			// Node-wide workers, including federation scope, read the `workers` connection.
 			await route.fulfill({
 				status: 200,
 				contentType: 'application/json',
 				body: JSON.stringify({
-					data: makeFederationWorkersResponse([HUB_WORKER, SPOKE_WORKER])
+					data: makeWorkersResponse([HUB_WORKER, SPOKE_WORKER])
 				})
 			});
 		} else {

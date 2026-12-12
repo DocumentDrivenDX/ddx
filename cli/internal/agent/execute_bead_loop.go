@@ -147,8 +147,7 @@ type ExecuteBeadLoopRuntime struct {
 	// instead of spinning immediately.
 	ProjectRootDirtyCheck func(projectRoot string) []string
 	// ServerHealthProbe, when non-nil, is used while the worker is in
-	// server-unavailable backoff. Healthy should return true only after /api/health
-	// succeeds and the lightweight smoke path is confirmed usable again.
+	// server-unavailable backoff. An HTTP 200 from /api/health clears backoff.
 	ServerHealthProbe func(ctx context.Context) (bool, error)
 	// TrackerSyncEnabled controls claim-boundary git sync. When enabled the
 	// worker fetches and merges origin/main before selecting a candidate, then

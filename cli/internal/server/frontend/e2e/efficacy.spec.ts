@@ -114,7 +114,6 @@ const TEN_K_SESSION_FIXTURE_ROWS = TEN_K_SESSION_FIXTURE_GROUPS.map((g, i) => ({
 async function mockEfficacy(
 	page: import('@playwright/test').Page,
 	opts: {
-		compareFn?: (req: Record<string, unknown>) => Record<string, unknown>;
 		rows?: typeof EFFICACY_ROWS;
 	} = {}
 ) {
@@ -146,18 +145,6 @@ async function mockEfficacy(
 				status: 200,
 				contentType: 'application/json',
 				body: JSON.stringify({ data: { efficacyAttempts: ATTEMPTS_DETAIL } })
-			});
-		} else if (
-			body.query.includes('ComparisonDispatch') ||
-			body.query.includes('comparisonDispatch')
-		) {
-			const result = opts.compareFn
-				? opts.compareFn(body.variables ?? {})
-				: { id: 'cmp-001', state: 'queued' };
-			await route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({ data: { comparisonDispatch: result } })
 			});
 		} else if (body.query.includes('Comparisons')) {
 			await route.fulfill({

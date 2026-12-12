@@ -439,13 +439,13 @@
 >
 	<!-- Header -->
 	<div
-		class="flex shrink-0 items-center justify-between border-b border-border-line px-6 py-4 dark:border-dark-border-line"
+		class="bead-detail-header grid shrink-0 items-start gap-3 border-b border-border-line px-6 py-4 dark:border-dark-border-line"
 	>
 		<div class="flex min-w-0 items-center gap-3">
 			<span
 				title={bead.id}
 				data-testid="bead-detail-id"
-				class="min-w-0 truncate font-mono-code text-body-sm text-fg-muted dark:text-dark-fg-muted"
+				class="bead-detail-id min-w-0 truncate font-mono-code text-body-sm text-fg-muted dark:text-dark-fg-muted"
 				>{bead.id}</span
 			>
 			<button
@@ -463,10 +463,10 @@
 			</button>
 			<span data-testid="bead-status-badge" class="shrink-0 font-medium {statusClass(bead.status)}">{bead.status}</span>
 			{#if bead.owner}
-				<span class="shrink-0 truncate text-body-sm text-fg-muted dark:text-dark-fg-muted">@ {bead.owner}</span>
+				<span class="min-w-0 truncate text-body-sm text-fg-muted dark:text-dark-fg-muted">@ {bead.owner}</span>
 			{/if}
 		</div>
-		<div class="ml-3 flex flex-wrap items-center justify-end gap-2">
+		<div class="flex min-w-0 flex-wrap items-center justify-end gap-2">
 			{#if !editing}
 				{#if bead.status === 'open' || bead.status === 'blocked'}
 					<button
@@ -831,3 +831,19 @@
 		{/if}
 	</TypedConfirmDialog>
 </div>
+
+<style>
+	.bead-detail-header {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.bead-detail-id {
+		max-inline-size: 8rem;
+	}
+
+	@media (min-width: 40rem) {
+		.bead-detail-header {
+			grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+		}
+	}
+</style>

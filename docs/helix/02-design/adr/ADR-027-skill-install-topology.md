@@ -71,10 +71,12 @@ Unmanaged legacy home-directory skill installs (those not created by DDx's
 
 ## Consequences
 
-- `ddx doctor` can report the project install and the global fallback as
-  distinct states.
-- Operators can distinguish `ok`, `missing`, and
-  `lazy-resolves-to-global` for the project layer.
+- `ddx doctor` checks declared marketplace plugin availability using
+  skill directories and plugin metadata paths. It reads the project,
+  global, and embedded package manifests in that order for requirements.
+- If the first readable manifest declares no requirements, the
+  marketplace check is silent. If no package manifest can be read,
+  doctor reports that it is checking a default list.
 - The docs can point agents and operators to the same project-local surfaces
   instead of describing competing home-directory and project-directory
   locations.

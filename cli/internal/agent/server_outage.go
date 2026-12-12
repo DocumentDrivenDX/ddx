@@ -9,8 +9,7 @@ import (
 
 // ServerHealthProbe reports whether the worker's server sidecar is healthy
 // enough to resume queue draining. Production callers should return true only
-// after the server's /api/health endpoint is healthy and the lightweight smoke
-// path succeeds again.
+// after the server's /api/health endpoint returns HTTP 200.
 type ServerHealthProbe interface {
 	Healthy(ctx context.Context) (bool, error)
 }

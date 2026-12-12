@@ -136,8 +136,8 @@ test('TC-012: status filter chips are rendered and toggle active state', async (
 	await page.goto(BASE_URL);
 
 	// All four status chips should be visible
-	const openChip = page.getByRole('button', { name: 'open' });
-	const inProgressChip = page.getByRole('button', { name: 'in-progress' });
+	const openChip = page.getByRole('checkbox', { name: 'Filter status open' });
+	const inProgressChip = page.getByRole('checkbox', { name: 'Filter status in-progress' });
 	await expect(openChip).toBeVisible();
 	await expect(inProgressChip).toBeVisible();
 
@@ -497,7 +497,7 @@ test('US-082g.b: status filter chip narrows list and updates URL', async ({ page
 	});
 
 	await page.goto(BASE_URL);
-	const blockedChip = page.getByRole('button', { name: /blocked/i });
+	const blockedChip = page.getByRole('checkbox', { name: 'Filter status blocked' });
 	await expect(blockedChip).toBeVisible();
 	await blockedChip.click();
 
@@ -541,9 +541,9 @@ test('US-082g.c: multi-filter URL is bookmarkable', async ({ page }) => {
 	// Open with filters already in URL — page MUST render matching beads on load.
 	await page.goto(`${BASE_URL}?status=open&priority=0`);
 
-	const statusChip = page.getByRole('button', { name: /open/i }).first();
+	const statusChip = page.getByRole('checkbox', { name: 'Filter status open' });
 	const priorityChip = page.getByRole('button', { name: /p0/i }).first();
-	await expect(statusChip).toHaveAttribute('aria-pressed', 'true');
+	await expect(statusChip).toHaveAttribute('aria-checked', 'true');
 	await expect(priorityChip).toHaveAttribute('aria-pressed', 'true');
 
 	await expect(page.getByText('Urgent thing')).toBeVisible();
@@ -981,7 +981,7 @@ test('US-082h.a: proposed filter chip sends in_progress wire value and only prop
 	await page.waitForSelector('[data-testid="bead-row"]');
 
 	// Click the proposed chip
-	const proposedChip = page.getByRole('button', { name: 'proposed' });
+	const proposedChip = page.getByRole('checkbox', { name: 'Filter status proposed' });
 	await expect(proposedChip).toBeVisible();
 	await proposedChip.click();
 
@@ -1021,7 +1021,7 @@ test('US-082h.b: cancelled filter chip sends cancelled wire value and only cance
 	await page.goto(BASE_URL);
 	await page.waitForSelector('[data-testid="bead-row"]');
 
-	const cancelledChip = page.getByRole('button', { name: 'cancelled' });
+	const cancelledChip = page.getByRole('checkbox', { name: 'Filter status cancelled' });
 	await expect(cancelledChip).toBeVisible();
 	await cancelledChip.click();
 

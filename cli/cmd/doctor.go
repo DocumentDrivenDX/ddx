@@ -326,13 +326,15 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Check 10: Skill Install Topology
-	fmt.Print("✓ Checking Skill Install Topology... ")
+	// Check 10: Plugin Marketplace Skills
 	projectRoot := resolveProjectRoot("", f.WorkingDir)
 	if projectRoot == "" {
 		projectRoot = f.WorkingDir
 	}
-	reportSkillInstallTopology(projectRoot)
+	out := cmd.OutOrStdout()
+	marketplaceConfig := loadMarketplaceRequirements(out, projectRoot, loadBakedInDDxPackageManifest)
+	marketplaceIssues := checkPluginMarketplaceSkills(out, projectRoot, marketplaceConfig)
+	issues = append(issues, marketplaceIssues...)
 
 	// Check 11: Installed Package Launchers
 	checkInstalledLaunchers(verbose)
@@ -482,42 +484,6 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
-}
-
-// reportSkillInstallTopology prints the global and project install layers for
-// the default ddx package so operators can see whether the project copy exists
-// or is falling through to the global layer.
-func reportSkillInstallTopology(projectRoot string) {
-	ctx := context.Background()
-
-	globalPath := filepath.Join(ddxroot.GlobalDir(), "plugins", "ddx")
-	globalStatus := "missing"
-	if info, err := os.Stat(globalPath); err == nil && info.IsDir() {
-		globalStatus = "ok"
-	}
-
-	projectPath := filepath.Join(projectRoot, ddxroot.DirName, "plugins", "ddx")
-	projectStatus := "missing"
-	if existingRoot, ok := ddxroot.ExistingPath(ctx, projectRoot); ok {
-		projectPath = filepath.Join(existingRoot, "plugins", "ddx")
-		if _, layer, err := registry.ResolvePlugin(ctx, projectRoot, "ddx"); err == nil {
-			switch layer {
-			case "project":
-				projectStatus = "ok"
-			case "global":
-				projectStatus = "lazy-resolves-to-global"
-			case "baked-in":
-				projectStatus = "missing"
-			}
-		} else if globalStatus == "ok" {
-			projectStatus = "lazy-resolves-to-global"
-		}
-	} else if globalStatus == "ok" {
-		projectStatus = "lazy-resolves-to-global"
-	}
-
-	fmt.Printf("   Global Install (%s) — %s\n", globalPath, globalStatus)
-	fmt.Printf("   Project Install (%s) — %s\n", projectPath, projectStatus)
 }
 
 // legacySkillSymlinkDirs returns the relative names of project-local skill

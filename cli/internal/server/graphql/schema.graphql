@@ -2342,12 +2342,6 @@ type Query {
   """Return aggregate bead counts by status (maps to GET /api/beads/status)"""
   beadsStatus: BeadStatusCounts!
 
-  """Return the dependency tree for a bead as a formatted string (maps to GET /api/beads/dep/tree/{id})"""
-  beadDepTree(
-    """Bead ID to compute the dependency tree for"""
-    beadID: ID!
-  ): String!
-
   """Fetch a single bead by ID (maps to GET /api/beads/{id})"""
   bead(
     """Bead identifier"""
@@ -2801,16 +2795,6 @@ type Query {
   ): RunBundleFileContent
 
   # ==========================================
-  # Health Queries
-  # ==========================================
-
-  """Return server health status (maps to GET /api/health)"""
-  health: HealthStatus!
-
-  """Return per-subsystem readiness checks (maps to GET /api/ready)"""
-  ready: ReadyStatus!
-
-  # ==========================================
   # Coordinator Queries
   # ==========================================
 
@@ -2826,38 +2810,6 @@ type Query {
     """Absolute project root path (matches CoordinatorMetricsEntry.projectRoot)"""
     projectRoot: String!
   ): CoordinatorMetrics
-
-  # ==========================================
-  # Metrics Queries
-  # ==========================================
-
-  """Return aggregate process metrics summary (maps to GET /api/metrics/summary)"""
-  metricsSummary(
-    """ISO-8601 cutoff; only include data after this time"""
-    since: String
-  ): AggregateSummary!
-
-  """Return bead and feature cost attribution (maps to GET /api/metrics/cost)"""
-  metricsCost(
-    """ISO-8601 cutoff"""
-    since: String,
-    """Filter to a specific bead"""
-    bead: String,
-    """Filter to a specific feature"""
-    feature: String
-  ): CostReport!
-
-  """Return lifecycle timing data (maps to GET /api/metrics/cycle-time)"""
-  metricsCycleTime(
-    """ISO-8601 cutoff"""
-    since: String
-  ): CycleTimeReport!
-
-  """Return reopen and post-close churn data (maps to GET /api/metrics/rework)"""
-  metricsRework(
-    """ISO-8601 cutoff"""
-    since: String
-  ): ReworkReport!
 
   """List Fizeau API providers with live connectivity status."""
   providerStatuses: [ProviderStatus!]!
@@ -3224,7 +3176,7 @@ type Mutation {
 
   """Dispatch a project worker action."""
   workerDispatch(
-    """Worker kind: work, realign-specs, or run-checks"""
+    """Worker kind: work"""
     kind: String!,
     """Project identifier"""
     projectId: String!,
@@ -3247,12 +3199,6 @@ type Mutation {
     """Install scope"""
     scope: String!
   ): PluginDispatchResult!
-
-  """Dispatch a model comparison."""
-  comparisonDispatch(
-    """Comparison arms"""
-    arms: [ComparisonArmInput!]!
-  ): ComparisonDispatchResult!
 
   """Bind a role to a persona for a project."""
   personaBind(
@@ -3309,12 +3255,6 @@ type Mutation {
     """Provider kind (ENDPOINT or HARNESS)."""
     kind: ProviderKind!
   ): ProviderModelsResult!
-
-  """Regenerate an artifact by dispatching a server-side worker using the artifact's recorded generator metadata. Returns a typed error if the artifact has no generator metadata."""
-  artifactRegenerate(
-    """Artifact ID to regenerate"""
-    artifactId: ID!
-  ): ArtifactRegenerateResult!
 
   """Submit an operator prompt as a proposed bead. Requires a valid CSRF token via the X-CSRF-Token request header (HTTP transport), and an idempotency key that dedupes repeated submissions within a 24-hour window. The resulting bead is in the proposed status (not auto-queued for execution); audit captures the originating identity (localhost user OR ts-net WhoIs)."""
   operatorPromptSubmit(input: OperatorPromptSubmitInput!): OperatorPromptSubmitResult!

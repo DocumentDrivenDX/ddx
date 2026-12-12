@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
+	"github.com/DocumentDrivenDX/ddx/internal/testutils/testprocess"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,6 +23,10 @@ import (
 // test subprocesses don't inherit lefthook's GIT_DIR/GIT_WORK_TREE and leak
 // into the parent repo's config.
 func TestMain(m *testing.M) {
+	if err := testprocess.PreserveGoCache(); err != nil {
+		fmt.Fprintln(os.Stderr, "TestMain:", err)
+		os.Exit(1)
+	}
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "GIT_") {
 			if idx := strings.IndexByte(kv, '='); idx >= 0 {
@@ -29,15 +34,27 @@ func TestMain(m *testing.M) {
 			}
 		}
 	}
-	if homeDir, err := os.MkdirTemp("", "ddx-bead-home-*"); err == nil {
-		_ = os.Setenv("HOME", homeDir)
-		defer os.RemoveAll(homeDir)
+	root, err := os.MkdirTemp("", "ddx-bead-home-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "TestMain: create isolated bead root:", err)
+		os.Exit(1)
 	}
-	if xdgDir, err := os.MkdirTemp("", "ddx-bead-xdg-*"); err == nil {
-		_ = os.Setenv("XDG_DATA_HOME", xdgDir)
-		defer os.RemoveAll(xdgDir)
-	}
-	os.Exit(m.Run())
+	os.Exit(testprocess.Run(func() int {
+		for key, dir := range map[string]string{
+			"HOME":          filepath.Join(root, "home"),
+			"XDG_DATA_HOME": filepath.Join(root, "xdg"),
+		} {
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				fmt.Fprintln(os.Stderr, "TestMain: create isolated bead state:", err)
+				return 1
+			}
+			if err := os.Setenv(key, dir); err != nil {
+				fmt.Fprintln(os.Stderr, "TestMain: set isolated bead state:", err)
+				return 1
+			}
+		}
+		return m.Run()
+	}, func() error { return os.RemoveAll(root) }))
 }
 
 func newTestStore(t *testing.T) *Store {

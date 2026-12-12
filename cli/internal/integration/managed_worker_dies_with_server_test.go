@@ -677,13 +677,15 @@ func startProviderSignalTripwire(t *testing.T, name, signalLog string) int {
 	script := `#!/bin/sh
 log="$1"
 name="$2"
-printf 'ready name=%s pid=%s\n' "$name" "$$" >>"$log"
 sleep 600 &
 sleep_pid=$!
 trap 'printf "SIGTERM name=%s pid=%s\n" "$name" "$$" >>"$log"; kill "$sleep_pid" 2>/dev/null; wait "$sleep_pid" 2>/dev/null; exit 97' TERM
 trap 'printf "SIGINT name=%s pid=%s\n" "$name" "$$" >>"$log"; kill "$sleep_pid" 2>/dev/null; wait "$sleep_pid" 2>/dev/null; exit 97' INT
 trap 'printf "SIGHUP name=%s pid=%s\n" "$name" "$$" >>"$log"; kill "$sleep_pid" 2>/dev/null; wait "$sleep_pid" 2>/dev/null; exit 97' HUP
 trap 'printf "SIGQUIT name=%s pid=%s\n" "$name" "$$" >>"$log"; kill "$sleep_pid" 2>/dev/null; wait "$sleep_pid" 2>/dev/null; exit 97' QUIT
+# Print ready only after every trap is installed, so a signal sent on seeing
+# "ready" cannot arrive before the trap exists.
+printf 'ready name=%s pid=%s\n' "$name" "$$" >>"$log"
 wait "$sleep_pid"
 `
 	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
@@ -700,7 +702,7 @@ wait "$sleep_pid"
 	// Detach Wait so the test process does not keep a zombie; we track by PID.
 	go func() { _ = cmd.Wait() }()
 
-	// Wait until ready line lands so traps are installed.
+	// Wait until ready line lands; the script prints it only after traps are installed.
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		raw, err := os.ReadFile(signalLog)

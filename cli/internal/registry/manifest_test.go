@@ -133,6 +133,56 @@ future_flag: true
 
 }
 
+func TestLoadPackageManifestDoctorMarketplaceRequirements(t *testing.T) {
+	dir := t.TempDir()
+	manifest := `name: ddx
+version: 1.0.0
+description: Default library with doctor marketplace requirements
+type: plugin
+source: https://example.com/ddx
+api_version: 1
+doctor:
+  required_marketplace_plugins:
+    - marketplace: DocumentDrivenDX/ddx-library
+      plugin: ddx
+      install: npx claude-plugins install @DocumentDrivenDX/ddx-library/ddx
+      skills:
+        - .claude/skills/ddx
+        - .agents/skills/ddx
+    - marketplace: DocumentDrivenDX/helix
+      plugin: helix
+      install: npx claude-plugins install @DocumentDrivenDX/helix/helix
+      skills:
+        - .claude/skills/helix
+    - marketplace: DocumentDrivenDX/easel-skills
+      plugin: easel-skills
+      install: npx claude-plugins install @DocumentDrivenDX/easel-skills/easel-skills
+      paths:
+        - .claude/plugins/easel-skills/.claude-plugin/plugin.json
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "package.yaml"), []byte(manifest), 0o644))
+
+	pkg, issues, err := LoadPackageManifest(dir)
+	require.NoError(t, err)
+	require.Empty(t, issues)
+	require.NotNil(t, pkg)
+	require.Len(t, pkg.Doctor.RequiredMarketplacePlugins, 3)
+
+	ddx := pkg.Doctor.RequiredMarketplacePlugins[0]
+	assert.Equal(t, "DocumentDrivenDX/ddx-library", ddx.Marketplace)
+	assert.Equal(t, "ddx", ddx.Plugin)
+	assert.Equal(t, "npx claude-plugins install @DocumentDrivenDX/ddx-library/ddx", ddx.Install)
+	assert.Equal(t, []string{".claude/skills/ddx", ".agents/skills/ddx"}, ddx.Skills)
+
+	helix := pkg.Doctor.RequiredMarketplacePlugins[1]
+	assert.Equal(t, "helix", helix.Plugin)
+	assert.Equal(t, []string{".claude/skills/helix"}, helix.Skills)
+
+	easel := pkg.Doctor.RequiredMarketplacePlugins[2]
+	assert.Equal(t, "easel-skills", easel.Plugin)
+	assert.Equal(t, []string{".claude/plugins/easel-skills/.claude-plugin/plugin.json"}, easel.Paths)
+}
+
 func TestLoadPackageManifestNoUnknownKeysYieldsNilExtra(t *testing.T) {
 	dir := t.TempDir()
 	manifest := `name: plain-plugin

@@ -181,6 +181,7 @@ async function startRealDdxServer(fixtureRoot: string): Promise<RealServer> {
 		cwd: fixtureRoot,
 		env: {
 			...process.env,
+			DDX_PROJECT_ROOT: fixtureRoot,
 			DDX_NODE_NAME: 'graph-e2e-node',
 			XDG_DATA_HOME: path.join(fixtureRoot, '.xdg-data')
 		}

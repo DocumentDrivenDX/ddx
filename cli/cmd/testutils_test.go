@@ -13,6 +13,8 @@ import (
 	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 	gitpkg "github.com/DocumentDrivenDX/ddx/internal/git"
+	"github.com/DocumentDrivenDX/ddx/internal/testutils"
+	"github.com/DocumentDrivenDX/ddx/internal/testutils/testprocess"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
@@ -34,6 +36,11 @@ var (
 // sets GIT_AUTHOR_NAME, GIT_COMMITTER_EMAIL, GIT_CONFIG_PARAMETERS etc. that
 // also leak into test subprocesses and corrupt the shared repo config.
 func TestMain(m *testing.M) {
+	if err := testprocess.PreserveGoCache(); err != nil {
+		fmt.Fprintln(os.Stderr, "TestMain:", err)
+		os.Exit(1)
+	}
+
 	cmdTestOriginalHome = os.Getenv("HOME")
 	cmdTestOriginalXDGCacheHome = os.Getenv("XDG_CACHE_HOME")
 	cmdTestOriginalXDGDataHome = os.Getenv("XDG_DATA_HOME")
@@ -55,8 +62,7 @@ func TestMain(m *testing.M) {
 	_ = os.Setenv("DDX_DISABLE_UPDATE_CHECK", "1")
 	_ = os.Unsetenv("DDX_PROJECT_ROOT")
 	cleanupTemp := isolateCmdTestTempRoot()
-	code := m.Run()
-	cleanupTemp()
+	code := testprocess.Run(m.Run, cleanupTemp)
 	if err := ensureNoRealProviderCLIDescendants(os.Getpid()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		code = 1
@@ -64,10 +70,10 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func isolateCmdTestTempRoot() func() {
+func isolateCmdTestTempRoot() func() error {
 	tempRoot, err := os.MkdirTemp("", "ddx-cmd-tests-*")
 	if err != nil {
-		return func() {}
+		return func() error { return nil }
 	}
 	oldTmpDir, hadTmpDir := os.LookupEnv("TMPDIR")
 	oldTmp, hadTmp := os.LookupEnv("TMP")
@@ -78,9 +84,7 @@ func isolateCmdTestTempRoot() func() {
 	oldClaudeTransport, hadClaudeTransport := os.LookupEnv("FIZEAU_CLAUDE_TRANSPORT")
 	binDir, cacheDir, err := prepareCmdHermeticRoot(tempRoot)
 	if err != nil {
-		return func() {
-			_ = os.RemoveAll(tempRoot)
-		}
+		return func() error { return os.RemoveAll(tempRoot) }
 	}
 	homeDir := filepath.Join(tempRoot, "home")
 	_ = os.MkdirAll(homeDir, 0o755)
@@ -92,7 +96,7 @@ func isolateCmdTestTempRoot() func() {
 	_ = os.Setenv("FIZEAU_CACHE_DIR", filepath.Join(cacheDir, "fizeau"))
 	_ = os.Setenv("FIZEAU_CLAUDE_TRANSPORT", "subprocess")
 	_ = os.Setenv("PATH", binDir+string(os.PathListSeparator)+cmdTestOriginalPath)
-	return func() {
+	return func() error {
 		if hadTmpDir {
 			_ = os.Setenv("TMPDIR", oldTmpDir)
 		} else {
@@ -138,7 +142,7 @@ func isolateCmdTestTempRoot() func() {
 		} else {
 			_ = os.Unsetenv("PATH")
 		}
-		_ = os.RemoveAll(tempRoot)
+		return os.RemoveAll(tempRoot)
 	}
 }
 
@@ -764,4 +768,8 @@ func executeCommand(root *cobra.Command, args ...string) (output string, err err
 
 	err = root.Execute()
 	return buf.String(), err
+}
+
+func TestIsolatedTestHomeKeepsGoCache(t *testing.T) {
+	testutils.AssertIsolatedGoCache(t)
 }

@@ -772,7 +772,6 @@ type ComplexityRoot struct {
 	}
 
 	Mutation struct {
-		ArtifactRegenerate    func(childComplexity int, artifactID string) int
 		BeadApprove           func(childComplexity int, id string, note string) int
 		BeadBlock             func(childComplexity int, id string, externalBlockerReason string) int
 		BeadCancel            func(childComplexity int, id string, reason string) int
@@ -782,7 +781,6 @@ type ComplexityRoot struct {
 		BeadReopen            func(childComplexity int, id string) int
 		BeadUnclaim           func(childComplexity int, id string) int
 		BeadUpdate            func(childComplexity int, id string, input BeadUpdateInput) int
-		ComparisonDispatch    func(childComplexity int, arms []*ComparisonArmInput) int
 		DocumentWrite         func(childComplexity int, path string, content string) int
 		OperatorPromptApprove func(childComplexity int, id string) int
 		OperatorPromptCancel  func(childComplexity int, id string) int
@@ -1033,7 +1031,6 @@ type ComplexityRoot struct {
 		Artifact                    func(childComplexity int, projectID string, id string) int
 		Artifacts                   func(childComplexity int, projectID string, first *int, after *string, last *int, before *string, mediaType *string, search *string, sort *ArtifactSort, staleness *string, phase *string, prefix []string) int
 		Bead                        func(childComplexity int, id string) int
-		BeadDepTree                 func(childComplexity int, beadID string) int
 		Beads                       func(childComplexity int, first *int, after *string, last *int, before *string, status *string, label *string, projectID *string) int
 		BeadsBlocked                func(childComplexity int, first *int, after *string, last *int, before *string) int
 		BeadsByProject              func(childComplexity int, projectID string, first *int, after *string, last *int, before *string, status *string, label *string, search *string) int
@@ -1071,11 +1068,6 @@ type ComplexityRoot struct {
 		FederatedRuns               func(childComplexity int, layer *RunLayer, projectID *string) int
 		FederationNodes             func(childComplexity int) int
 		HarnessStatuses             func(childComplexity int) int
-		Health                      func(childComplexity int) int
-		MetricsCost                 func(childComplexity int, since *string, bead *string, feature *string) int
-		MetricsCycleTime            func(childComplexity int, since *string) int
-		MetricsRework               func(childComplexity int, since *string) int
-		MetricsSummary              func(childComplexity int, since *string) int
 		Node                        func(childComplexity int, id string) int
 		NodeInfo                    func(childComplexity int) int
 		PaletteSearch               func(childComplexity int, query string) int
@@ -1091,7 +1083,6 @@ type ComplexityRoot struct {
 		ProviderTrend               func(childComplexity int, name string, windowDays int) int
 		QueueAndWorkersSummary      func(childComplexity int, projectID string) int
 		QueueSummary                func(childComplexity int, projectID string) int
-		Ready                       func(childComplexity int) int
 		ReportedWorkers             func(childComplexity int) int
 		Run                         func(childComplexity int, id string) int
 		RunBundleFile               func(childComplexity int, id string, path string) int
@@ -1481,14 +1472,12 @@ type MutationResolver interface {
 	StartWorker(ctx context.Context, input StartWorkerInput) (*WorkerDispatchResult, error)
 	StopWorker(ctx context.Context, id string) (*WorkerLifecycleResult, error)
 	PluginDispatch(ctx context.Context, name string, action string, scope string) (*PluginDispatchResult, error)
-	ComparisonDispatch(ctx context.Context, arms []*ComparisonArmInput) (*ComparisonDispatchResult, error)
 	PersonaBind(ctx context.Context, role string, persona string, projectID string) (*PersonaBindResult, error)
 	PersonaCreate(ctx context.Context, name string, body string, projectID string) (*Persona, error)
 	PersonaUpdate(ctx context.Context, name string, body string, projectID string) (*Persona, error)
 	PersonaDelete(ctx context.Context, name string, projectID string) (*PersonaDeleteResult, error)
 	PersonaFork(ctx context.Context, libraryName string, newName *string, projectID string) (*Persona, error)
 	RefreshProviderModels(ctx context.Context, name string, kind ProviderKind) (*ProviderModelsResult, error)
-	ArtifactRegenerate(ctx context.Context, artifactID string) (*ArtifactRegenerateResult, error)
 	OperatorPromptSubmit(ctx context.Context, input OperatorPromptSubmitInput) (*OperatorPromptSubmitResult, error)
 	OperatorPromptApprove(ctx context.Context, id string) (*OperatorPromptApproveResult, error)
 	OperatorPromptCancel(ctx context.Context, id string) (*OperatorPromptCancelResult, error)
@@ -1507,7 +1496,6 @@ type QueryResolver interface {
 	BeadsBlocked(ctx context.Context, first *int, after *string, last *int, before *string) (*BeadConnection, error)
 	BeadsDependencyWaiting(ctx context.Context, first *int, after *string, last *int, before *string) (*BeadConnection, error)
 	BeadsStatus(ctx context.Context) (*BeadStatusCounts, error)
-	BeadDepTree(ctx context.Context, beadID string) (string, error)
 	Bead(ctx context.Context, id string) (*Bead, error)
 	Documents(ctx context.Context, first *int, after *string, last *int, before *string, typeArg *string) (*DocumentConnection, error)
 	DocumentByPath(ctx context.Context, path string) (*Document, error)
@@ -1550,14 +1538,8 @@ type QueryResolver interface {
 	Run(ctx context.Context, id string) (*Run, error)
 	RunToolCalls(ctx context.Context, id string, first *int, after *string) (*RunToolCallConnection, error)
 	RunBundleFile(ctx context.Context, id string, path string) (*RunBundleFileContent, error)
-	Health(ctx context.Context) (*HealthStatus, error)
-	Ready(ctx context.Context) (*ReadyStatus, error)
 	Coordinators(ctx context.Context) ([]*CoordinatorMetricsEntry, error)
 	CoordinatorMetricsByProject(ctx context.Context, projectRoot string) (*CoordinatorMetrics, error)
-	MetricsSummary(ctx context.Context, since *string) (*AggregateSummary, error)
-	MetricsCost(ctx context.Context, since *string, bead *string, feature *string) (*CostReport, error)
-	MetricsCycleTime(ctx context.Context, since *string) (*CycleTimeReport, error)
-	MetricsRework(ctx context.Context, since *string) (*ReworkReport, error)
 	ProviderStatuses(ctx context.Context) ([]*ProviderStatus, error)
 	HarnessStatuses(ctx context.Context) ([]*ProviderStatus, error)
 	ProviderModels(ctx context.Context, name string, kind ProviderKind) (*ProviderModelsResult, error)
@@ -4666,17 +4648,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.MetricResultSpec.ValuePath(childComplexity), true
 
-	case "Mutation.artifactRegenerate":
-		if e.ComplexityRoot.Mutation.ArtifactRegenerate == nil {
-			break
-		}
-
-		args, err := ec.field_Mutation_artifactRegenerate_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.ComplexityRoot.Mutation.ArtifactRegenerate(childComplexity, args["artifactId"].(string)), true
 	case "Mutation.beadApprove":
 		if e.ComplexityRoot.Mutation.BeadApprove == nil {
 			break
@@ -4776,17 +4747,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.BeadUpdate(childComplexity, args["id"].(string), args["input"].(BeadUpdateInput)), true
-	case "Mutation.comparisonDispatch":
-		if e.ComplexityRoot.Mutation.ComparisonDispatch == nil {
-			break
-		}
-
-		args, err := ec.field_Mutation_comparisonDispatch_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.ComplexityRoot.Mutation.ComparisonDispatch(childComplexity, args["arms"].([]*ComparisonArmInput)), true
 	case "Mutation.documentWrite":
 		if e.ComplexityRoot.Mutation.DocumentWrite == nil {
 			break
@@ -5880,17 +5840,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.Bead(childComplexity, args["id"].(string)), true
-	case "Query.beadDepTree":
-		if e.ComplexityRoot.Query.BeadDepTree == nil {
-			break
-		}
-
-		args, err := ec.field_Query_beadDepTree_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.ComplexityRoot.Query.BeadDepTree(childComplexity, args["beadID"].(string)), true
 	case "Query.beads":
 		if e.ComplexityRoot.Query.Beads == nil {
 			break
@@ -6258,57 +6207,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.HarnessStatuses(childComplexity), true
-	case "Query.health":
-		if e.ComplexityRoot.Query.Health == nil {
-			break
-		}
 
-		return e.ComplexityRoot.Query.Health(childComplexity), true
-
-	case "Query.metricsCost":
-		if e.ComplexityRoot.Query.MetricsCost == nil {
-			break
-		}
-
-		args, err := ec.field_Query_metricsCost_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.ComplexityRoot.Query.MetricsCost(childComplexity, args["since"].(*string), args["bead"].(*string), args["feature"].(*string)), true
-	case "Query.metricsCycleTime":
-		if e.ComplexityRoot.Query.MetricsCycleTime == nil {
-			break
-		}
-
-		args, err := ec.field_Query_metricsCycleTime_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.ComplexityRoot.Query.MetricsCycleTime(childComplexity, args["since"].(*string)), true
-	case "Query.metricsRework":
-		if e.ComplexityRoot.Query.MetricsRework == nil {
-			break
-		}
-
-		args, err := ec.field_Query_metricsRework_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.ComplexityRoot.Query.MetricsRework(childComplexity, args["since"].(*string)), true
-	case "Query.metricsSummary":
-		if e.ComplexityRoot.Query.MetricsSummary == nil {
-			break
-		}
-
-		args, err := ec.field_Query_metricsSummary_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.ComplexityRoot.Query.MetricsSummary(childComplexity, args["since"].(*string)), true
 	case "Query.node":
 		if e.ComplexityRoot.Query.Node == nil {
 			break
@@ -6459,12 +6358,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.QueueSummary(childComplexity, args["projectId"].(string)), true
-	case "Query.ready":
-		if e.ComplexityRoot.Query.Ready == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Query.Ready(childComplexity), true
 	case "Query.reportedWorkers":
 		if e.ComplexityRoot.Query.ReportedWorkers == nil {
 			break
@@ -8207,17 +8100,6 @@ var parsedSchema = gqlparser.MustLoadSchema(sources...)
 
 // region    ***************************** args.gotpl *****************************
 
-func (ec *executionContext) field_Mutation_artifactRegenerate_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "artifactId", ec.unmarshalNID2string)
-	if err != nil {
-		return nil, err
-	}
-	args["artifactId"] = arg0
-	return args, nil
-}
-
 func (ec *executionContext) field_Mutation_beadApprove_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -8344,17 +8226,6 @@ func (ec *executionContext) field_Mutation_beadUpdate_args(ctx context.Context, 
 		return nil, err
 	}
 	args["input"] = arg1
-	return args, nil
-}
-
-func (ec *executionContext) field_Mutation_comparisonDispatch_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "arms", ec.unmarshalNComparisonArmInput2ᚕᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐComparisonArmInputᚄ)
-	if err != nil {
-		return nil, err
-	}
-	args["arms"] = arg0
 	return args, nil
 }
 
@@ -8789,17 +8660,6 @@ func (ec *executionContext) field_Query_artifacts_args(ctx context.Context, rawA
 		return nil, err
 	}
 	args["prefix"] = arg10
-	return args, nil
-}
-
-func (ec *executionContext) field_Query_beadDepTree_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "beadID", ec.unmarshalNID2string)
-	if err != nil {
-		return nil, err
-	}
-	args["beadID"] = arg0
 	return args, nil
 }
 
@@ -9480,60 +9340,6 @@ func (ec *executionContext) field_Query_federatedRuns_args(ctx context.Context, 
 		return nil, err
 	}
 	args["projectID"] = arg1
-	return args, nil
-}
-
-func (ec *executionContext) field_Query_metricsCost_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "since", ec.unmarshalOString2ᚖstring)
-	if err != nil {
-		return nil, err
-	}
-	args["since"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "bead", ec.unmarshalOString2ᚖstring)
-	if err != nil {
-		return nil, err
-	}
-	args["bead"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "feature", ec.unmarshalOString2ᚖstring)
-	if err != nil {
-		return nil, err
-	}
-	args["feature"] = arg2
-	return args, nil
-}
-
-func (ec *executionContext) field_Query_metricsCycleTime_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "since", ec.unmarshalOString2ᚖstring)
-	if err != nil {
-		return nil, err
-	}
-	args["since"] = arg0
-	return args, nil
-}
-
-func (ec *executionContext) field_Query_metricsRework_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "since", ec.unmarshalOString2ᚖstring)
-	if err != nil {
-		return nil, err
-	}
-	args["since"] = arg0
-	return args, nil
-}
-
-func (ec *executionContext) field_Query_metricsSummary_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "since", ec.unmarshalOString2ᚖstring)
-	if err != nil {
-		return nil, err
-	}
-	args["since"] = arg0
 	return args, nil
 }
 
@@ -26543,55 +26349,6 @@ func (ec *executionContext) fieldContext_Mutation_pluginDispatch(ctx context.Con
 	return fc, nil
 }
 
-func (ec *executionContext) _Mutation_comparisonDispatch(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Mutation_comparisonDispatch,
-		func(ctx context.Context) (any, error) {
-			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Mutation().ComparisonDispatch(ctx, fc.Args["arms"].([]*ComparisonArmInput))
-		},
-		nil,
-		ec.marshalNComparisonDispatchResult2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐComparisonDispatchResult,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_Mutation_comparisonDispatch(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Mutation",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			switch field.Name {
-			case "id":
-				return ec.fieldContext_ComparisonDispatchResult_id(ctx, field)
-			case "state":
-				return ec.fieldContext_ComparisonDispatchResult_state(ctx, field)
-			case "armCount":
-				return ec.fieldContext_ComparisonDispatchResult_armCount(ctx, field)
-			}
-			return nil, fmt.Errorf("no field named %q was found under type ComparisonDispatchResult", field.Name)
-		},
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			err = ec.Recover(ctx, r)
-			ec.Error(ctx, err)
-		}
-	}()
-	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Mutation_comparisonDispatch_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
-		ec.Error(ctx, err)
-		return fc, err
-	}
-	return fc, nil
-}
-
 func (ec *executionContext) _Mutation_personaBind(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -26932,53 +26689,6 @@ func (ec *executionContext) fieldContext_Mutation_refreshProviderModels(ctx cont
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_refreshProviderModels_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
-		ec.Error(ctx, err)
-		return fc, err
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _Mutation_artifactRegenerate(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Mutation_artifactRegenerate,
-		func(ctx context.Context) (any, error) {
-			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Mutation().ArtifactRegenerate(ctx, fc.Args["artifactId"].(string))
-		},
-		nil,
-		ec.marshalNArtifactRegenerateResult2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐArtifactRegenerateResult,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_Mutation_artifactRegenerate(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Mutation",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			switch field.Name {
-			case "runId":
-				return ec.fieldContext_ArtifactRegenerateResult_runId(ctx, field)
-			case "status":
-				return ec.fieldContext_ArtifactRegenerateResult_status(ctx, field)
-			}
-			return nil, fmt.Errorf("no field named %q was found under type ArtifactRegenerateResult", field.Name)
-		},
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			err = ec.Recover(ctx, r)
-			ec.Error(ctx, err)
-		}
-	}()
-	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Mutation_artifactRegenerate_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -31882,47 +31592,6 @@ func (ec *executionContext) fieldContext_Query_beadsStatus(_ context.Context, fi
 	return fc, nil
 }
 
-func (ec *executionContext) _Query_beadDepTree(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Query_beadDepTree,
-		func(ctx context.Context) (any, error) {
-			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().BeadDepTree(ctx, fc.Args["beadID"].(string))
-		},
-		nil,
-		ec.marshalNString2string,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_Query_beadDepTree(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Query",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			err = ec.Recover(ctx, r)
-			ec.Error(ctx, err)
-		}
-	}()
-	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Query_beadDepTree_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
-		ec.Error(ctx, err)
-		return fc, err
-	}
-	return fc, nil
-}
-
 func (ec *executionContext) _Query_bead(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -34423,76 +34092,6 @@ func (ec *executionContext) fieldContext_Query_runBundleFile(ctx context.Context
 	return fc, nil
 }
 
-func (ec *executionContext) _Query_health(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Query_health,
-		func(ctx context.Context) (any, error) {
-			return ec.Resolvers.Query().Health(ctx)
-		},
-		nil,
-		ec.marshalNHealthStatus2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐHealthStatus,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_Query_health(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Query",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			switch field.Name {
-			case "status":
-				return ec.fieldContext_HealthStatus_status(ctx, field)
-			case "startedAt":
-				return ec.fieldContext_HealthStatus_startedAt(ctx, field)
-			}
-			return nil, fmt.Errorf("no field named %q was found under type HealthStatus", field.Name)
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _Query_ready(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Query_ready,
-		func(ctx context.Context) (any, error) {
-			return ec.Resolvers.Query().Ready(ctx)
-		},
-		nil,
-		ec.marshalNReadyStatus2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐReadyStatus,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_Query_ready(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Query",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			switch field.Name {
-			case "ready":
-				return ec.fieldContext_ReadyStatus_ready(ctx, field)
-			case "checks":
-				return ec.fieldContext_ReadyStatus_checks(ctx, field)
-			}
-			return nil, fmt.Errorf("no field named %q was found under type ReadyStatus", field.Name)
-		},
-	}
-	return fc, nil
-}
-
 func (ec *executionContext) _Query_coordinators(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -34581,218 +34180,6 @@ func (ec *executionContext) fieldContext_Query_coordinatorMetricsByProject(ctx c
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_coordinatorMetricsByProject_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
-		ec.Error(ctx, err)
-		return fc, err
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _Query_metricsSummary(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Query_metricsSummary,
-		func(ctx context.Context) (any, error) {
-			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().MetricsSummary(ctx, fc.Args["since"].(*string))
-		},
-		nil,
-		ec.marshalNAggregateSummary2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐAggregateSummary,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_Query_metricsSummary(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Query",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			switch field.Name {
-			case "beads":
-				return ec.fieldContext_AggregateSummary_beads(ctx, field)
-			case "sessions":
-				return ec.fieldContext_AggregateSummary_sessions(ctx, field)
-			case "cost":
-				return ec.fieldContext_AggregateSummary_cost(ctx, field)
-			case "cycleTime":
-				return ec.fieldContext_AggregateSummary_cycleTime(ctx, field)
-			case "rework":
-				return ec.fieldContext_AggregateSummary_rework(ctx, field)
-			}
-			return nil, fmt.Errorf("no field named %q was found under type AggregateSummary", field.Name)
-		},
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			err = ec.Recover(ctx, r)
-			ec.Error(ctx, err)
-		}
-	}()
-	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Query_metricsSummary_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
-		ec.Error(ctx, err)
-		return fc, err
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _Query_metricsCost(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Query_metricsCost,
-		func(ctx context.Context) (any, error) {
-			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().MetricsCost(ctx, fc.Args["since"].(*string), fc.Args["bead"].(*string), fc.Args["feature"].(*string))
-		},
-		nil,
-		ec.marshalNCostReport2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐCostReport,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_Query_metricsCost(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Query",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			switch field.Name {
-			case "scope":
-				return ec.fieldContext_CostReport_scope(ctx, field)
-			case "window":
-				return ec.fieldContext_CostReport_window(ctx, field)
-			case "beadId":
-				return ec.fieldContext_CostReport_beadId(ctx, field)
-			case "featureId":
-				return ec.fieldContext_CostReport_featureId(ctx, field)
-			case "beads":
-				return ec.fieldContext_CostReport_beads(ctx, field)
-			case "features":
-				return ec.fieldContext_CostReport_features(ctx, field)
-			case "summary":
-				return ec.fieldContext_CostReport_summary(ctx, field)
-			}
-			return nil, fmt.Errorf("no field named %q was found under type CostReport", field.Name)
-		},
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			err = ec.Recover(ctx, r)
-			ec.Error(ctx, err)
-		}
-	}()
-	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Query_metricsCost_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
-		ec.Error(ctx, err)
-		return fc, err
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _Query_metricsCycleTime(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Query_metricsCycleTime,
-		func(ctx context.Context) (any, error) {
-			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().MetricsCycleTime(ctx, fc.Args["since"].(*string))
-		},
-		nil,
-		ec.marshalNCycleTimeReport2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐCycleTimeReport,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_Query_metricsCycleTime(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Query",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			switch field.Name {
-			case "scope":
-				return ec.fieldContext_CycleTimeReport_scope(ctx, field)
-			case "window":
-				return ec.fieldContext_CycleTimeReport_window(ctx, field)
-			case "beads":
-				return ec.fieldContext_CycleTimeReport_beads(ctx, field)
-			case "summary":
-				return ec.fieldContext_CycleTimeReport_summary(ctx, field)
-			}
-			return nil, fmt.Errorf("no field named %q was found under type CycleTimeReport", field.Name)
-		},
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			err = ec.Recover(ctx, r)
-			ec.Error(ctx, err)
-		}
-	}()
-	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Query_metricsCycleTime_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
-		ec.Error(ctx, err)
-		return fc, err
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _Query_metricsRework(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Query_metricsRework,
-		func(ctx context.Context) (any, error) {
-			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().MetricsRework(ctx, fc.Args["since"].(*string))
-		},
-		nil,
-		ec.marshalNReworkReport2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐReworkReport,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_Query_metricsRework(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Query",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			switch field.Name {
-			case "scope":
-				return ec.fieldContext_ReworkReport_scope(ctx, field)
-			case "window":
-				return ec.fieldContext_ReworkReport_window(ctx, field)
-			case "beads":
-				return ec.fieldContext_ReworkReport_beads(ctx, field)
-			case "summary":
-				return ec.fieldContext_ReworkReport_summary(ctx, field)
-			}
-			return nil, fmt.Errorf("no field named %q was found under type ReworkReport", field.Name)
-		},
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			err = ec.Recover(ctx, r)
-			ec.Error(ctx, err)
-		}
-	}()
-	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Query_metricsRework_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -50146,13 +49533,6 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
-		case "comparisonDispatch":
-			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
-				return ec._Mutation_comparisonDispatch(ctx, field)
-			})
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
 		case "personaBind":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_personaBind(ctx, field)
@@ -50191,13 +49571,6 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "refreshProviderModels":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_refreshProviderModels(ctx, field)
-			})
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "artifactRegenerate":
-			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
-				return ec._Mutation_artifactRegenerate(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
@@ -52089,28 +51462,6 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
-		case "beadDepTree":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Query_beadDepTree(ctx, field)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
-				return res
-			}
-
-			rrm := func(ctx context.Context) graphql.Marshaler {
-				return ec.OperationContext.RootResolverMiddleware(ctx,
-					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "bead":
 			field := field
 
@@ -52990,50 +52341,6 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
-		case "health":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Query_health(ctx, field)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
-				return res
-			}
-
-			rrm := func(ctx context.Context) graphql.Marshaler {
-				return ec.OperationContext.RootResolverMiddleware(ctx,
-					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
-		case "ready":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Query_ready(ctx, field)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
-				return res
-			}
-
-			rrm := func(ctx context.Context) graphql.Marshaler {
-				return ec.OperationContext.RootResolverMiddleware(ctx,
-					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "coordinators":
 			field := field
 
@@ -53066,94 +52373,6 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_coordinatorMetricsByProject(ctx, field)
-				return res
-			}
-
-			rrm := func(ctx context.Context) graphql.Marshaler {
-				return ec.OperationContext.RootResolverMiddleware(ctx,
-					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
-		case "metricsSummary":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Query_metricsSummary(ctx, field)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
-				return res
-			}
-
-			rrm := func(ctx context.Context) graphql.Marshaler {
-				return ec.OperationContext.RootResolverMiddleware(ctx,
-					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
-		case "metricsCost":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Query_metricsCost(ctx, field)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
-				return res
-			}
-
-			rrm := func(ctx context.Context) graphql.Marshaler {
-				return ec.OperationContext.RootResolverMiddleware(ctx,
-					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
-		case "metricsCycleTime":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Query_metricsCycleTime(ctx, field)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
-				return res
-			}
-
-			rrm := func(ctx context.Context) graphql.Marshaler {
-				return ec.OperationContext.RootResolverMiddleware(ctx,
-					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
-		case "metricsRework":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Query_metricsRework(ctx, field)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
 				return res
 			}
 
@@ -56231,20 +55450,6 @@ func (ec *executionContext) marshalNAgentSessionEdge2ᚖgithubᚗcomᚋDocumentD
 	return ec._AgentSessionEdge(ctx, sel, v)
 }
 
-func (ec *executionContext) marshalNAggregateSummary2githubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐAggregateSummary(ctx context.Context, sel ast.SelectionSet, v AggregateSummary) graphql.Marshaler {
-	return ec._AggregateSummary(ctx, sel, &v)
-}
-
-func (ec *executionContext) marshalNAggregateSummary2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐAggregateSummary(ctx context.Context, sel ast.SelectionSet, v *AggregateSummary) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
-	return ec._AggregateSummary(ctx, sel, v)
-}
-
 func (ec *executionContext) marshalNAggregateSummaryBeads2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐAggregateSummaryBeads(ctx context.Context, sel ast.SelectionSet, v *AggregateSummaryBeads) graphql.Marshaler {
 	if v == nil {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
@@ -56343,20 +55548,6 @@ func (ec *executionContext) marshalNArtifactEdge2ᚖgithubᚗcomᚋDocumentDrive
 		return graphql.Null
 	}
 	return ec._ArtifactEdge(ctx, sel, v)
-}
-
-func (ec *executionContext) marshalNArtifactRegenerateResult2githubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐArtifactRegenerateResult(ctx context.Context, sel ast.SelectionSet, v ArtifactRegenerateResult) graphql.Marshaler {
-	return ec._ArtifactRegenerateResult(ctx, sel, &v)
-}
-
-func (ec *executionContext) marshalNArtifactRegenerateResult2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐArtifactRegenerateResult(ctx context.Context, sel ast.SelectionSet, v *ArtifactRegenerateResult) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
-	return ec._ArtifactRegenerateResult(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNArtifactTypeDefinition2ᚕᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐArtifactTypeDefinitionᚄ(ctx context.Context, sel ast.SelectionSet, v []*ArtifactTypeDefinition) graphql.Marshaler {
@@ -56589,40 +55780,6 @@ func (ec *executionContext) marshalNCommitEdge2ᚖgithubᚗcomᚋDocumentDrivenD
 	return ec._CommitEdge(ctx, sel, v)
 }
 
-func (ec *executionContext) unmarshalNComparisonArmInput2ᚕᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐComparisonArmInputᚄ(ctx context.Context, v any) ([]*ComparisonArmInput, error) {
-	var vSlice []any
-	vSlice = graphql.CoerceList(v)
-	var err error
-	res := make([]*ComparisonArmInput, len(vSlice))
-	for i := range vSlice {
-		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
-		res[i], err = ec.unmarshalNComparisonArmInput2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐComparisonArmInput(ctx, vSlice[i])
-		if err != nil {
-			return nil, err
-		}
-	}
-	return res, nil
-}
-
-func (ec *executionContext) unmarshalNComparisonArmInput2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐComparisonArmInput(ctx context.Context, v any) (*ComparisonArmInput, error) {
-	res, err := ec.unmarshalInputComparisonArmInput(ctx, v)
-	return &res, graphql.ErrorOnPath(ctx, err)
-}
-
-func (ec *executionContext) marshalNComparisonDispatchResult2githubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐComparisonDispatchResult(ctx context.Context, sel ast.SelectionSet, v ComparisonDispatchResult) graphql.Marshaler {
-	return ec._ComparisonDispatchResult(ctx, sel, &v)
-}
-
-func (ec *executionContext) marshalNComparisonDispatchResult2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐComparisonDispatchResult(ctx context.Context, sel ast.SelectionSet, v *ComparisonDispatchResult) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
-	return ec._ComparisonDispatchResult(ctx, sel, v)
-}
-
 func (ec *executionContext) marshalNComparisonRecord2ᚕᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐComparisonRecordᚄ(ctx context.Context, sel ast.SelectionSet, v []*ComparisonRecord) graphql.Marshaler {
 	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
 		fc := graphql.GetFieldContext(ctx)
@@ -56699,20 +55856,6 @@ func (ec *executionContext) marshalNCoordinatorMetricsUpdate2ᚖgithubᚗcomᚋD
 	return ec._CoordinatorMetricsUpdate(ctx, sel, v)
 }
 
-func (ec *executionContext) marshalNCostReport2githubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐCostReport(ctx context.Context, sel ast.SelectionSet, v CostReport) graphql.Marshaler {
-	return ec._CostReport(ctx, sel, &v)
-}
-
-func (ec *executionContext) marshalNCostReport2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐCostReport(ctx context.Context, sel ast.SelectionSet, v *CostReport) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
-	return ec._CostReport(ctx, sel, v)
-}
-
 func (ec *executionContext) marshalNCostSummary2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐCostSummary(ctx context.Context, sel ast.SelectionSet, v *CostSummary) graphql.Marshaler {
 	if v == nil {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
@@ -56721,20 +55864,6 @@ func (ec *executionContext) marshalNCostSummary2ᚖgithubᚗcomᚋDocumentDriven
 		return graphql.Null
 	}
 	return ec._CostSummary(ctx, sel, v)
-}
-
-func (ec *executionContext) marshalNCycleTimeReport2githubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐCycleTimeReport(ctx context.Context, sel ast.SelectionSet, v CycleTimeReport) graphql.Marshaler {
-	return ec._CycleTimeReport(ctx, sel, &v)
-}
-
-func (ec *executionContext) marshalNCycleTimeReport2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐCycleTimeReport(ctx context.Context, sel ast.SelectionSet, v *CycleTimeReport) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
-	return ec._CycleTimeReport(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNCycleTimeRow2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐCycleTimeRow(ctx context.Context, sel ast.SelectionSet, v *CycleTimeRow) graphql.Marshaler {
@@ -57325,20 +56454,6 @@ func (ec *executionContext) marshalNGraphIssue2ᚖgithubᚗcomᚋDocumentDrivenD
 		return graphql.Null
 	}
 	return ec._GraphIssue(ctx, sel, v)
-}
-
-func (ec *executionContext) marshalNHealthStatus2githubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐHealthStatus(ctx context.Context, sel ast.SelectionSet, v HealthStatus) graphql.Marshaler {
-	return ec._HealthStatus(ctx, sel, &v)
-}
-
-func (ec *executionContext) marshalNHealthStatus2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐHealthStatus(ctx context.Context, sel ast.SelectionSet, v *HealthStatus) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
-	return ec._HealthStatus(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalNID2string(ctx context.Context, v any) (string, error) {
@@ -58000,20 +57115,6 @@ func (ec *executionContext) marshalNReadyCheck2ᚖgithubᚗcomᚋDocumentDrivenD
 	return ec._ReadyCheck(ctx, sel, v)
 }
 
-func (ec *executionContext) marshalNReadyStatus2githubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐReadyStatus(ctx context.Context, sel ast.SelectionSet, v ReadyStatus) graphql.Marshaler {
-	return ec._ReadyStatus(ctx, sel, &v)
-}
-
-func (ec *executionContext) marshalNReadyStatus2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐReadyStatus(ctx context.Context, sel ast.SelectionSet, v *ReadyStatus) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
-	return ec._ReadyStatus(ctx, sel, v)
-}
-
 func (ec *executionContext) marshalNReportedWorker2ᚕᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐReportedWorkerᚄ(ctx context.Context, sel ast.SelectionSet, v []*ReportedWorker) graphql.Marshaler {
 	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
 		fc := graphql.GetFieldContext(ctx)
@@ -58102,20 +57203,6 @@ func (ec *executionContext) marshalNReviewTurn2ᚖgithubᚗcomᚋDocumentDrivenD
 func (ec *executionContext) unmarshalNReviewTurnInput2githubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐReviewTurnInput(ctx context.Context, v any) (ReviewTurnInput, error) {
 	res, err := ec.unmarshalInputReviewTurnInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
-}
-
-func (ec *executionContext) marshalNReworkReport2githubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐReworkReport(ctx context.Context, sel ast.SelectionSet, v ReworkReport) graphql.Marshaler {
-	return ec._ReworkReport(ctx, sel, &v)
-}
-
-func (ec *executionContext) marshalNReworkReport2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐReworkReport(ctx context.Context, sel ast.SelectionSet, v *ReworkReport) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
-	return ec._ReworkReport(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNReworkRow2ᚖgithubᚗcomᚋDocumentDrivenDXᚋddxᚋinternalᚋserverᚋgraphqlᚐReworkRow(ctx context.Context, sel ast.SelectionSet, v *ReworkRow) graphql.Marshaler {
