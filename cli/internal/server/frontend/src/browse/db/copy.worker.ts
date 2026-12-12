@@ -71,6 +71,10 @@ function change<T>(run: () => Promise<T>): Promise<T> {
 
 async function read() {
 	await changing;
+	return readBackend();
+}
+
+function readBackend() {
 	if (!backend) throw new Error('The copy is unavailable');
 	return backend;
 }
@@ -98,29 +102,62 @@ async function restore() {
 				}
 				await deleteSavedCopy();
 				await load(undefined);
-				return { copy: undefined, incompatible: true };
+				return {
+					copy: undefined,
+					problem: 'The saved copy used a different format and was cleared.'
+				};
 			}
-			if (saved?.revision !== disk?.revision || (!backend && disk)) await load(disk);
-			return {
-				copy: backend && disk ? await copyStatus(backend.db, copyFormat) : undefined,
-				incompatible: false
-			};
+			if (disk && (saved?.revision !== disk.revision || !backend)) {
+				try {
+					await load(disk);
+					if (!(await copyStatus(readBackend().db, copyFormat)))
+						throw new Error('Missing copy data');
+				} catch {
+					await deleteSavedCopy();
+					await load(undefined);
+					return { copy: undefined, problem: 'The saved copy could not be read and was cleared.' };
+				}
+			}
+			return { copy: backend && disk ? await copyStatus(backend.db, copyFormat) : undefined };
 		})
 	);
 }
 
-async function sync(token: string) {
+async function sync(token: string, save = true) {
 	return navigator.locks.request(copyLock, { ifAvailable: true }, async (lock) => {
 		if (!lock)
 			throw new CopyStorageError('The copy is updating in another tab. Try Refresh again shortly.');
+		let storageProblem: string | undefined;
 		const current = await change(async () => {
-			const disk = await readSavedCopy();
+			let disk: SavedCopy | undefined;
+			try {
+				disk = await readSavedCopy();
+			} catch (err) {
+				if (saved || !(err instanceof CopyStorageError)) throw err;
+				storageProblem = err.message;
+				save = false;
+			}
 			if ((disk && disk.format !== copyFormat) || (saved && !disk)) {
 				throw new CopyStorageError('The saved copy changed. Reload this page and sign in again.');
 			}
-			if (saved?.revision !== disk?.revision) await load(disk);
+			if (disk && saved?.revision !== disk.revision) {
+				await load(disk);
+				// Publish the adopted catalog before another network wait. The
+				// next sync can use its position without mixing generations.
+				return {
+					adopted: true as const,
+					reset: false,
+					saved: true,
+					storageProblem: undefined,
+					copy: await copyStatus(readBackend().db, copyFormat)
+				};
+			}
+			if (saved && !save)
+				throw new CopyStorageError('Could not prepare the offline page. Try Refresh again.');
 			return (backend ??= await open());
 		});
+		if ('adopted' in current) return current;
+
 		const apply = await current.prepare(token);
 		return change(async () => {
 			const reset = await apply();
@@ -128,19 +165,27 @@ async function sync(token: string) {
 				await maintainDocumentCopy(current.db).catch((err: unknown) =>
 					console.warn('Document copy maintenance failed', err)
 				);
+			}
+			const copy = await copyStatus(current.db, copyFormat);
+			if (copy && save && (reset || !saved)) {
 				try {
 					const archive = await current.db.dumpDataDir('gzip');
 					const next = { format: copyFormat, archive, revision: crypto.randomUUID() };
 					await writeSavedCopy(next);
 					saved = next;
 				} catch (err) {
-					// Keep queries on the last durable copy if the browser refuses
-					// the complete new archive after the SQL transaction succeeds.
-					await load(saved);
-					throw err;
+					if (saved) {
+						// Keep queries on the last durable copy if storage
+						// refuses a replacement after SQL has committed.
+						await load(saved);
+						throw err;
+					}
+					await deleteSavedCopy().catch(() => {});
+					storageProblem =
+						err instanceof CopyStorageError ? err.message : 'Could not save the documents.';
 				}
 			}
-			return { reset, copy: await copyStatus(current.db, copyFormat) };
+			return { reset, adopted: false as const, saved: Boolean(saved), copy, storageProblem };
 		});
 	});
 }
@@ -154,7 +199,8 @@ const methods = {
 };
 
 type Command =
-	| { method: 'sync' | 'search'; argument: string }
+	| { method: 'sync'; argument: string; save?: boolean }
+	| { method: 'search'; argument: string }
 	| { method: 'document'; argument: Key }
 	| { method: 'list' }
 	| { method: 'restore' };
@@ -166,7 +212,9 @@ self.addEventListener('message', async ({ data }: MessageEvent<Command & { id: n
 				? await methods[data.method]()
 				: data.method === 'document'
 					? await methods.document(data.argument)
-					: await methods[data.method](data.argument);
+					: data.method === 'sync'
+						? await sync(data.argument, data.save)
+						: await methods.search(data.argument);
 		self.postMessage({ id: data.id, value });
 	} catch (err) {
 		self.postMessage({

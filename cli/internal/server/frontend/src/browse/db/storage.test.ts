@@ -33,7 +33,7 @@ it('reports refused profile storage without exposing browser internals', async (
 		await expect(readSavedCopy()).rejects.toBeInstanceOf(CopyStorageError);
 		await expect(
 			writeSavedCopy({ format: 1, archive: new Blob(), revision: 'r1' })
-		).rejects.toThrow('Could not access this browser profile’s document storage.');
+		).rejects.toThrow('Could not save the documents.');
 	} finally {
 		vi.unstubAllGlobals();
 	}

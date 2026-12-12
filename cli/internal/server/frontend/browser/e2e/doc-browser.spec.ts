@@ -148,7 +148,9 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		expect(requests).not.toContain('/api/sync');
 		await stop(server);
 		await page.getByRole('button', { name: 'Load documents' }).click();
-		await expect(page.getByRole('status')).toContainText('Could not save the offline page');
+		await expect(page.getByRole('status')).toContainText(
+			/Start (ddx|it) and open a new sign-in link/
+		);
 		server = start();
 		const retry = new URL(await server.url);
 		await page.evaluate((hash) => {

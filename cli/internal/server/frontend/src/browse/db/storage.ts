@@ -8,14 +8,18 @@ export class CopyStorageError extends Error {
 	override name = 'CopyStorageError';
 }
 
-async function access<T>(operation: () => Promise<T>): Promise<T> {
+async function access<T>(operation: () => Promise<T>, writing = false): Promise<T> {
 	try {
 		return await operation();
 	} catch (err) {
 		throw new CopyStorageError(
-			err instanceof DOMException && err.name === 'QuotaExceededError'
-				? 'This browser profile is out of space. The saved copy was kept. Free some space and try again.'
-				: 'Could not access this browser profile’s document storage. Check the browser’s storage settings and try again.',
+			err instanceof Error &&
+				(err.name === 'QuotaExceededError' ||
+					/(?:no space|disk (?:is )?full|not enough (?:disk )?space|ENOSPC)/i.test(err.message))
+				? 'This browser profile is out of space. Free some space and try again.'
+				: writing
+					? 'Could not save the documents. Check available disk space and this browser’s storage settings.'
+					: 'Could not access this browser profile’s document storage. Check the browser’s storage settings and try again.',
 			{ cause: err }
 		);
 	}
@@ -66,12 +70,12 @@ export function writeSavedCopy(copy: SavedCopy) {
 				const tx = db.transaction('copy', 'readwrite', { durability: 'strict' });
 				const write = tx.objectStore('copy').put(copy, 'snapshot');
 				tx.oncomplete = () => resolve();
-				tx.onabort = () => reject(tx.error ?? write.error);
+				tx.onabort = () => reject(write.error ?? tx.error);
 			});
 		} finally {
 			db.close();
 		}
-	});
+	}, true);
 }
 
 export function deleteSavedCopy() {

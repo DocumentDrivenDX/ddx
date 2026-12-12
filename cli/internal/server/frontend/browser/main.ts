@@ -1,5 +1,5 @@
 import './style.css';
-import { clearOffline, enableOffline } from './offline';
+import { clearOffline, enableOffline, hasOfflineCache } from './offline';
 import { openCopyWorker } from '../src/browse/db/client';
 import {
 	post,
@@ -47,7 +47,8 @@ let database: ReturnType<typeof openCopyWorker> | undefined;
 let catalog: Awaited<ReturnType<ReturnType<typeof openCopyWorker>['list']>> | undefined;
 let token: string | undefined;
 let copy: Awaited<ReturnType<typeof copyStatus>> | undefined;
-let shellReady = false;
+let saved = false;
+let restorePending = false;
 let copyEpoch = 0;
 let clearing = false;
 let syncAbort: AbortController | undefined;
@@ -65,7 +66,7 @@ const blobs = new Set<string>();
 const parseMarkdown = createMarkdownParser();
 
 function age() {
-	if (!copy) return '';
+	if (!copy || !saved) return '';
 	const minutes = Math.max(
 		0,
 		Math.floor((Date.now() - new Date(copy.synced_at).getTime()) / 60_000)
@@ -82,7 +83,7 @@ function age() {
 
 function displayError(err: unknown) {
 	if (err instanceof CopyStorageError) {
-		status.textContent = copy
+		status.textContent = saved
 			? err.message + ' You can still read the saved copy. ' + age()
 			: err.message;
 	} else if (err instanceof RequestTimeoutError) {
@@ -95,13 +96,16 @@ function displayError(err: unknown) {
 			status.textContent = copy ? age() + ' ' + signInHint : signInHint;
 		} else if (err.status === 503) status.textContent = 'ddx is preparing the copy. Try Refresh.';
 		else if (err.status === 409 && err.message === 'format')
-			status.textContent = 'ddx was updated. Open a new sign-in link.';
+			status.textContent = 'ddx was updated. Reload this page and open a new sign-in link.';
 		else if (err.status === 409 && err.message === 'busy')
 			status.textContent = 'Another refresh is running. Try Refresh again shortly.';
 		else status.textContent = err.message || 'ddx could not complete the request.';
 	} else if (err instanceof TypeError) {
 		status.textContent = catalog
-			? offline + ' You can still read the saved copy. ' + age()
+			? offline +
+				(saved
+					? ' You can still read the saved copy. ' + age()
+					: ' You can still read documents for this visit. They are not saved.')
 			: 'Could not reach ddx. Start it and open a new sign-in link.';
 	} else {
 		status.textContent = catalog
@@ -455,20 +459,34 @@ async function displayCopy() {
 async function restoreCopy() {
 	const epoch = copyEpoch;
 	// Do not start the worker or fetch PGlite before consent on a fresh profile.
-	if (!(await readSavedCopy()) || epoch !== copyEpoch || clearing) return;
+	const disk = await readSavedCopy();
+	if (epoch !== copyEpoch || clearing) return;
+	if (!disk) {
+		if ((await hasOfflineCache()) && epoch === copyEpoch && !clearing) clearButton.hidden = false;
+		return;
+	}
+	clearButton.hidden = false;
 	const result = await worker().restore();
 	if (epoch !== copyEpoch) return;
-	if (result.incompatible) {
-		clearButton.hidden = false;
-		status.textContent = 'The saved copy used a different format and was cleared. ' + signInHint;
+	if (result.problem) {
+		status.textContent = result.problem + ' ' + signInHint;
 		return;
 	}
 	if (!result.copy) return;
 	copy = result.copy;
-	confirmed = true;
-	shellReady = Boolean(await navigator.serviceWorker.getRegistration('/'));
+	saved = confirmed = true;
 	await displayCopy();
-	if (epoch === copyEpoch) status.textContent = token ? age() : age() + ' ' + signInHint;
+	if (epoch !== copyEpoch) return;
+	status.textContent = token ? age() : age() + ' ' + signInHint;
+	// Reading an existing archive should not wait on repairing its shell. If
+	// part of the cache was evicted, make it available again while ddx is up.
+	void navigator.locks
+		.request(copyLock, { ifAvailable: true }, (lock) => {
+			if (lock && epoch === copyEpoch && !clearing) return enableOffline();
+		})
+		.catch((err: unknown) => {
+			if (epoch === copyEpoch && !pending && !clearing) displayError(err);
+		});
 }
 
 async function synchronize(refresh: boolean) {
@@ -481,12 +499,15 @@ async function synchronize(refresh: boolean) {
 	pending = (async () => {
 		try {
 			status.textContent = refresh ? 'Refreshing…' : (lastRefreshFailure ?? 'Syncing documents…');
-			if (!shellReady) {
+			let shellProblem = '';
+			try {
 				clearButton.hidden = false;
 				await navigator.locks.request(copyLock, { signal: abort.signal }, enableOffline);
-				if (epoch !== copyEpoch) return;
-				shellReady = true;
+			} catch (err) {
+				if (!(err instanceof CopyStorageError)) throw err;
+				shellProblem = err.message;
 			}
+			if (epoch !== copyEpoch) return;
 			if (refresh) {
 				try {
 					await withRequestTimeout(
@@ -505,18 +526,32 @@ async function synchronize(refresh: boolean) {
 				}
 			}
 			if (epoch !== copyEpoch) return;
-			const result = await worker().sync(credential);
+			let result = await worker().sync(credential, !shellProblem);
 			if (epoch !== copyEpoch) return;
 			copy = result.copy;
-			if (result.reset || !catalog) await displayCopy();
+			saved = result.saved;
+			if (result.reset || result.adopted || !catalog) await displayCopy();
 			if (epoch !== copyEpoch) return;
-			if (result.reset) copies.postMessage('updated');
+			if (result.adopted && refresh) {
+				// An explicit refresh also checks the server after displaying a
+				// newer archive that was committed by another tab.
+				result = await worker().sync(credential, !shellProblem);
+				if (epoch !== copyEpoch) return;
+				copy = result.copy;
+				saved = result.saved;
+				if (result.reset || result.adopted) await displayCopy();
+			}
+			if (epoch !== copyEpoch) return;
+			if (result.reset && saved) copies.postMessage('updated');
 			if (refresh || result.reset) lastRefreshFailure = undefined;
 			status.textContent =
 				lastRefreshFailure ??
-				(copy
+				(copy && saved
 					? 'Synced ' + new Date(copy.synced_at).toLocaleTimeString() + ' · ' + copy.source
-					: 'No copy yet');
+					: copy
+						? 'Documents are available for this visit and are not saved. ' +
+							(result.storageProblem || shellProblem)
+						: 'No copy yet');
 		} catch (err) {
 			if (epoch !== copyEpoch) return;
 			displayError(err);
@@ -533,6 +568,10 @@ async function synchronize(refresh: boolean) {
 	} finally {
 		pending = undefined;
 		syncAbort = undefined;
+		if (restorePending && !clearing) {
+			restorePending = false;
+			void restoreCopy().catch(displayError);
+		}
 	}
 }
 
@@ -543,7 +582,7 @@ function forgetCopy() {
 	database?.close();
 	database = undefined;
 	copy = catalog = token = undefined;
-	confirmed = shellReady = false;
+	confirmed = saved = restorePending = false;
 	requestedRoute = '';
 	lastRefreshFailure = undefined;
 	searches.clear();
@@ -609,8 +648,9 @@ copies.onmessage = ({ data }) => {
 			status.textContent = 'Could not clear all saved data. Try Clear the copy again.';
 			break;
 		case 'updated':
-			if (!pending && !clearing && catalog) {
-				void restoreCopy().catch(displayError);
+			if (!clearing && catalog) {
+				if (pending) restorePending = true;
+				else void restoreCopy().catch(displayError);
 			}
 			break;
 	}
@@ -642,5 +682,8 @@ window.setInterval(() => {
 	if (!document.hidden && database) void synchronize(false);
 }, 30_000);
 status.textContent = signInHint;
-const initialCopy = restoreCopy().catch(displayError);
+const initialCopy = restoreCopy().catch(async (err: unknown) => {
+	displayError(err);
+	if (await hasOfflineCache().catch(() => false)) clearButton.hidden = false;
+});
 void signIn();

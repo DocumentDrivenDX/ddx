@@ -21,17 +21,45 @@ function installed(worker: ServiceWorker) {
 	});
 }
 
+export async function hasOfflineCache() {
+	return (
+		typeof caches !== 'undefined' && (await caches.keys()).some((key) => key.startsWith(prefix))
+	);
+}
+
+function ensureShell(worker: ServiceWorker) {
+	return new Promise<void>((resolve, reject) => {
+		const { port1, port2 } = new MessageChannel();
+		const finish = (ready: boolean) => {
+			clearTimeout(timer);
+			port1.close();
+			if (ready) resolve();
+			else reject(new Error('The offline page is incomplete'));
+		};
+		const timer = setTimeout(() => finish(false), 22_000);
+		port1.onmessage = (event) => finish(event.data === true);
+		try {
+			worker.postMessage('ensure-shell', [port2]);
+		} catch {
+			port2.close();
+			finish(false);
+		}
+	});
+}
+
 export async function enableOffline() {
 	try {
-		const registration = await navigator.serviceWorker.register('/offline-worker.js', {
-			updateViaCache: 'none'
-		});
-		const worker = registration.active ?? registration.installing ?? registration.waiting;
+		const existing = await navigator.serviceWorker.getRegistration('/');
+		const registration =
+			existing ??
+			(await navigator.serviceWorker.register('/offline-worker.js', { updateViaCache: 'none' }));
+		const worker = registration.installing ?? registration.waiting ?? registration.active;
 		if (!worker) throw new Error('No offline page worker');
 		await installed(worker);
+		await ensureShell(worker);
 	} catch (err) {
 		throw new CopyStorageError(
-			'Could not save the offline page. Check the browser’s site storage settings and try again.',
+			'Could not save the offline page. Check that ddx is running and the browser has space for site data.',
 			{ cause: err }
 		);
 	}

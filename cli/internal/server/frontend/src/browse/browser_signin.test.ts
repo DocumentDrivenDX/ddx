@@ -49,3 +49,11 @@ it('signs in when a fresh launch fragment opens in the same tab', async () => {
 		window.close();
 	}
 });
+
+it('discloses same-port access before the first copy', () => {
+	const document = new JSDOM(
+		readFileSync(new URL('../../browser/index.html', import.meta.url), 'utf8')
+	).window.document;
+	const notice = document.querySelector('#consent p')?.textContent?.replace(/\s+/g, ' ');
+	expect(notice).toContain('another program that uses this port can read the saved copy');
+});

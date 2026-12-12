@@ -425,7 +425,8 @@ new tab or after closing the browser.
 instance or restores the last complete archive. The worker saves that archive
 as one IndexedDB record in `ddx-docs`. It replaces the record only after SQL
 commits and a complete archive is available. If storage refuses the write,
-the record remains intact and the worker restores the previous copy.
+the record remains intact and the worker restores the previous copy. With no saved
+copy yet, documents stay in memory for the visit and the page says they are not saved.
 
 - **What it holds.** For every loaded project: all documents with frontmatter and
   body, requirements, links, issues, referenced images, and freshness. It is
@@ -565,6 +566,13 @@ browser profile.
   is opened and confirmed. It clears this origin only: a copy made on another
   port is cleared in the browser's site data settings. No method erases the disk
   securely.
+- **Known limits.** Clearing the archive can finish before clearing the app
+  cache when a service-worker install is waiting on a suspended ddx. A frozen
+  PostgreSQL can make Refresh time out after 45 seconds without a Memory
+  fallback. Shutdown took more than 30 seconds in the review reproduction.
+  The next start can open the store again. While the offline
+  cache is active, navigation to `/` can still show DDx if another program
+  starts on the same port. Clearing the app cache removes that interception.
 - **Removed project.** The next sync removes its copy; until then, or until
   cleared, it stays readable. Starting with a shorter project list removes the
   others' copies.

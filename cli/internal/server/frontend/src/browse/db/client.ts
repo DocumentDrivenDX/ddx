@@ -59,7 +59,7 @@ export function openCopyWorker(onStopped: () => void): CopyMethods & { close: ()
 	return {
 		close,
 		restore: () => call({ method: 'restore' }),
-		sync: (argument: string) => call({ method: 'sync', argument }),
+		sync: (argument: string, save?: boolean) => call({ method: 'sync', argument, save }),
 		list: () => call({ method: 'list' }),
 		document: (argument: Key) => call({ method: 'document', argument }),
 		search: (argument: string) => call({ method: 'search', argument })
