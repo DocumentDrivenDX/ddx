@@ -121,6 +121,7 @@ async function spawnServer(opts: SpawnOpts): Promise<SpawnedServer> {
 		cwd: root,
 		env: {
 			...process.env,
+			DDX_PROJECT_ROOT: root,
 			DDX_NODE_NAME: opts.nodeName ?? `fed-e2e-${port}`,
 			XDG_DATA_HOME: path.join(root, '.xdg-data'),
 			XDG_CONFIG_HOME: path.join(root, '.xdg-config')

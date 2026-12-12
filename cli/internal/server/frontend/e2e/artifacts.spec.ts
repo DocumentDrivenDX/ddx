@@ -39,14 +39,10 @@ const ARTIFACT_PLAIN = {
 	generatedBy: null
 };
 
-const REGENERATE_RUN_ID = 'regen-artifact-generated-001-deadbeef';
 
 const BASE_URL = `/nodes/${NODE_INFO.id}/projects/${PROJECT_ID}/artifacts`;
 
-interface MockState {
-	regenerateCalled: boolean;
-	lastArtifactId: string | null;
-}
+
 
 interface MockArtifactTypeFile {
 	path: string;
@@ -286,7 +282,7 @@ async function mockArtifactTypeRoutes(
 	});
 }
 
-async function mockRoutes(page: import('@playwright/test').Page, state: MockState) {
+async function mockRoutes(page: import('@playwright/test').Page) {
 	await page.route('/graphql', async (route) => {
 		const body = route.request().postDataJSON() as {
 			query: string;
@@ -367,28 +363,6 @@ async function mockRoutes(page: import('@playwright/test').Page, state: MockStat
 			});
 			return;
 		}
-		if (q.includes('mutation ArtifactRegenerate')) {
-			state.regenerateCalled = true;
-			state.lastArtifactId = body.variables?.artifactId ?? null;
-			await route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({
-					data: {
-						artifactRegenerate: { runId: REGENERATE_RUN_ID, status: 'queued' }
-					}
-				})
-			});
-			return;
-		}
-		if (q.includes('Run(') || q.includes('query Run')) {
-			await route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({ data: { run: { id: REGENERATE_RUN_ID } } })
-			});
-			return;
-		}
 		await route.continue();
 	});
 }
@@ -458,8 +432,7 @@ test('artifact type panel: truncated template snapshot is stable', async ({ page
 test.fixme('US-081b end-to-end: list → filter → open → regenerate → run link → back', async ({
 	page
 }) => {
-	const state: MockState = { regenerateCalled: false, lastArtifactId: null };
-	await mockRoutes(page, state);
+	await mockRoutes(page);
 
 	// 1. List
 	await page.goto(BASE_URL);
@@ -489,14 +462,12 @@ test.fixme('US-081b end-to-end: list → filter → open → regenerate → run 
 
 	// Regeneration is not in the active product.
 	await expect(page.getByTestId('regenerate-button')).toHaveCount(0);
-	expect(state.regenerateCalled).toBe(false);
 	await expect(page.getByTestId('provenance-panel')).toBeVisible();
 });
 
 // Regenerate button is hidden when generatedBy is absent (AC#2).
 test.fixme('Regenerate button is not shown when generatedBy is absent', async ({ page }) => {
-	const state: MockState = { regenerateCalled: false, lastArtifactId: null };
-	await mockRoutes(page, state);
+	await mockRoutes(page);
 
 	await page.goto(BASE_URL);
 	await page.goto(`${BASE_URL}/${encodeURIComponent(ARTIFACT_PLAIN.id)}`, {
@@ -926,8 +897,7 @@ test('artifacts: grouping axes render and compose with search filtering', async 
 
 // Regeneration is not offered, so the former error path has no control to click.
 test.fixme('Regenerate control is absent and the artifact page still renders', async ({ page }) => {
-	const state: MockState = { regenerateCalled: false, lastArtifactId: null };
-	await mockRoutes(page, state);
+	await mockRoutes(page);
 
 	await page.goto(BASE_URL);
 	await page.goto(`${BASE_URL}/${encodeURIComponent(ARTIFACT_GENERATED.id)}`, {
@@ -935,5 +905,4 @@ test.fixme('Regenerate control is absent and the artifact page still renders', a
 	});
 	await expect(page.getByText('Generated Report', { exact: true })).toBeVisible();
 	await expect(page.getByTestId('regenerate-button')).toHaveCount(0);
-	expect(state.regenerateCalled).toBe(false);
 });

@@ -24,6 +24,32 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func applyAttemptWallClockToLoopRuntime(runtime *agent.ExecuteBeadLoopRuntime, duration time.Duration, explicit bool) {
+	runtime.AttemptWallClock = duration
+	runtime.AttemptWallClockSet = explicit
+}
+
+func probeWorkerServerHealth(ctx context.Context, addr string) (bool, error) {
+	if strings.TrimSpace(addr) == "" {
+		return false, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(addr, "/")+"/api/health", nil)
+	if err != nil {
+		return false, err
+	}
+	// The local DDx server can serve a self-signed certificate.
+	client := newLocalServerClientTimeout(5 * time.Second)
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("server health status %s", resp.Status)
+	}
+	return true, nil
+}
+
 const defaultWorktreeReapMaxAge = 72 * time.Hour
 
 // defaultWorktreeReapGraceAge is the setup-race grace for attempt trees that
@@ -378,36 +404,7 @@ func (f *CommandFactory) runAgentExecuteLoopImpl(cmd *cobra.Command, treatPassth
 		reviewer = newCommandReviewer(projectRoot, beadStoreRoot, spec.ReviewTier, &rcfg)
 	}
 	serverHealthProbe := func(ctx context.Context) (bool, error) {
-		addr := serverpkg.ReadServerAddr()
-		if strings.TrimSpace(addr) == "" {
-			return false, nil
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(addr, "/")+"/api/health", nil)
-		if err != nil {
-			return false, err
-		}
-		// The DDx server serves a self-signed cert, so this loopback probe must
-		// skip verification; a bare http.Client fails the handshake with
-		// "tls: bad certificate" and spams the server log.
-		client := newLocalServerClientTimeout(5 * time.Second)
-		resp, err := client.Do(req)
-		if err != nil {
-			return false, err
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusOK {
-			return false, fmt.Errorf("server health status %s", resp.Status)
-		}
-		smokeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-		smokeResult, smokeErr := agent.RunWithConfigViaService(smokeCtx, projectRoot, rcfg, agent.AgentRunRuntime{
-			Prompt:  "server health smoke test",
-			WorkDir: projectRoot,
-		})
-		if smokeErr != nil {
-			return false, smokeErr
-		}
-		return smokeResult != nil && smokeResult.ExitCode == 0, nil
+		return probeWorkerServerHealth(ctx, serverpkg.ReadServerAddr())
 	}
 
 	resourceChecker := buildCLIResourceChecker(projectRoot, f.resourceCheckerOverride)
@@ -625,7 +622,7 @@ func (f *CommandFactory) runAgentExecuteLoopImpl(cmd *cobra.Command, treatPassth
 		progressLog = io.Discard
 	}
 	finalizeDurableAudit, flushDurableAudit := f.buildAttemptAuditFinalizers(projectRoot, store)
-	result, err := worker.Run(cmd.Context(), rcfg, agent.ExecuteBeadLoopRuntime{
+	loopRuntime := agent.ExecuteBeadLoopRuntime{
 		Mode:                    spec.Mode,
 		IdleInterval:            spec.IdleInterval.Duration,
 		IgnoreCooldown:          spec.IgnoreCooldown,
@@ -666,7 +663,9 @@ func (f *CommandFactory) runAgentExecuteLoopImpl(cmd *cobra.Command, treatPassth
 		FinalizeDurableAudit:         finalizeDurableAudit,
 		FlushDurableAudit:            flushDurableAudit,
 		PostLadderExhaustionHook:     recoveryHook,
-	})
+	}
+	applyAttemptWallClockToLoopRuntime(&loopRuntime, spec.AttemptWallClock.Duration, spec.AttemptWallClockSet)
+	result, err := worker.Run(cmd.Context(), rcfg, loopRuntime)
 	if err != nil && result != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 		_ = writeExecuteLoopResult(cmd.OutOrStdout(), projectRoot, result, jsonOutput)
 		if errors.Is(err, context.Canceled) {
