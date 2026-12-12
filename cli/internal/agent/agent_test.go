@@ -12,6 +12,8 @@ import (
 
 	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
+	"github.com/DocumentDrivenDX/ddx/internal/testutils"
+	"github.com/DocumentDrivenDX/ddx/internal/testutils/testprocess"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,6 +28,11 @@ var testFixtureGitConfigPath string
 // so tests cannot inherit operator DDx/Fizeau state or lefthook's parent-repo
 // Git context.
 func TestMain(m *testing.M) {
+	if err := testprocess.PreserveGoCache(); err != nil {
+		fmt.Fprintln(os.Stderr, "TestMain:", err)
+		os.Exit(1)
+	}
+
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "GIT_") {
 			if idx := strings.IndexByte(kv, '='); idx >= 0 {
@@ -34,48 +41,42 @@ func TestMain(m *testing.M) {
 		}
 	}
 
-	testRoot, err := os.MkdirTemp("", "ddx-test-cli-")
+	// Descendant test binaries can be killed deliberately. Their scratch belongs
+	// below this process's root so the surviving parent removes it.
+	const scratchEnv = "DDX_AGENT_TEST_SCRATCH"
+	testRoot, err := os.MkdirTemp(os.Getenv(scratchEnv), "ddx-test-cli-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "TestMain: create isolated test root:", err)
 		os.Exit(1)
 	}
-	originalHome, hadHome := os.LookupEnv("HOME")
-	originalXDGConfigHome, hadXDGConfigHome := os.LookupEnv("XDG_CONFIG_HOME")
+	os.Exit(testprocess.Run(func() int {
+		if err := os.Setenv(scratchEnv, testRoot); err != nil {
+			fmt.Fprintln(os.Stderr, "TestMain: set test scratch root:", err)
+			return 1
+		}
+		return runAgentTests(m, testRoot)
+	}, func() error { return os.RemoveAll(testRoot) }))
+}
+
+func runAgentTests(m *testing.M, testRoot string) int {
 	testHome := filepath.Join(testRoot, "home")
 	if err := os.MkdirAll(testHome, 0o755); err != nil {
-		_ = os.RemoveAll(testRoot)
 		fmt.Fprintln(os.Stderr, "TestMain: create isolated HOME:", err)
-		os.Exit(1)
+		return 1
 	}
 	if err := os.WriteFile(filepath.Join(testHome, ".gitconfig"), []byte("[user]\n\tname = DDx Test\n\temail = ddx-test@example.invalid\n"), 0o600); err != nil {
-		_ = os.RemoveAll(testRoot)
 		fmt.Fprintln(os.Stderr, "TestMain: write isolated Git identity:", err)
-		os.Exit(1)
+		return 1
 	}
 	fixtureGitConfig := filepath.Join(testRoot, "fixture.gitconfig")
 	if err := os.WriteFile(fixtureGitConfig, []byte("[user]\n\tname = DDx Fixture\n\temail = fixture@ddx-test.example.invalid\n"), 0o600); err != nil {
-		_ = os.RemoveAll(testRoot)
 		fmt.Fprintln(os.Stderr, "TestMain: write isolated fixture Git config:", err)
-		os.Exit(1)
+		return 1
 	}
 	testFixtureGitConfigPath = fixtureGitConfig
 	_ = os.Setenv("HOME", testHome)
 	_ = os.Setenv("XDG_CONFIG_HOME", filepath.Join(testRoot, "config"))
-	code := m.Run()
-
-	if hadHome {
-		_ = os.Setenv("HOME", originalHome)
-	} else {
-		_ = os.Unsetenv("HOME")
-	}
-	if hadXDGConfigHome {
-		_ = os.Setenv("XDG_CONFIG_HOME", originalXDGConfigHome)
-	} else {
-		_ = os.Unsetenv("XDG_CONFIG_HOME")
-	}
-	_ = os.RemoveAll(testRoot)
-	testFixtureGitConfigPath = ""
-	os.Exit(code)
+	return m.Run()
 }
 
 // --- Mock executor ---
@@ -1118,4 +1119,8 @@ func TestOSExecutor_IdleTimeoutNotFlaggedAsWallClock(t *testing.T) {
 	assert.False(t, result.WallClockTimeout,
 		"idle-timeout path must not be mislabelled as wall-clock timeout")
 	assert.Equal(t, -1, result.ExitCode)
+}
+
+func TestIsolatedTestHomeKeepsGoCache(t *testing.T) {
+	testutils.AssertIsolatedGoCache(t)
 }

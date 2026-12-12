@@ -249,7 +249,7 @@ test.describe('TC-003: Beads', () => {
   })
 
   test('TC-003.5 — status filter chip narrows fixture rows to closed', async ({ page }) => {
-    await page.getByRole('button', { name: 'closed', exact: true }).click()
+    await page.getByRole('checkbox', { name: 'Filter status closed', exact: true }).click()
     await expect(page).toHaveURL(/[?&]status=closed/)
     const rows = page.locator('[data-testid="bead-row"]')
     // Fixture has exactly one closed bead (fx-002).

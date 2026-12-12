@@ -1412,16 +1412,13 @@ recorded on the run.
 | `ddx_runs_show` | `GET /api/runs/:id` | Show one run record with layer extension and attachment refs | read |
 | `ddx_runs_log` | `GET /api/runs/:id/log` | Raw logs / attachment bodies | read |
 | `ddx_runs_result` | `GET /api/runs/:id/result` | Structured result payload | read |
-| `ddx_artifact_regenerate` | `POST /api/artifacts/:id/regenerate` | Trigger regeneration of one artifact; returns the new run id | **write — narrow** |
 | (GraphQL) | `Mutation.runRequeue` | Re-queue the originating bead of an existing run record (manual operator re-queue from the Runs UI); requires `idempotencyKey`; emits a canonical `run_requeue` audit event on the bead (schema below) | **write — narrow** |
 
 The HTTP/MCP read surface is total over the unified run substrate.
 
-The write surfaces added by this feature are limited to
-`artifactRegenerate` and `runRequeue`. All other run invocation
-(layer-1 ad-hoc, layer-2 bead attempts, layer-3 queue drain) remains
-CLI-only. Additional write endpoints require a separate feature update;
-they are not implicit in this read-coverage expansion.
+The only write surface added by this feature is `runRequeue`. Run invocation
+(layer-1 ad-hoc, layer-2 bead attempts, and layer-3 queue drain) remains
+CLI-only. Additional write endpoints require a separate feature update.
 
 ### Re-queue audit event schema
 
@@ -1647,12 +1644,10 @@ records to remain inspectable during the migration window
 
 ## CONTRACT-003 Amendment
 
-This feature requires two narrow read-only-amendment-adjacent changes
-to CONTRACT-003: write surfaces for `artifactRegenerate` (HTTP/MCP) and
-`runRequeue` (GraphQL). `runRequeue` does not invoke the execution service —
-it reopens the originating bead so the existing `ddx work` loop can claim it
-again — but it is still a write because it mutates bead state and appends an
-audit event (see "Re-queue audit event schema" above).
+This feature adds one narrow write surface to CONTRACT-003. The GraphQL
+`runRequeue` mutation reopens the originating bead and appends an audit
+event (see "Re-queue audit event schema" above). The existing `ddx work`
+loop can then claim the bead again.
 No other write surfaces are added; in particular, layer-1, layer-2,
 and layer-3 invocation remain CLI-only.
 
@@ -1678,8 +1673,8 @@ FEAT-006 and not to this feature.
   mechanical queue drain only. Decisions like "comparison failed →
   enqueue reconciliation beads" are skill / plugin / workflow-tool
   territory.
-- **Server-side layer-1/2/3 invocation** — only `artifactRegenerate`
-  has a write endpoint in this feature.
+- **Server-side layer-1/2/3 invocation** — invocation remains CLI-only.
+  The `runRequeue` mutation updates bead state for the next queue drain.
 - **Workflow-specific action semantics** — phase routing, methodology
   scoring, tool-specific issue closing — delegated to workflow tools.
 - **Workflow-specific autonomy semantics** — DDx owns the mechanical retry,

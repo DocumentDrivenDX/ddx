@@ -37,16 +37,43 @@ type SymlinkMapping struct {
 	Target string `yaml:"target"` // the target path (where symlink points)
 }
 
+// PackageDoctorConfig is the optional `doctor` section of package.yaml.
+// `ddx doctor` loads required marketplace plugins from this section rather
+// than hardcoding the normal requirement list.
+type PackageDoctorConfig struct {
+	RequiredMarketplacePlugins []MarketplacePluginRequirement `yaml:"required_marketplace_plugins,omitempty"`
+}
+
+// MarketplacePluginRequirement is one marketplace plugin that doctor should
+// check. Availability is determined only from Skills and/or Paths hints —
+// never from DDx package-layer presence (project/global/baked-in).
+//
+// Availability sources (deterministic; doctor never shells out to npx):
+//   - Skills: a skill directory is available if it exists as a directory
+//     (relative paths resolve against the project root; ~ is expanded).
+//   - Paths: a plugin metadata path is available if the file or directory
+//     exists (same path resolution).
+//
+// A plugin is available if any configured hint exists.
+type MarketplacePluginRequirement struct {
+	Marketplace string   `yaml:"marketplace"`
+	Plugin      string   `yaml:"plugin"`
+	Install     string   `yaml:"install"`
+	Skills      []string `yaml:"skills,omitempty"`
+	Paths       []string `yaml:"paths,omitempty"`
+}
+
 // Package describes a single installable package.
 type Package struct {
-	Name        string         `yaml:"name"`
-	Version     string         `yaml:"version"`
-	Description string         `yaml:"description"`
-	Type        PackageType    `yaml:"type"`
-	Source      string         `yaml:"source"`
-	APIVersion  string         `yaml:"api_version,omitempty"`
-	Install     PackageInstall `yaml:"install"`
-	Keywords    []string       `yaml:"keywords,omitempty"`
+	Name        string              `yaml:"name"`
+	Version     string              `yaml:"version"`
+	Description string              `yaml:"description"`
+	Type        PackageType         `yaml:"type"`
+	Source      string              `yaml:"source"`
+	APIVersion  string              `yaml:"api_version,omitempty"`
+	Install     PackageInstall      `yaml:"install"`
+	Keywords    []string            `yaml:"keywords,omitempty"`
+	Doctor      PackageDoctorConfig `yaml:"doctor,omitempty"`
 	// Extra captures top-level keys not recognized by this DDx version so
 	// newer manifests can keep their unknown fields in memory without
 	// silently dropping them. See SD-018 "Manifest Versioning". Not

@@ -65,6 +65,10 @@ func TestWork_CtrlC_ExitsCleanlyNoUsageNoRawError(t *testing.T) {
 	t.Setenv("DDX_DISABLE_UPDATE_CHECK", "1")
 	env := NewTestEnvironment(t)
 	env.CreateDefaultConfig()
+	config, err := os.ReadFile(env.ConfigPath)
+	require.NoError(t, err)
+	// This fixture tests interruption after dispatch, independently of host load backoff.
+	env.CreateConfig(string(config) + "workers:\n  load_pressure_threshold: 1000000\n")
 	store := bead.NewStore(env.Dir + "/.ddx")
 	require.NoError(t, store.Init(context.Background()))
 	require.NoError(t, store.Create(context.Background(), &bead.Bead{
@@ -88,17 +92,27 @@ func TestWork_CtrlC_ExitsCleanlyNoUsageNoRawError(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
+		defer close(done)
 		done <- root.Execute()
+	}()
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("work command did not stop during cleanup")
+		}
 	}()
 
 	select {
 	case <-runner.started:
+	case err := <-done:
+		t.Fatalf("work command exited before dispatch: %v\n%s", err, buf.String())
 	case <-time.After(5 * time.Second):
 		t.Fatal("work executor did not start")
 	}
 	cancel()
 
-	var err error
 	select {
 	case err = <-done:
 	case <-time.After(5 * time.Second):

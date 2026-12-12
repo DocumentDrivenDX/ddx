@@ -27,8 +27,11 @@ func TestDoctorScopedToConfigChange(t *testing.T) {
 	workDir := makeWorkDirWithLegacySymlink(t)
 
 	factory := NewCommandFactory(workDir)
-	_, err := executeWithStdoutCapture(t, factory.NewRootCommand(), "doctor", "--paths", ".ddx.yml")
+	output, err := executeWithStdoutCapture(t, factory.NewRootCommand(), "doctor", "--paths", ".ddx.yml")
 	require.NoError(t, err, "doctor --paths .ddx.yml must exit 0 even when legacy symlinks are present")
+	require.NotContains(t, output, "Plugin Marketplace Skills", "scoped doctor must skip marketplace skill availability checks")
+	require.NotContains(t, output, "Global Install (", "scoped doctor must not report install topology")
+	require.NotContains(t, output, "Project Install (", "scoped doctor must not report install topology")
 }
 
 // TestDoctorScopedToResourceChange asserts that `ddx doctor --paths templates/foo`
@@ -76,6 +79,7 @@ func TestDoctorHookPathsDoesNotInvokeFullScope(t *testing.T) {
 	output, err := executeWithStdoutCapture(t, factory.NewRootCommand(),
 		"doctor", "--paths", ".ddx.yml templates/example.md")
 	require.NoError(t, err, "hook-style --paths with multiple staged files must not invoke full-scope doctor")
+	require.NotContains(t, output, "Plugin Marketplace Skills", "scoped doctor must skip marketplace skill availability checks")
 	require.NotContains(t, output, "Global Install (", "scoped doctor must not report install topology")
 	require.NotContains(t, output, "Project Install (", "scoped doctor must not report install topology")
 }
@@ -117,6 +121,7 @@ func TestDoctorScopedSkillValidationIgnoresInstallLayer(t *testing.T) {
 						"doctor --paths %s must exit 0 regardless of install layer; legacy symlinks must not be checked for skill-file-only staged sets",
 						stagingPath,
 					)
+					require.NotContains(t, output, "Plugin Marketplace Skills", "skill-file-only scoped doctor must skip marketplace skill availability checks")
 					require.NotContains(t, output, "Global Install (", "skill-file-only scoped doctor must not report install topology")
 					require.NotContains(t, output, "Project Install (", "skill-file-only scoped doctor must not report install topology")
 				})

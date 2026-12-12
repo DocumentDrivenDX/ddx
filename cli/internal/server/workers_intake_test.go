@@ -152,6 +152,9 @@ func setupWorkerIntakeFixture(t *testing.T) string {
 bead-quality:
   lint:
     block_threshold_score: 1
+workers:
+  # The intake fixture tests dispatch, independently of host load backoff.
+  load_pressure_threshold: 1000000
 `
 	require.NoError(t, os.WriteFile(filepath.Join(ddxDir, "config.yaml"), []byte(cfg), 0o644))
 	skillDir := filepath.Join(root, ".agents", "skills", "ddx", "bead-lifecycle")
@@ -184,6 +187,7 @@ func TestServerWorker_WiresPreClaimIntakeHook(t *testing.T) {
 	installWorkerIntakeStub(t, stub)
 
 	m := NewWorkerManager(root)
+	t.Cleanup(func() { stopProjectWorkers(t, m, root) })
 	record, err := m.StartExecuteLoop(ExecuteLoopWorkerSpec{
 		ProjectRoot: root,
 		Harness:     "claude",
@@ -215,6 +219,7 @@ func TestServerWorkerEstimatedDifficultySeedsFirstMinPower(t *testing.T) {
 	installWorkerIntakeStub(t, stub)
 
 	m := NewWorkerManager(root)
+	t.Cleanup(func() { stopProjectWorkers(t, m, root) })
 	record, err := m.StartExecuteLoop(ExecuteLoopWorkerSpec{
 		ProjectRoot: root,
 		Harness:     "claude",
@@ -269,6 +274,7 @@ func TestServerWorker_ReadinessUnavailableEvidence(t *testing.T) {
 	installWorkerIntakeStub(t, stub)
 
 	m := NewWorkerManager(root)
+	t.Cleanup(func() { stopProjectWorkers(t, m, root) })
 	record, err := m.StartExecuteLoop(ExecuteLoopWorkerSpec{
 		ProjectRoot: root,
 		Harness:     "claude",

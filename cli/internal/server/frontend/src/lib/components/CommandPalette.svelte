@@ -222,19 +222,6 @@
 		};
 	});
 
-	function handleKeydown(event: KeyboardEvent) {
-		if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-			event.preventDefault();
-			openPalette();
-			return;
-		}
-
-		if (event.key === 'Escape' && open) {
-			event.preventDefault();
-			closePalette();
-		}
-	}
-
 	function openPalette() {
 		query = '';
 		selectedValue = '';
@@ -244,10 +231,6 @@
 	}
 
 	function closePalette() {
-		open = false;
-	}
-
-	function handleDialogClose() {
 		open = false;
 	}
 
@@ -480,13 +463,10 @@
 	}
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
 <dialog
 	bind:this={dialogElement}
 	aria-label="Command palette"
 	class="m-auto w-[min(680px,calc(100vw-2rem))] overflow-hidden rounded-none border border-border-line bg-bg-elevated p-0 shadow-2xl shadow-fg-ink/20 backdrop:bg-fg-ink/45 dark:border-dark-border-line dark:bg-dark-bg-elevated dark:shadow-black/50"
-	onclose={handleDialogClose}
 	oncancel={handleDialogCancel}
 >
 	<Command.Root

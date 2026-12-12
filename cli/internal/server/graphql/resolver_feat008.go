@@ -27,9 +27,8 @@ import (
 )
 
 const (
-	paletteResultCap       = 50
-	efficacyWarningFloor   = 0.70
-	queuedPlaceholderState = "queued"
+	paletteResultCap     = 50
+	efficacyWarningFloor = 0.70
 )
 
 var pluginActionMu sync.Mutex
@@ -64,8 +63,6 @@ func (r *mutationResolver) WorkerDispatch(ctx context.Context, kind string, proj
 			return nil, fmt.Errorf("work worker dispatcher is not configured")
 		}
 		return r.Actions.DispatchWorker(ctx, kind, r.projectRoot(ctx, projectID), args)
-	case "realign-specs", "run-checks":
-		return nil, notInActiveProduct("worker kind " + kind)
 	default:
 		return nil, fmt.Errorf("unsupported worker kind %q", kind)
 	}
@@ -151,12 +148,6 @@ func (r *mutationResolver) PluginDispatch(ctx context.Context, name string, acti
 		return nil, err
 	}
 	return result, nil
-}
-
-// ComparisonDispatch is the resolver for the comparisonDispatch field.
-// The active product runs comparison through the compare-prompts skill, not this mutation.
-func (r *mutationResolver) ComparisonDispatch(ctx context.Context, arms []*ComparisonArmInput) (*ComparisonDispatchResult, error) {
-	return nil, notInActiveProduct("comparisonDispatch")
 }
 
 // PersonaBind is the resolver for the personaBind field.
@@ -1085,8 +1076,6 @@ func collectPaletteMatches(query string, workingDir string) []paletteMatch {
 
 	for _, action := range []struct{ id, label string }{
 		{"drain-queue", "Drain queue"},
-		{"realign-specs", "Re-align specs"},
-		{"run-checks", "Run checks"},
 	} {
 		if score, ok := paletteScore(query, action.id, action.label); ok {
 			out = append(out, paletteMatch{kind: "action", id: action.id, title: action.label, score: score, sortKey: "action:" + action.id})

@@ -21,6 +21,7 @@ import (
 	"github.com/DocumentDrivenDX/ddx/internal/metric"
 	"github.com/DocumentDrivenDX/ddx/internal/processmetrics"
 	"github.com/DocumentDrivenDX/ddx/internal/testutils"
+	"github.com/DocumentDrivenDX/ddx/internal/testutils/testprocess"
 )
 
 // TestMain isolates global config and scrubs all GIT_* environment variables.
@@ -32,6 +33,11 @@ import (
 // every subsequent git operation. Scrubbing at TestMain covers both raw
 // exec.Command calls AND the production code paths exercised by tests.
 func TestMain(m *testing.M) {
+	if err := testprocess.PreserveGoCache(); err != nil {
+		fmt.Fprintln(os.Stderr, "TestMain:", err)
+		os.Exit(1)
+	}
+
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "GIT_") {
 			if idx := strings.IndexByte(kv, '='); idx >= 0 {
@@ -5196,4 +5202,8 @@ func TestProjectScopedAgentWorkerRoutes(t *testing.T) {
 			t.Fatalf("expected 404, got %d: %s", w.Code, w.Body.String())
 		}
 	})
+}
+
+func TestIsolatedTestHomeKeepsGoCache(t *testing.T) {
+	testutils.AssertIsolatedGoCache(t)
 }

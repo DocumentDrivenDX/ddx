@@ -2,12 +2,28 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/DocumentDrivenDX/ddx/internal/config"
 )
+
+func isolateEmbeddedRunnerHome(t *testing.T) {
+	t.Helper()
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Cleanup(func() {
+		cache := filepath.Join(home, "go", "pkg", "mod")
+		if _, err := os.Stat(cache); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("expected no Go module cache under the provider home %s, stat error = %v", cache, err)
+		}
+	})
+}
 
 // TestRunLMStudioDispatchesThroughEmbeddedAgent is the regression for
 // ddx-501e87ef. An lmstudio candidate has Binary="" and
@@ -26,12 +42,7 @@ func TestRunLMStudioDispatchesThroughEmbeddedAgent(t *testing.T) {
 	// Isolate from the user's fizeau global config (~/.config/fizeau/config.yaml)
 	// so runAgentViaService does not make real HTTP connections to configured
 	// providers (which would block until TCP timeout).
-	homeDir, err := os.MkdirTemp("", "ddx-home-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(homeDir) })
-	t.Setenv("HOME", homeDir)
+	isolateEmbeddedRunnerHome(t)
 	mock := &mockExecutor{output: "should not be called"}
 	r := newTestRunner(mock)
 
@@ -53,12 +64,7 @@ func TestRunLMStudioDispatchesThroughEmbeddedAgent(t *testing.T) {
 
 // Same check for openrouter — same root cause, same fix.
 func TestRunOpenRouterDispatchesThroughEmbeddedAgent(t *testing.T) {
-	homeDir, err := os.MkdirTemp("", "ddx-home-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(homeDir) })
-	t.Setenv("HOME", homeDir)
+	isolateEmbeddedRunnerHome(t)
 	mock := &mockExecutor{output: "should not be called"}
 	r := newTestRunner(mock)
 
