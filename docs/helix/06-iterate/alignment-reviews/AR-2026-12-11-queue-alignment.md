@@ -11,6 +11,9 @@ ddx:
 ---
 # Alignment Review — December queue and feature trim
 
+The commits `34aa7c39be`, `e80c333ede` and `e96e413711` named here were squashed into
+`e24a83755f` on main (pull request 69).
+
 **Date:** 2026-12-11
 **Scope:** Fresh `origin/main` at `da1e52ad49`, 27 open or proposed beads, 10 open GitHub issues, 17 open pull requests, and trim §5.1.
 **Primary authority:** Vision 2.4.0, PRD 4.4.0, the feature registry, and AR-2026-12-03.

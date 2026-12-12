@@ -9,6 +9,9 @@ ddx:
 ---
 # Stranded history audit
 
+The commits `34aa7c39be`, `e80c333ede` and `e96e413711` named here were squashed into
+`e24a83755f` on main (pull request 69).
+
 **Base** `origin/main` at `da1e52ad49`.
 
 **Scope** 425 Source A and 63 Source B commits. The non-merge path filter outside `.ddx` found 50 Source A and seven Source B commits. The merge audit found one additional conflict resolution affecting product files. Both stranded refs remain intact.
