@@ -81,6 +81,20 @@ document browser, personas, skills, plugins, and `init`, `install`, `update`,
   007, 021, 022, 023, 024, 026, 028 and 029 are replaced by this decision at that
   point. ADR-002 is amended to cover only the document browser page.
 
+## Reading an old run record
+
+Run records left the checkout in December 2026. Commit `834e35dfb3` on `main` has all
+that were still tracked. Reading them needs a full clone, not a shallow one.
+
+```sh
+git ls-tree --name-only 834e35dfb3 .ddx/executions/
+git show 834e35dfb3:.ddx/executions/<attempt-id>/result.json
+```
+
+Records removed before that, on 10 May 2026, are in `d367772b9c`. To find a record in neither,
+use `git log --all -- '.ddx/executions/<attempt-id>/*'`. Files that were never committed
+exist only on the machine that made them.
+
 ## Alternatives
 
 | Option | Why not |
