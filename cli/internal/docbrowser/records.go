@@ -109,6 +109,17 @@ func scanRecords(set *scan.Set) ([]graphstore.Project, localRecords, error) {
 			Project: failure.Name, Path: ".", Kind: "project_scan_error", Message: failure.Err.Error(),
 		})
 	}
+	// Scanner errors can quote YAML values. Keep diagnostics readable and
+	// represent NUL explicitly because PostgreSQL text and JSONB reject it.
+	for i := range local.Issues {
+		issue := &local.Issues[i]
+		issue.Path = strings.ReplaceAll(issue.Path, "\x00", `\0`)
+		issue.Message = strings.ReplaceAll(issue.Message, "\x00", `\0`)
+	}
+	for i := range local.FailedProjects {
+		failure := &local.FailedProjects[i]
+		failure.Reason = strings.ReplaceAll(failure.Reason, "\x00", `\0`)
+	}
 	return graph, local, nil
 }
 

@@ -62,6 +62,10 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		'---\nddx: {id: TARGET}\n---\n# Cross-project target'
 	);
 	await writeFile(join(root, 'b/docs/nul.md'), '---\nddx: {id: NUL}\n---\ncontent\0');
+	await writeFile(
+		join(root, 'b/docs/review-nul.md'),
+		'---\nddx: {id: REVIEW, review: "a\\0b"}\n---\n'
+	);
 	await writeFile(join(root, 'b/docs/id-nul.md'), '---\nddx: {id: "nul\\0id"}\n---\n');
 	await writeFile(join(root, 'b/docs/long.md'), '---\nddx: {id: ' + 'x'.repeat(5000) + '}\n---\n');
 	await writeFile(
@@ -138,6 +142,7 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		await expect(page.getByRole('heading', { name: 'Document library' })).toBeVisible();
 		await expect(page.getByRole('status')).toContainText('Synced');
 		await expect(page.getByText('b · docs/nul.md · document contains a NUL byte')).toBeVisible();
+		await expect(page.getByText('docs/review-nul.md', { exact: false })).toContainText('a\\0b');
 		await expect(page.getByText('docs/id-nul.md', { exact: false })).toBeVisible();
 		await expect(page.getByText('docs/long.md', { exact: false })).toBeVisible();
 		const baseline = requests.length;

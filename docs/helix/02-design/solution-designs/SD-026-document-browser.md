@@ -931,5 +931,8 @@ decision record is ADR-030.
 ## Open Choices for the Owner
 
 1. **Candidate references.** Approve any of the five in §Candidate references.
-2. **Unencrypted copy.** Recommended: accept the residual in §Safety, which
-   offline reading requires.
+2. **Unencrypted copy.** Decide whether ddx may save an unencrypted document
+   copy to disk for offline reading. The current copy lives only in tab memory.
+3. **Document titles in Chrome.** Chrome records the titles of opened documents
+   in its session files. Decide whether to keep document-specific tab titles
+   or use a fixed title to keep document titles out of those files.
