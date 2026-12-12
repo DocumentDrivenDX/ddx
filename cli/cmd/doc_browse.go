@@ -11,7 +11,7 @@ import (
 	"github.com/DocumentDrivenDX/ddx/internal/docbrowser"
 	"github.com/DocumentDrivenDX/ddx/internal/docbrowser/graphstore"
 	"github.com/DocumentDrivenDX/ddx/internal/docbrowser/scan"
-	"github.com/DocumentDrivenDX/ddx/internal/server"
+	"github.com/DocumentDrivenDX/ddx/internal/docbrowser/web"
 	"github.com/spf13/cobra"
 )
 
@@ -41,7 +41,10 @@ func (f *CommandFactory) newDocBrowseCommand() *cobra.Command {
 				return errors.New("--port must be between 1 and 65535")
 			}
 
-			app := server.DocumentBrowserAssets()
+			app, err := web.BrowserBundle()
+			if err != nil {
+				return err
+			}
 			var plan docbrowser.WorkspacePlan
 			var unavailable error
 			if graphstore.TrussEnabled && !noTruss {

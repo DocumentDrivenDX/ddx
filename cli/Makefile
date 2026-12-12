@@ -23,23 +23,31 @@ PLATFORMS = \
 # Default target
 all: clean deps test build
 
-# Build SvelteKit frontend (required before Go build for //go:embed).
-# Skip rebuild when no source file is newer than the last build output.
-FRONTEND_SRC := $(shell find internal/server/frontend/src internal/server/frontend/static internal/server/frontend/browser -type f 2>/dev/null)
-FRONTEND_STAMP := internal/server/frontend/build/.frontend-build-stamp
-FRONTEND_VERIFY_DIR ?= internal/server/frontend/build
+# Build the two embedded web bundles when their inputs change.
+FRONTEND_DIR := internal/server/frontend
+DOCBROWSER_WEB_DIR := internal/docbrowser/web
+FRONTEND_SRC := $(shell find $(FRONTEND_DIR)/src $(FRONTEND_DIR)/static -type f)
+DOCBROWSER_WEB_SRC := $(shell find $(DOCBROWSER_WEB_DIR)/browser $(DOCBROWSER_WEB_DIR)/src -type f)
+FRONTEND_STAMP := $(FRONTEND_DIR)/build/.frontend-build-stamp
+DOCBROWSER_WEB_STAMP := $(DOCBROWSER_WEB_DIR)/build/.frontend-build-stamp
+FRONTEND_VERIFY_DIR ?= $(FRONTEND_DIR)/build
+DOCBROWSER_WEB_VERIFY_DIR ?= $(DOCBROWSER_WEB_DIR)/build/browser
 
-frontend-build: $(FRONTEND_STAMP)
+frontend-build: $(FRONTEND_STAMP) $(DOCBROWSER_WEB_STAMP)
 
-$(FRONTEND_STAMP): $(FRONTEND_SRC) internal/server/frontend/package.json internal/server/frontend/svelte.config.js internal/server/frontend/vite.config.ts
+$(FRONTEND_STAMP): $(FRONTEND_SRC) $(addprefix $(FRONTEND_DIR)/,package.json bun.lock svelte.config.js vite.config.ts)
 	@echo "Building SvelteKit frontend..."
-	cd internal/server/frontend && bun install --frozen-lockfile && bun run build
-	@touch internal/server/frontend/build/.gitkeep $(FRONTEND_STAMP)
+	cd $(FRONTEND_DIR) && bun install --frozen-lockfile && bun run build
+	@touch $(dir $@).gitkeep $@
+
+$(DOCBROWSER_WEB_STAMP): $(DOCBROWSER_WEB_SRC) $(addprefix $(DOCBROWSER_WEB_DIR)/,package.json bun.lock)
+	@echo "Building document browser..."
+	cd $(DOCBROWSER_WEB_DIR) && bun install --frozen-lockfile && bun run build
+	@touch $(dir $@).gitkeep $@
 
 # Force a frontend rebuild regardless of timestamps
 frontend-rebuild:
-	@echo "Rebuilding SvelteKit frontend (forced)..."
-	cd internal/server/frontend && bun install --frozen-lockfile && bun run build
+	@$(MAKE) --no-print-directory -B frontend-build
 	@$(MAKE) --no-print-directory frontend-verify
 
 # Verify the embedded frontend bundle is internally consistent: every
@@ -70,18 +78,19 @@ frontend-verify:
 	if [ $$missing -gt 0 ]; then \
 		echo "frontend-verify: $$missing referenced asset(s) missing — run 'make frontend-rebuild'"; \
 		exit 1; \
-	fi; \
-	if [ ! -s browser/index.html ]; then \
+	fi
+	@if [ ! -s "$(DOCBROWSER_WEB_VERIFY_DIR)/index.html" ]; then \
 		echo "frontend-verify: browser bundle is missing or incomplete"; \
 		exit 1; \
 	fi; \
-	browser_refs=$$(grep -hoE "[\"']/assets/[^\"']+[\"']" browser/index.html | tr -d "\"'" | sort -u); \
+	cd "$(DOCBROWSER_WEB_VERIFY_DIR)" && \
+	browser_refs=$$(grep -hoE "[\"']/assets/[^\"']+[\"']" index.html | tr -d "\"'" | sort -u); \
 	if [ -z "$$browser_refs" ]; then \
 		echo "frontend-verify: browser bundle is missing or incomplete"; \
 		exit 1; \
 	fi; \
 	for ref in $$browser_refs; do \
-		if [ ! -f "browser$$ref" ] && [ ! -f "browser$$ref.gz" ]; then \
+		if [ ! -f ".$$ref" ] && [ ! -f ".$$ref.gz" ]; then \
 			echo "frontend-verify: browser bundle is missing or incomplete ($$ref)"; \
 			exit 1; \
 		fi; \
@@ -89,13 +98,13 @@ frontend-verify:
 	echo "  ok"
 
 # Verify that Go package discovery never descends into frontend node_modules.
-# The CLI module owns the server/frontend build, while node_modules is a
+# The CLI module owns both web builds, while each node_modules is a
 # separate nested module boundary used to keep third-party Go packages out of
 # `go list ./...` and `go test ./...`.
 go-discovery-verify:
 	@echo "Verifying Go discovery excludes frontend node_modules..."
-	@cd . && if go list ./... | grep -q 'frontend/node_modules'; then \
-		echo "go list discovered packages under internal/server/frontend/node_modules"; \
+	@packages=$$(go list ./...) && if printf '%s\n' "$$packages" | grep -q '/node_modules/'; then \
+		echo "go list discovered packages under node_modules"; \
 		exit 1; \
 	fi
 

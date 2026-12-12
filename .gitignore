@@ -170,6 +170,8 @@ build/
 # gitignored via frontend/.gitignore.
 !cli/internal/server/frontend/build/
 !cli/internal/server/frontend/build/.gitkeep
+!cli/internal/docbrowser/web/build/
+!cli/internal/docbrowser/web/build/.gitkeep
 .next/
 out/
 .nuxt/

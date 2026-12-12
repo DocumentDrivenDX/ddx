@@ -59,12 +59,10 @@ ddx doc browse (Go, 127.0.0.1)                     browser, same origin
 - `cli/cmd/doc_browse.go`: `ddx doc browse [--workspace name]
   [--project name=path ...] [--port n]`.
   It overrides the `doc` command's pre-run so it registers with no `ddx server`.
-- Frontend: a second Vite entry, `cli/internal/server/frontend/browser/`, without
-  SvelteKit (whose inline bootstrap script and GraphQL root layout the CSP and
-  listener refuse). It may import `D3Graph`. The editor, `documentWrite`, and
-  integrity repair are not used.
-- `cli/internal/server/frontend/src/browse/`: sanitizer, PGlite schema, apply,
-  and **every query**. (Not `src/lib/`: the root `.gitignore` ignores `lib/`.)
+- `cli/internal/docbrowser/web/browser/` holds the standalone Vite app.
+  `web/embed.go` embeds the bundle for `ddx doc browse`.
+- `cli/internal/docbrowser/web/src/browse/` holds the sanitizer, PGlite
+  schema, apply code, and queries.
 
 **One graph model, one set of queries.** The model is §Domain Model: Go declares
 the record types in `graphstore`, and the page's schema holds the same records.
@@ -383,7 +381,7 @@ and document revision `r1`.
 
 ### Weft browser copy
 
-An opt-in frontend build sets `DDX_WEFT_WEB_DIR` to a directory containing
+An opt-in build from `cli/internal/docbrowser/web` sets `DDX_WEFT_WEB_DIR` to a directory containing
 `weft_wasm.js` and `weft_wasm_bg.wasm` from Weft's copy-only browser build at
 `b27a5f01` or a compatible release. These files are staged into the generated
 bundle. The ordinary build keeps its existing copy and needs neither file.
@@ -646,13 +644,10 @@ routes or `app.html`, `.github/`, `go.mod`, the HELIX or Stemma repositories, or
 
 ### A: Listener, sign-in, safe rendering
 
-Files (new unless said). Frontend paths are under `cli/internal/server/frontend/`.
+Frontend paths below are relative to `cli/internal/docbrowser/web/`.
 
-- `cli/internal/server/browser_bundle.go`, the only file A adds or changes there
-  besides one test:
-  `func BrowserBundle() (fs.FS, error) { return fs.Sub(frontendFiles, "frontend/build/browser") }`.
-  The existing `//go:embed all:frontend/build` already compiles on a clean
-  checkout; add no other embed.
+- `embed.go` embeds `all:build`. `browser_bundle.go` exposes the app as an `fs.FS`.
+  The tracked `build/.gitkeep` lets a clean checkout compile.
 - `cli/internal/docbrowser/{server.go,auth.go,static.go,server_test.go}`. It does
   not import `internal/server`; the app arrives as an `fs.FS`.
 
@@ -674,18 +669,15 @@ Files (new unless said). Frontend paths are under `cli/internal/server/frontend/
   `.wasm`, or `.data` file over 100 KB with `<name>.gz`; fails if
   `build/browser/index.html` is missing.
 - `src/browse/sanitize.ts`, `markdown.ts`, `markdown.worker.ts`, and `sanitize.test.ts`.
-- Edit `package.json`: `"build": "vite build && bun run browser/build.mjs"`, so
-  the Makefile, release, heavy, and verify scripts build both unchanged (order
-  matters: the first build empties `build/`). Add exact `"dompurify": "3.4.13"`
-  (dependency) and `"jsdom": "29.0.2"` (dev); commit `bun.lock`. Use the existing
-  `marked`. Do not import `isomorphic-dompurify` here.
-- Edit `cli/Makefile`: add `internal/server/frontend/browser` to the
-  `FRONTEND_SRC` search; after its existing checks, `frontend-verify` also fails
-  with "browser bundle is missing or incomplete" unless
-  `$(FRONTEND_VERIFY_DIR)/browser/index.html` is non-empty and each `/assets/`
-  file it names exists, as is or as `.gz`. Release runs this before `go build`.
-- Edit `cli/internal/server/release_workflow_test.go`: give the `complete`
-  fixture a browser bundle and add a case without one.
+- `package.json` builds the browser with `bun run browser/build.mjs`. The
+  browser locks its own dependencies, including `dompurify`, `jsdom`, and
+  `marked`.
+- `cli/Makefile` builds and verifies both bundles until the legacy server is
+  removed. The browser check uses `$(DOCBROWSER_WEB_VERIFY_DIR)` and accepts
+  referenced assets with or without gzip compression. Release verifies
+  both bundles before `go build`.
+- `release_workflow_test.go` guards the release artifact, including both
+  bundle directories and rejection of incomplete bundles.
 
 Listener behaviour:
 
@@ -751,7 +743,7 @@ Acceptance:
 4. `sanitize.test.ts` (Node, window from `jsdom`): the T-SAN payloads, including
    same-origin image and link paths such as `/api/x` and `//host`, are inert;
    ordinary markdown, relative links, and resolved images survive.
-5. `bun run build` leaves `build/browser/index.html` with no inline script, and
+5. `bun run build` leaves `build/index.html` with no inline script, and
    `make frontend-verify` passes.
 
 Also must not touch: `cli/internal/docbrowser/scan`, `cli/internal/docgraph`,
