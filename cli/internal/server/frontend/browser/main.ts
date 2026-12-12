@@ -32,12 +32,10 @@ async function signIn() {
 	}
 }
 
-sample.replaceChildren(
-	renderDocument(window, '## Sample document\n\nRead **Markdown** in the browser.', {
-		document: () => null,
-		image: () => null
-	})
-);
+void renderDocument(window, '## Sample document\n\nRead **Markdown** in the browser.', {
+	document: () => null,
+	image: () => null
+}).then((fragment) => sample.replaceChildren(fragment));
 status.textContent = signInHint;
 window.addEventListener('hashchange', () => void signIn());
 void signIn();

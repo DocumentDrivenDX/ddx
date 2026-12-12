@@ -24,7 +24,7 @@ func TestSync(t *testing.T) {
 		var projects []scan.Config
 		for _, name := range []string{"a", "b"} {
 			path := filepath.Join(root, name)
-			require.NoError(t, os.CopyFS(path, os.DirFS("scan/testdata/corpus-"+name)))
+			require.NoError(t, os.CopyFS(path, os.DirFS("scan/testdata/.corpora/corpus-"+name)))
 			projects = append(projects, scan.Config{Name: name, Path: path})
 		}
 		first, err := scan.Load(t.Context(), projects)
@@ -93,17 +93,33 @@ func TestSync(t *testing.T) {
 			`c:X: project "c" is not loaded`, `No Such Page: not found`,
 		}, unresolved)
 
-		// A failed second scan leaves the graph, local records, and cursor intact.
-		require.NoError(t, os.Rename(projects[1].Path, filepath.Join(root, "disappeared")))
+		// The missing root retains b's last copy. The healthy project's copy
+		// advances, and its cross-project references still resolve against b.
+		require.NoError(t, os.Rename(filepath.Join(projects[1].Path, "docs"), filepath.Join(root, "b-disappeared")))
+		require.NoError(t, os.WriteFile(filepath.Join(projects[0].Path, "docs", "new.md"),
+			[]byte("---\nddx: {id: new, depends_on: ['b:FEAT-1']}\n---\n# New\n"), 0o644))
+		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+		partial := client.full(t, initial.Position)
+		require.NotEqual(t, initial.Position, partial.Position)
+		require.Equal(t, initial.Projects[1], partial.Projects[1])
+		require.Equal(t, initial.BodyFor("b", "FEAT-1"), partial.BodyFor("b", "FEAT-1"))
+		require.Equal(t, "# New\n", partial.BodyFor("a", "new"))
+		require.Len(t, partial.Links, len(initial.Links)+1)
+		require.Contains(t, partial.Issues, issueRecord{
+			Project: "b", Path: projects[1].Path, Kind: "scan_error",
+			Message: "no readable document root: \"docs\": document root does not exist",
+		})
+		// If every root fails, keep the last published graph and cursor.
+		require.NoError(t, os.Rename(filepath.Join(projects[0].Path, "docs"), filepath.Join(root, "a-disappeared")))
 		failed := client.post("/api/refresh", nil, true)
 		require.Equal(t, http.StatusInternalServerError, failed.Code)
 		var scanFailure syncError
 		require.NoError(t, json.Unmarshal(failed.Body.Bytes(), &scanFailure))
 		require.Equal(t, "scan", scanFailure.Error)
 		require.NotEmpty(t, scanFailure.Message)
-		require.Equal(t, initial, client.full(t, ""))
-		client.current(t, initial.Position)
-		require.Equal(t, uint64(1), s.generation)
+		require.Equal(t, partial, client.full(t, ""))
+		client.current(t, partial.Position)
+		require.Equal(t, uint64(2), s.generation)
 	})
 
 	t.Run("text-only changes invalidate the ddx generation", func(t *testing.T) {

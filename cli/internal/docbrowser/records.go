@@ -95,6 +95,11 @@ func scanRecords(set *scan.Set) ([]graphstore.Project, localRecords, error) {
 	for _, ref := range set.Unresolved {
 		local.Issues = append(local.Issues, unresolvedIssue(ref))
 	}
+	for _, failure := range set.Failures {
+		local.Issues = append(local.Issues, issueRecord{
+			Project: failure.Name, Path: failure.Path, Kind: "scan_error", Message: failure.Err.Error(),
+		})
+	}
 	return graph, local, nil
 }
 

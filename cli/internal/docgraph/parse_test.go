@@ -75,6 +75,7 @@ func TestSplitReference(t *testing.T) {
 		{"refs:x", "", "refs:x"},
 		{"code_refs:x", "", "code_refs:x"},
 		{"paths:x", "", "paths:x"},
+		{"https://example.com/x", "", "https://example.com/x"},
 	} {
 		project, id := SplitReference(tc.raw)
 		require.Equal(t, tc.project, project, tc.raw)

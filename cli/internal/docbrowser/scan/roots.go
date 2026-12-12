@@ -28,10 +28,10 @@ func projectPath(path string) (string, error) {
 func loadRoots(project *os.Root, dir string, digests map[string][sha256.Size]byte) ([]string, []Issue, error) {
 	graphs := ddxroot.JoinRelative("graphs")
 	entries, err := fs.ReadDir(project.FS(), filepath.ToSlash(graphs))
+	var issues []Issue
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, err
+		issues = append(issues, Issue{Kind: "scan_error", Path: filepath.ToSlash(graphs), Message: err.Error()})
 	}
-
 	var declared []string
 	for _, entry := range entries {
 		ext := strings.ToLower(filepath.Ext(entry.Name()))
@@ -41,7 +41,8 @@ func loadRoots(project *os.Root, dir string, digests map[string][sha256.Size]byt
 		var config docgraph.GraphConfig
 		path := filepath.Join(graphs, entry.Name())
 		if err := readRootConfig(project, path, &config, digests); err != nil {
-			return nil, nil, err
+			issues = append(issues, Issue{Kind: "scan_error", Path: filepath.ToSlash(path), Message: err.Error()})
+			continue
 		}
 		declared = append(declared, config.Roots...)
 	}
@@ -54,7 +55,7 @@ func loadRoots(project *os.Root, dir string, digests map[string][sha256.Size]byt
 		Methodologies []flow `yaml:"methodologies"`
 	}
 	if err := readRootConfig(project, helixConfig, &helix, digests); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, err
+		issues = append(issues, Issue{Kind: "scan_error", Path: helixConfig, Message: err.Error()})
 	}
 	flows := helix.Flows
 	if flows == nil {
@@ -66,11 +67,14 @@ func loadRoots(project *os.Root, dir string, digests map[string][sha256.Size]byt
 
 	declared = slices.DeleteFunc(declared, func(path string) bool { return strings.TrimSpace(path) == "" })
 	if len(declared) == 0 {
-		return nil, nil, fmt.Errorf("no document roots declared in %s/*.yml or %s", filepath.ToSlash(graphs), helixConfig)
+		if len(issues) > 0 {
+			return nil, issues, unusableRoots(issues)
+		}
+		return nil, issues, fmt.Errorf("no document roots declared in %s/*.yml or %s", filepath.ToSlash(graphs), helixConfig)
 	}
 
 	var roots []string
-	var issues []Issue
+	var identities []fs.FileInfo
 	for _, raw := range declared {
 		target := filepath.Clean(raw)
 		if !filepath.IsAbs(target) {
@@ -87,7 +91,8 @@ func loadRoots(project *os.Root, dir string, digests map[string][sha256.Size]byt
 			issues = append(issues, Issue{Kind: "invalid_root", Path: filepath.ToSlash(rel), Message: "document root does not exist"})
 			continue
 		case err != nil:
-			return nil, nil, err
+			issues = append(issues, Issue{Kind: "invalid_root", Path: filepath.ToSlash(rel), Message: err.Error()})
+			continue
 		}
 		if _, inside := containedPath(dir, resolved); !inside {
 			issues = append(issues, Issue{Kind: "outside_project", Path: filepath.ToSlash(rel), Message: "document root leaves the project"})
@@ -99,16 +104,31 @@ func loadRoots(project *os.Root, dir string, digests map[string][sha256.Size]byt
 		}
 		info, err := project.Stat(rel)
 		if err != nil {
-			return nil, nil, err
+			issues = append(issues, Issue{Kind: "invalid_root", Path: filepath.ToSlash(rel), Message: err.Error()})
+			continue
 		}
 		if !info.IsDir() {
 			issues = append(issues, Issue{Kind: "invalid_root", Path: filepath.ToSlash(rel), Message: "document root is not a directory"})
 			continue
 		}
-		roots = append(roots, rel)
+		if !slices.ContainsFunc(identities, func(other fs.FileInfo) bool { return os.SameFile(info, other) }) {
+			roots = append(roots, rel)
+			identities = append(identities, info)
+		}
+	}
+	if len(roots) == 0 {
+		return nil, issues, unusableRoots(issues)
 	}
 	slices.Sort(roots)
-	return slices.Compact(roots), issues, nil
+	return roots, issues, nil
+}
+
+func unusableRoots(issues []Issue) error {
+	reasons := make([]string, 0, len(issues))
+	for _, issue := range issues {
+		reasons = append(reasons, fmt.Sprintf("%q: %s", issue.Path, issue.Message))
+	}
+	return fmt.Errorf("no readable document root: %s", strings.Join(reasons, "; "))
 }
 
 func readRootConfig(project *os.Root, path string, out any, digests map[string][sha256.Size]byte) error {
@@ -116,10 +136,10 @@ func readRootConfig(project *os.Root, path string, out any, digests map[string][
 	if err != nil {
 		return fmt.Errorf("read root configuration %s: %w", path, err)
 	}
+	digests[path] = sha256.Sum256(raw)
 	if err := yaml.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("parse root configuration %s: %w", path, err)
 	}
-	digests[path] = sha256.Sum256(raw)
 	return nil
 }
 

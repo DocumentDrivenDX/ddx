@@ -16,6 +16,8 @@ func TestDocUnresolved(t *testing.T) {
 	env.CreateDefaultConfig()
 	env.CreateFile(".helix.yml", "flows: [{root: docs}]\n")
 	env.CreateFile("docs/doc.md", "---\nddx: {id: DOC, depends_on: [OTHER, 'missing:X']}\n---\n")
+	env.CreateFile("docs/review.md", "---\nddx: {id: REVIEW, depends_on: [\"bad\\nname\\x1b[31m\", 'https://example.com/x']}\n---\n")
+	env.CreateFile("docs/invalid.md", "---\nddx: [\n---\n")
 	other := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(other, "docs"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(other, ".helix.yml"), []byte("flows: [{root: docs}]\n"), 0o644))
@@ -25,6 +27,10 @@ func TestDocUnresolved(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, output, "a: docs/doc.md: OTHER: not found; did you mean b:OTHER (\"Other document\")?\n"+
 		"a: docs/doc.md: missing:X: project \"missing\" is not loaded\n")
+	require.Contains(t, output, `a: docs/review.md: "bad\nname\x1b[31m": not found`)
+	require.Contains(t, output, "a: docs/review.md: https://example.com/x: not found")
+	require.NotContains(t, output, "\x1b[31m")
+	require.Contains(t, output, "a: docs/invalid.md: parse_error:")
 
 	output, err = env.RunCommand("doc", "unresolved", "--project", "b="+other)
 	require.NoError(t, err)
@@ -35,6 +41,14 @@ func TestDocUnresolved(t *testing.T) {
 	output, err = env.RunCommand("doc", "unresolved")
 	require.NoError(t, err)
 	require.Contains(t, output, name+": docs/doc.md: OTHER: not found")
+
+	env.CreateFile(".helix.yml", "flows: [{root: dcos}]\n")
+	output, err = env.RunCommand("doc", "unresolved")
+	require.ErrorContains(t, err, "dcos")
+	require.NotContains(t, output, "No unresolved references.")
+	output, err = env.RunCommand("doc", "unresolved", "--project", "a="+env.Dir, "--project", "b="+other)
+	require.NoError(t, err)
+	require.Contains(t, output, `scan project "a": no readable document root: "dcos"`)
 }
 
 func TestDocDepsExternal(t *testing.T) {

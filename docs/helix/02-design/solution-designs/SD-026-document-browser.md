@@ -80,9 +80,12 @@ a requirement citation through a document's upstream. `ddx doc` keeps using
 `roots` of `.ddx/graphs/*.yml` (`docgraph.LoadGraphConfigs`) and the `root` of
 each flow in `.helix.yml` (`flows`, or the legacy `methodologies`), together.
 Only files under them are read; there is no whole-repository fallback. A project
-that declares none refuses to load and names both files. A root that resolves
-outside the project is an issue and is not read. HELIX and Stemma each declare
-one (`docs/helix/`, `docs/stemma/`).
+that declares none refuses to load and names both files. An unreadable or
+out-of-project root is an issue and is skipped. If no declared root can be
+read, that project fails. A readable empty root is valid. Unreadable documents
+or folders and broken local image references become issues while the scan keeps
+the other documents. Documents over 32 MiB are listed as issues without reading
+their contents. HELIX and Stemma each declare one (`docs/helix/`, `docs/stemma/`).
 
 The scanner reuses `docgraph.ParseDocument` per file, not `BuildGraph`, because
 `BuildGraph` drops the second file of a duplicate id, drops unresolved
@@ -236,9 +239,12 @@ A refresh is manual (a button, `POST /api/refresh`); there is no watcher. One
 runs at a time.
 
 - **Refresh.** It scans every project in the user's list (the scan checks itself,
-  job B). A listed project that is missing, unreadable, or fails stops the whole
-  update. Then, under one write lock, it calls `Replace` with all of them and
-  swaps in the ddx-only data. A failure keeps the previous graph and data.
+  job B). A failed project retains its last good scan and timestamp, or stays
+  absent if it has never loaded. Its failure is published as an issue while
+  healthy projects advance. References resolve against the combined set. Under
+  one write lock, it calls `Replace` with that set and swaps in the ddx-only
+  data. If every project fails or the store rejects the replacement, the
+  previous generation stays available and refresh returns an error.
 - **Generation.** ddx's own number, raised by every published refresh and by a
   switch to another store, so it moves
   when text, issues, or the project list change even if the graph's position does
@@ -583,7 +589,7 @@ Files (new unless said). Frontend paths are under `cli/internal/server/frontend/
 - `browser/build.mjs`: runs that Vite build; replaces every `.js`, `.css`,
   `.wasm`, or `.data` file over 100 KB with `<name>.gz`; fails if
   `build/browser/index.html` is missing.
-- `src/browse/sanitize.ts` and `sanitize.test.ts`.
+- `src/browse/sanitize.ts`, `markdown.worker.ts`, and `sanitize.test.ts`.
 - Edit `package.json`: `"build": "vite build && bun run browser/build.mjs"`, so
   the Makefile, release, heavy, and verify scripts build both unchanged (order
   matters: the first build empties `build/`). Add exact `"dompurify": "3.4.13"`
@@ -621,10 +627,13 @@ export type Resolve = {
   document(relPath: string): string | null; // in-app route
   image(relPath: string): string | null;    // blob: URL made from copied bytes
 };
-export function renderDocument(window: Window, markdown: string, resolve: Resolve): DocumentFragment;
+export function renderDocument(window: Window, markdown: string, resolve: Resolve): Promise<DocumentFragment>;
 ```
 
-`marked`, then DOMPurify (created from `window`) with `RETURN_DOM_FRAGMENT`,
+`marked` runs in a disposable worker so a slow parse cannot block the page. A
+parse that fails or exceeds two seconds displays the original Markdown as
+plain text. If sanitizing yields no fragment, the same fallback preserves the
+document text. DOMPurify (created from `window`) uses `RETURN_DOM_FRAGMENT`,
 `ALLOWED_TAGS` `h1 h2 h3 h4 h5 h6 p a ul ol li blockquote pre code em strong
 del hr br table thead tbody tr th td img sup sub`, `ALLOWED_ATTR` `href src alt title`, no
 `data-` or ARIA attributes. Then one pass over the returned fragment, which is the
@@ -829,9 +838,11 @@ Acceptance:
    set, and each reference left out is an issue; a full answer has the shape of
    §Sync; token needed; another `format`, higher or lower, gets 409 and no
    records; a current position is answered alone; after a refresh that changed
-   only text, the old position gets the new text; a failed scan keeps the
-   previous generation and position. With a fake `Store`: a sync before the first
-   publish is 503 though the store holds data; `ErrNotReady` is 503;
+   only text, the old position gets the new text; one failed project retains its
+   previous scan and reports an issue while the others advance; when every
+   project fails, the previous generation and position stay. With a fake
+   `Store`: a sync before the first publish is 503 though the store holds data;
+   `ErrNotReady` is 503;
    `ErrStartOver` answers once, with `reset`, nothing from the first try; an error
    after some items sends none of them; a new run does not pass it an old run's
    position.

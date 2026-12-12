@@ -16,20 +16,38 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/DocumentDrivenDX/ddx/internal/docgraph"
 	internalgit "github.com/DocumentDrivenDX/ddx/internal/git"
 	"github.com/russross/blackfriday/v2"
 )
 
-const maxCopyBytes = 2 * 1024 * 1024
+const (
+	maxCopyBytes          = 2 * 1024 * 1024
+	maxScanBytes          = 32 * 1024 * 1024
+	maxImageCandidateWork = 32 * 1024 * 1024
+	maxTitleBytes         = 4096
+)
 
 type Config struct{ Name, Path string }
 
 type Set struct {
 	Projects   []Project
 	Unresolved []Unresolved
+	Failures   []ProjectFailure
 }
+
+type ProjectFailure struct {
+	Name string
+	Path string
+	Err  error
+}
+
+func (f ProjectFailure) Error() string {
+	return fmt.Sprintf("scan project %q: %v", f.Name, f.Err)
+}
+
 type Project struct {
 	Name, Path, Commit string
 	Dirty              bool
@@ -72,13 +90,16 @@ type documentSource struct {
 	digest [sha256.Size]byte
 }
 
+type imageCandidate struct{ path, document string }
+
 func (s snapshot) equal(other snapshot) bool {
 	return s.path == other.path && s.head == other.head && s.dirty == other.dirty &&
 		slices.Equal(s.roots, other.roots) && maps.Equal(s.configs, other.configs) &&
 		maps.Equal(s.docs, other.docs) && maps.Equal(s.images, other.images)
 }
 
-// Load returns a resolved set after verifying that its source files stayed stable.
+// Load reports failed projects alongside any stable projects. It fails outright
+// if no configured project can be scanned.
 func Load(ctx context.Context, projects []Config) (*Set, error) {
 	return load(ctx, projects, nil)
 }
@@ -88,37 +109,62 @@ func load(ctx context.Context, configs []Config, beforeRecheck func()) (*Set, er
 	if err != nil {
 		return nil, err
 	}
-	for range 2 {
+	for attempt := range 2 {
 		result := &Set{}
-		snapshots := make([]snapshot, len(configs))
-		candidates := make([][]string, len(configs))
-		for i, config := range configs {
+		type scanned struct {
+			config     Config
+			project    Project
+			snapshot   snapshot
+			candidates []imageCandidate
+		}
+		var pending []scanned
+		fail := func(config Config, err error) {
+			result.Failures = append(result.Failures, ProjectFailure{Name: config.Name, Path: config.Path, Err: err})
+		}
+		for _, config := range configs {
 			project, before, images, err := scanProject(ctx, config, false, nil)
-			if err != nil {
-				return nil, fmt.Errorf("scan project %q: %w", config.Name, err)
-			}
-			snapshots[i], candidates[i] = before, images
-			result.Projects = append(result.Projects, project)
-		}
-		resolve(result)
-		if beforeRecheck != nil {
-			beforeRecheck()
-		}
-
-		stable := true
-		for i, config := range configs {
-			_, after, _, err := scanProject(ctx, config, true, candidates[i])
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			if err != nil || !snapshots[i].equal(after) {
-				stable = false
-				break
+			if err != nil {
+				fail(config, err)
+				continue
 			}
+			pending = append(pending, scanned{config, project, before, images})
 		}
-		if stable {
-			return result, nil
+		if beforeRecheck != nil && len(pending) > 0 {
+			beforeRecheck()
 		}
+
+		retry := false
+		for _, item := range pending {
+			_, after, _, err := scanProject(ctx, item.config, true, item.candidates)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err != nil || !item.snapshot.equal(after) {
+				if attempt == 0 {
+					retry = true
+					break
+				}
+				fail(item.config, errors.Join(errors.New("checkout changed during scan"), err))
+				continue
+			}
+			result.Projects = append(result.Projects, item.project)
+		}
+		if retry {
+			continue
+		}
+		if len(result.Projects) == 0 && len(result.Failures) > 0 {
+			errs := make([]error, 0, len(result.Failures))
+			for _, failure := range result.Failures {
+				errs = append(errs, failure)
+			}
+			return nil, errors.Join(errs...)
+		}
+		slices.SortFunc(result.Failures, func(a, b ProjectFailure) int { return strings.Compare(a.Name, b.Name) })
+		resolve(result)
+		return result, nil
 	}
 	return nil, errors.New("checkout changed during scan")
 }
@@ -150,7 +196,7 @@ func configureProjects(configs []Config) ([]Config, error) {
 	return configs, nil
 }
 
-func scanProject(ctx context.Context, config Config, recheck bool, candidates []string) (Project, snapshot, []string, error) {
+func scanProject(ctx context.Context, config Config, recheck bool, candidates []imageCandidate) (Project, snapshot, []imageCandidate, error) {
 	s := snapshot{
 		configs: make(map[string][sha256.Size]byte),
 		docs:    make(map[string]documentSource),
@@ -172,42 +218,71 @@ func scanProject(ctx context.Context, config Config, recheck bool, candidates []
 	}
 	s.roots = roots
 	s.head, s.dirty, err = gitState(ctx, path, roots)
+	if ctx.Err() != nil {
+		return Project{}, s, nil, ctx.Err()
+	}
 	if err != nil {
-		return Project{}, s, nil, err
+		issues = append(issues, Issue{Kind: "git_status", Path: ".", Message: err.Error()})
 	}
 	project := Project{Name: config.Name, Path: path, Commit: s.head, Dirty: s.dirty, ScannedAt: time.Now().UTC(), Issues: issues}
-	candidateSet := make(map[string]bool)
+	candidateSet := make(map[imageCandidate]bool)
+	var readable []string
 	for _, relativeRoot := range roots {
 		err := walkDocuments(ctx, root, relativeRoot, &project, s.docs, recheck, candidateSet)
-		if err != nil {
-			return Project{}, s, nil, err
+		if ctx.Err() != nil {
+			return Project{}, s, nil, ctx.Err()
 		}
+		if err != nil {
+			project.Issues = append(project.Issues, Issue{Kind: "invalid_root", Path: filepath.ToSlash(relativeRoot), Message: err.Error()})
+			continue
+		}
+		readable = append(readable, relativeRoot)
 	}
+	if len(readable) == 0 {
+		return Project{}, s, nil, unusableRoots(project.Issues)
+	}
+	s.roots = readable
 	if !recheck {
-		candidates = slices.Sorted(maps.Keys(candidateSet))
+		candidates = slices.SortedFunc(maps.Keys(candidateSet), func(a, b imageCandidate) int {
+			if order := strings.Compare(a.path, b.path); order != 0 {
+				return order
+			}
+			return strings.Compare(a.document, b.document)
+		})
 	}
-	for _, path := range candidates {
+	var previousPath string
+	var imageErr error
+	for _, candidate := range candidates {
 		if err := ctx.Err(); err != nil {
 			return Project{}, s, nil, err
 		}
-		data, err := readImage(root, project.Path, path)
-		if err != nil {
-			return Project{}, s, nil, err
+		if candidate.path != previousPath {
+			previousPath = candidate.path
+			var data []byte
+			data, imageErr = readImage(root, project.Path, candidate.path)
+			switch {
+			case imageErr != nil:
+				s.images[candidate.path] = sha256.Sum256([]byte(imageErr.Error()))
+			case data == nil:
+				s.images[candidate.path] = [sha256.Size]byte{}
+			default:
+				s.images[candidate.path] = sha256.Sum256(data)
+				if !recheck {
+					project.Images = append(project.Images, Image{Path: candidate.path, Bytes: data})
+				}
+			}
 		}
-		if data == nil {
-			s.images[path] = [sha256.Size]byte{}
-			continue
-		}
-		s.images[path] = sha256.Sum256(data)
-		if !recheck {
-			project.Images = append(project.Images, Image{Path: path, Bytes: data})
+		if imageErr != nil && !recheck {
+			project.Issues = append(project.Issues, Issue{
+				Kind: "image_error", Path: candidate.document, Message: fmt.Sprintf("image %q: %v", candidate.path, imageErr),
+			})
 		}
 	}
 	slices.SortFunc(project.Documents, func(a, b Document) int { return strings.Compare(a.Path, b.Path) })
 	return project, s, candidates, nil
 }
 
-func walkDocuments(ctx context.Context, projectRoot *os.Root, relativeRoot string, project *Project, sources map[string]documentSource, recheck bool, images map[string]bool) error {
+func walkDocuments(ctx context.Context, projectRoot *os.Root, relativeRoot string, project *Project, sources map[string]documentSource, recheck bool, images map[imageCandidate]bool) error {
 	root, err := projectRoot.OpenRoot(relativeRoot)
 	if err != nil {
 		return err
@@ -215,11 +290,20 @@ func walkDocuments(ctx context.Context, projectRoot *os.Root, relativeRoot strin
 	defer func() { _ = root.Close() }()
 	dir := filepath.Join(project.Path, relativeRoot)
 	return fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		relative := filepath.ToSlash(filepath.Join(relativeRoot, filepath.FromSlash(path)))
+		skip := func(kind, message string) error {
+			sources[relative] = documentSource{skip: kind, digest: sha256.Sum256([]byte(message))}
+			project.Issues = append(project.Issues, Issue{Kind: kind, Path: relative, Message: message})
+			return nil
+		}
+		if err != nil {
+			if path == "." {
+				return err
+			}
+			return skip("scan_error", err.Error())
 		}
 		if excludedPath(path) {
 			if entry.IsDir() {
@@ -227,21 +311,23 @@ func walkDocuments(ctx context.Context, projectRoot *os.Root, relativeRoot strin
 			}
 			return nil
 		}
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(path), ".md") {
+		markdown := strings.EqualFold(filepath.Ext(path), ".md")
+		symlink := entry.Type()&fs.ModeSymlink != 0
+		if entry.IsDir() || (!markdown && !symlink) {
 			return nil
 		}
-		relative := filepath.ToSlash(filepath.Join(relativeRoot, filepath.FromSlash(path)))
 		if _, seen := sources[relative]; seen {
 			return nil
 		}
 		resolved, err := filepath.EvalSymlinks(filepath.Join(dir, filepath.FromSlash(path)))
-		if errors.Is(err, fs.ErrNotExist) && entry.Type()&fs.ModeSymlink != 0 {
-			sources[relative] = documentSource{skip: "broken_symlink"}
-			project.Issues = append(project.Issues, Issue{Kind: "broken_symlink", Path: relative, Message: "document symlink target does not exist"})
-			return nil
+		if errors.Is(err, fs.ErrNotExist) && symlink {
+			return skip("broken_symlink", "symlink target does not exist")
 		}
 		if err != nil {
-			return err
+			return skip("scan_error", err.Error())
+		}
+		if !markdown {
+			return nil
 		}
 		local, inside := containedPath(dir, resolved)
 		if !inside || excludedPath(local) {
@@ -251,15 +337,21 @@ func walkDocuments(ctx context.Context, projectRoot *os.Root, relativeRoot strin
 		}
 		info, err := root.Stat(local)
 		if err != nil {
-			return err
+			return skip("scan_error", err.Error())
 		}
 		if !info.Mode().IsRegular() {
 			sources[relative] = documentSource{target: resolved, skip: "non_regular"}
 			return nil
 		}
-		raw, err := root.ReadFile(local)
+		if info.Size() > maxScanBytes {
+			return skip("oversize", "document exceeds the 32 MiB scan limit")
+		}
+		raw, err := readBounded(root, local, maxScanBytes)
 		if err != nil {
-			return err
+			return skip("scan_error", err.Error())
+		}
+		if len(raw) > maxScanBytes {
+			return skip("oversize", "document exceeds the 32 MiB scan limit")
 		}
 		sources[relative] = documentSource{target: resolved, digest: sha256.Sum256(raw)}
 		if !recheck {
@@ -269,7 +361,7 @@ func walkDocuments(ctx context.Context, projectRoot *os.Root, relativeRoot strin
 	})
 }
 
-func recordDocument(project *Project, path string, raw []byte, images map[string]bool) {
+func recordDocument(project *Project, path string, raw []byte, images map[imageCandidate]bool) {
 	parsed, err := docgraph.ParseContent(path, raw)
 	if errors.Is(err, docgraph.ErrNotDocGraphDocument) {
 		return
@@ -279,6 +371,14 @@ func recordDocument(project *Project, path string, raw []byte, images map[string
 		return
 	}
 	doc := parsed.Document
+	title := doc.Title
+	if len(title) > maxTitleBytes {
+		end := maxTitleBytes
+		for end > 0 && !utf8.RuneStart(title[end]) {
+			end--
+		}
+		title = strings.Clone(title[:end])
+	}
 	oversize := len(raw) > maxCopyBytes
 	body, frontmatter := parsed.Body, parsed.Frontmatter
 	if oversize {
@@ -286,26 +386,34 @@ func recordDocument(project *Project, path string, raw []byte, images map[string
 		project.Issues = append(project.Issues, Issue{Kind: "oversize", Path: path, ID: doc.ID, Message: "document exceeds 2 MiB"})
 	}
 	project.Documents = append(project.Documents, Document{
-		ID: doc.ID, Path: path, Title: doc.Title, Status: doc.Status,
+		ID: doc.ID, Path: path, Title: title, Status: doc.Status,
 		Frontmatter: frontmatter, Body: body, ContentHash: doc.ContentHash(),
 		Review: doc.Review, Oversize: oversize, refs: parsed.Refs,
 	})
-	collectImagePaths(path, parsed.Body, images)
+	if !oversize && !collectImagePaths(path, body, images) {
+		project.Issues = append(project.Issues, Issue{Kind: "image_error", Path: path, ID: doc.ID, Message: "too many Markdown image candidates"})
+	}
 }
 
-func collectImagePaths(docPath, body string, paths map[string]bool) {
-	if !strings.Contains(body, "![") {
-		return
+func collectImagePaths(docPath, body string, paths map[imageCandidate]bool) bool {
+	// The parser can rescan the suffix for every unmatched image opener.
+	count := strings.Count(body, "![")
+	if count == 0 || !strings.Contains(body, "]") {
+		return true
+	}
+	if count > maxImageCandidateWork/len(body) {
+		return false
 	}
 	parser := blackfriday.New(blackfriday.WithExtensions(blackfriday.CommonExtensions))
 	parser.Parse([]byte(body)).Walk(func(node *blackfriday.Node, entering bool) blackfriday.WalkStatus {
 		if entering && node.Type == blackfriday.Image {
 			if path, ok := imagePath(docPath, string(node.Destination)); ok {
-				paths[path] = true
+				paths[imageCandidate{path: path, document: docPath}] = true
 			}
 		}
 		return blackfriday.GoToNext
 	})
+	return true
 }
 
 func imagePath(docPath, raw string) (string, bool) {
@@ -329,9 +437,6 @@ func imagePath(docPath, raw string) (string, bool) {
 
 func readImage(root *os.Root, dir, path string) ([]byte, error) {
 	resolved, err := filepath.EvalSymlinks(filepath.Join(dir, filepath.FromSlash(path)))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -346,16 +451,20 @@ func readImage(root *os.Root, dir, path string) ([]byte, error) {
 	if !info.Mode().IsRegular() || info.Size() > maxCopyBytes {
 		return nil, nil
 	}
-	f, err := root.Open(local)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxCopyBytes+1))
+	data, err := readBounded(root, local, maxCopyBytes)
 	if len(data) > maxCopyBytes {
 		return nil, err
 	}
 	return data, err
+}
+
+func readBounded(root *os.Root, path string, limit int64) ([]byte, error) {
+	f, err := root.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, limit+1))
 }
 
 func gitState(ctx context.Context, dir string, roots []string) (head string, dirty bool, err error) {

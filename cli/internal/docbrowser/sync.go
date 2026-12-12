@@ -30,6 +30,7 @@ type Sync struct {
 	run      string
 
 	refreshMu  sync.Mutex
+	lastScan   *scan.Set
 	mu         sync.RWMutex
 	generation uint64
 	local      localRecords
@@ -58,6 +59,7 @@ func (s *Sync) Refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	set.RetainFailedProjects(s.lastScan)
 	projects, local, err := scanRecords(set)
 	if err != nil {
 		return err
@@ -71,6 +73,7 @@ func (s *Sync) Refresh(ctx context.Context) error {
 	if err := s.store.Replace(ctx, projects); err != nil {
 		return err
 	}
+	s.lastScan = set
 	s.local = local
 	s.generation++
 	return nil

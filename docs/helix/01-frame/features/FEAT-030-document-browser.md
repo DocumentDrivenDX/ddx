@@ -101,9 +101,10 @@ to the document that defines it.
    form `<project>:<id>` in `depends_on`, `inputs`, or `ddx.links` names a
    document in that project. A bare id is looked up in its own project only. The
    page shows the target project, commit, and whether it was uncommitted. One
-   refresh scans every listed project and produces one snapshot across all of
-   them. A project's documents are those under the roots its configuration
-   declares (`.ddx/graphs` roots and `.helix.yml` flow roots), never the whole
+   refresh attempts to scan every listed project and publishes one snapshot
+   using the latest readable scan for each. A project's documents are those
+   under the roots its configuration declares (`.ddx/graphs` roots and
+   `.helix.yml` flow roots), never the whole
    repository. An unresolved reference is shown, with "did you mean
    `project:id`" when another loaded project defines the id; it is never linked
    by guess.
@@ -130,11 +131,11 @@ to the document that defines it.
    loaded project in browser storage and answer browsing, links, citations,
    stale, and search from it, including with the server stopped. The first
    version copies all projects as one generation each time; change-by-change
-   sync comes later. A sync must never leave the copy partly updated, and on any
-   failure or version mismatch the last readable copy stays.
-   A project the user no longer lists is removed from the copy, only by a
-   refresh that read every listed project; a listed project that is missing or
-   fails stops the whole refresh. A reference to a missing, unloaded, or
+   sync comes later. Each sync applies a complete generation atomically. On a
+   failed sync or version mismatch the last readable copy stays.
+   A refresh removes projects the user no longer lists. A listed project that
+   cannot be read keeps its last good scan and shows an issue while other
+   projects update. A reference to a missing, unloaded, or
    duplicated id is not a link in the copy; it is listed as an issue.
    Changes since a revision, history, diff, and refresh need the server.
 10. **Freshness and source (FR-21).** The page must always show, per project, the

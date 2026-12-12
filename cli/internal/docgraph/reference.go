@@ -27,6 +27,9 @@ func ValidProjectName(name string) bool {
 
 // SplitReference splits a qualified reference. Bare references are returned as-is.
 func SplitReference(s string) (project, id string) {
+	if strings.Contains(s, "://") {
+		return "", s
+	}
 	match := referencePattern.FindStringSubmatch(s)
 	if match != nil && ValidProjectName(match[1]) {
 		return match[1], match[2]

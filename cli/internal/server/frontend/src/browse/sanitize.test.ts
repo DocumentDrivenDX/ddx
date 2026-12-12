@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { resolve as resolvePath } from 'node:path';
 import createDOMPurify from 'dompurify';
 // @ts-expect-error jsdom does not ship TypeScript declarations.
 import { JSDOM } from 'jsdom';
 import { marked } from 'marked';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderDocument } from './sanitize';
 
 vi.mock('dompurify', async (loadActual) => {
@@ -19,17 +21,39 @@ vi.mock('dompurify', async (loadActual) => {
 
 const window = new JSDOM('').window as unknown as Window;
 
-function render(markdown: string) {
+async function render(markdown: string) {
 	const resolve = {
 		document: vi.fn((path: string) => (path === 'guide.md' ? '#guide' : null)),
 		image: vi.fn((path: string) => (path === 'figure.png' ? 'blob:fixture' : null))
 	};
-	return { fragment: renderDocument(window, markdown, resolve), resolve };
+	return { fragment: await renderDocument(window, markdown, resolve), resolve };
 }
 
+class MarkdownWorker {
+	onmessage?: (event: { data: string | null }) => void;
+	terminate = vi.fn();
+
+	postMessage(markdown: string) {
+		let html: string | null;
+		try {
+			html = marked.parse(markdown, { async: false });
+		} catch {
+			html = null;
+		}
+		this.onmessage?.({ data: html });
+	}
+}
+
+beforeEach(() => {
+	vi.stubGlobal('Worker', MarkdownWorker);
+});
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
 describe('renderDocument', () => {
-	it('uses the exact element and attribute allowlists', () => {
-		render('# Heading');
+	it('uses the exact element and attribute allowlists', async () => {
+		await render('# Heading');
 		const purifier = vi.mocked(createDOMPurify).mock.results.at(-1)?.value;
 		expect(purifier?.sanitize).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
 			RETURN_DOM_FRAGMENT: true,
@@ -44,21 +68,22 @@ describe('renderDocument', () => {
 	});
 
 	it.each(['<frameset>', '<!-- note --><frameset>'])(
-		'returns an empty fragment for %s',
-		(markdown) => {
-			const { fragment } = render(markdown);
-			expect(fragment.nodeType).toBe(window.document.DOCUMENT_FRAGMENT_NODE);
-			expect(fragment.childNodes).toHaveLength(0);
+		'falls back to the complete original text for %s',
+		async (prefix) => {
+			const markdown = prefix + '\n\nText after the frameset';
+			const { fragment } = await render(markdown);
+			expect(fragment.querySelector('pre')?.textContent).toBe(markdown);
+			expect(fragment.querySelector('frameset')).toBeNull();
 		}
 	);
 
-	it('renders the original text when the Markdown parser fails', () => {
+	it('renders the original text when the Markdown parser fails', async () => {
 		const parse = vi.spyOn(marked, 'parse').mockImplementationOnce(() => {
 			throw new RangeError('parser fixture');
 		});
 		try {
 			const markdown = '<b>literal</b>';
-			const { fragment } = render(markdown);
+			const { fragment } = await render(markdown);
 			expect(fragment.firstElementChild?.tagName).toBe('PRE');
 			expect(fragment.textContent).toBe(markdown);
 			expect(fragment.querySelector('b')).toBeNull();
@@ -67,17 +92,37 @@ describe('renderDocument', () => {
 		}
 	});
 
-	it('caps synchronous Markdown parsing at 4096 UTF-16 code units', () => {
-		const parse = vi.spyOn(marked, 'parse');
+	it('renders the longest checked-in document as structured Markdown', async () => {
+		const markdown = readFileSync(
+			resolvePath(
+				import.meta.dirname,
+				'../../../../../../docs/helix/01-frame/features/FEAT-010-task-execution.md'
+			),
+			'utf8'
+		);
+		expect(markdown.length).toBeGreaterThan(90000);
+		const { fragment } = await render(markdown);
+		expect(fragment.querySelector('h1')?.textContent).toBe('Feature Specification: Task Execution');
+		expect(fragment.querySelector('table')).not.toBeNull();
+	});
+
+	it('terminates a stalled parser and displays the original text', async () => {
+		vi.useFakeTimers();
+		const terminate = vi.fn();
+		vi.stubGlobal(
+			'Worker',
+			class {
+				postMessage = vi.fn();
+				terminate = terminate;
+			}
+		);
 		try {
-			const atLimit = 'x'.repeat(4096);
-			expect(render(atLimit).fragment.querySelector('p')?.textContent).toBe(atLimit);
-			expect(parse).toHaveBeenCalledOnce();
-			const overLimit = atLimit + 'x';
-			expect(render(overLimit).fragment.querySelector('pre')?.textContent).toBe(overLimit);
-			expect(parse).toHaveBeenCalledOnce();
+			const pending = render('# Slow document');
+			await vi.advanceTimersByTimeAsync(2000);
+			expect((await pending).fragment.querySelector('pre')?.textContent).toBe('# Slow document');
+			expect(terminate).toHaveBeenCalledOnce();
 		} finally {
-			parse.mockRestore();
+			vi.useRealTimers();
 		}
 	});
 
@@ -92,8 +137,8 @@ describe('renderDocument', () => {
 		'<base href="/fixture/">',
 		'<meta http-equiv="refresh" content="0; url=/fixture">',
 		'<link rel="stylesheet" href="/fixture">'
-	])('removes active markup %s', (markup) => {
-		const { fragment } = render(markup);
+	])('removes active markup %s', async (markup) => {
+		const { fragment } = await render(markup);
 		expect(
 			fragment.querySelector(
 				'script, iframe, object, embed, form, input, style, svg, base, meta, link'
@@ -101,8 +146,8 @@ describe('renderDocument', () => {
 		).toBeNull();
 	});
 
-	it('strips handlers and attributes outside the allowlist', () => {
-		const { fragment } = render(
+	it('strips handlers and attributes outside the allowlist', async () => {
+		const { fragment } = await render(
 			'<p onclick="fixture()" style="color:red" data-id="x" aria-hidden="true">Text</p>'
 		);
 		expect(fragment.querySelector('p')?.getAttributeNames()).toEqual([]);
@@ -119,8 +164,8 @@ describe('renderDocument', () => {
 		'guide.md&#10;#part',
 		'folder\\guide.md',
 		'unresolved.md'
-	])('disables link destination %s', (href) => {
-		const { fragment, resolve } = render(`<a href="${href}">label</a>`);
+	])('disables link destination %s', async (href) => {
+		const { fragment, resolve } = await render(`<a href="${href}">label</a>`);
 		expect(fragment.querySelector('a')?.textContent).toBe('label');
 		expect(fragment.querySelector('a')?.hasAttribute('href')).toBe(false);
 		if (href !== 'unresolved.md') expect(resolve.document).not.toHaveBeenCalled();
@@ -132,8 +177,10 @@ describe('renderDocument', () => {
 		'//host/figure.png',
 		'missing.png',
 		'data:image/png;base64,eA=='
-	])('replaces image %s with a text node', (src) => {
-		const { fragment, resolve } = render(`<p><img src="${src}" alt="&lt;b&gt;alt&lt;/b&gt;"></p>`);
+	])('replaces image %s with a text node', async (src) => {
+		const { fragment, resolve } = await render(
+			`<p><img src="${src}" alt="&lt;b&gt;alt&lt;/b&gt;"></p>`
+		);
 		const paragraph = fragment.querySelector('p');
 		expect(paragraph?.childNodes).toHaveLength(1);
 		expect(paragraph?.firstChild?.nodeType).toBe(3);
@@ -141,8 +188,8 @@ describe('renderDocument', () => {
 		if (src !== 'missing.png') expect(resolve.image).not.toHaveBeenCalled();
 	});
 
-	it('renders markdown and routes resolved paths through the supplied resolvers', () => {
-		const { fragment, resolve } = render(
+	it('renders markdown and routes resolved paths through the supplied resolvers', async () => {
+		const { fragment, resolve } = await render(
 			'# Heading\n\n**bold** *emphasis* [Guide](guide.md#part) ![Figure](figure.png) [Outside](https://example.com/)'
 		);
 		expect(fragment.querySelector('h1')?.textContent).toBe('Heading');

@@ -14,7 +14,29 @@ import (
 
 type documentIndex map[string]map[string][]*Document
 
+// RetainFailedProjects keeps the last readable scan for projects that failed
+// this time, then resolves references across the combined project set.
+func (s *Set) RetainFailedProjects(previous *Set) {
+	if previous == nil || len(s.Failures) == 0 {
+		return
+	}
+	failed := make(map[string]bool, len(s.Failures))
+	for _, failure := range s.Failures {
+		failed[failure.Name] = true
+	}
+	for _, project := range previous.Projects {
+		if failed[project.Name] {
+			project.Documents = slices.Clone(project.Documents)
+			project.Issues = slices.Clone(project.Issues)
+			s.Projects = append(s.Projects, project)
+		}
+	}
+	slices.SortFunc(s.Projects, func(a, b Project) int { return strings.Compare(a.Name, b.Name) })
+	resolve(s)
+}
+
 func resolve(set *Set) {
+	set.Unresolved = nil
 	index := make(documentIndex, len(set.Projects))
 	for i := range set.Projects {
 		project := &set.Projects[i]
@@ -39,6 +61,7 @@ func resolve(set *Set) {
 		project := &set.Projects[i]
 		for j := range project.Documents {
 			doc := &project.Documents[j]
+			doc.Links = nil
 			for _, ref := range doc.refs {
 				link, reason := index.resolve(project.Name, ref)
 				if link.Project == project.Name && link.ID == doc.ID {
@@ -54,7 +77,6 @@ func resolve(set *Set) {
 				}
 			}
 			slices.SortFunc(doc.Links, compareLinks)
-			doc.refs = nil
 		}
 		slices.SortFunc(project.Issues, func(a, b Issue) int {
 			return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Kind, b.Kind),

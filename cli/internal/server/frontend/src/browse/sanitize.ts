@@ -1,5 +1,4 @@
 import createDOMPurify, { type WindowLike } from 'dompurify';
-import { marked } from 'marked';
 
 export type Resolve = {
 	document(relPath: string): string | null;
@@ -11,27 +10,22 @@ const allowedTags =
 		' '
 	);
 
-// Bound the synchronous parser's work on the browser thread.
-const maxMarkdownLength = 4096;
+// A pathological Markdown input can take seconds to tokenize. Parsing in a
+// disposable worker keeps the page responsive and gives us a time limit.
+const markdownTimeoutMs = 2000;
 
 function isRelative(url: string): boolean {
 	// eslint-disable-next-line no-control-regex -- Control characters make paths ineligible for resolution.
 	return !/^(?:[a-z][a-z\d+.-]*:|[/#])|[\u0000-\u001f\u007f-\u009f\\]/i.test(url);
 }
 
-export function renderDocument(
+export async function renderDocument(
 	window: Window,
 	markdown: string,
 	resolve: Resolve
-): DocumentFragment {
-	if (markdown.length > maxMarkdownLength) return plainText(window, markdown);
-
-	let html: string;
-	try {
-		html = marked.parse(markdown, { async: false });
-	} catch {
-		return plainText(window, markdown);
-	}
+): Promise<DocumentFragment> {
+	const html = await parseMarkdown(markdown);
+	if (html === null) return plainText(window, markdown);
 
 	const purifier = createDOMPurify(window as Window & WindowLike);
 	const fragment = purifier.sanitize(html, {
@@ -41,7 +35,7 @@ export function renderDocument(
 		ALLOW_DATA_ATTR: false,
 		ALLOW_ARIA_ATTR: false
 	});
-	if (!fragment) return window.document.createDocumentFragment();
+	if (!fragment) return plainText(window, markdown);
 
 	for (const element of fragment.querySelectorAll('a, img')) {
 		if (element.tagName === 'A') {
@@ -70,6 +64,31 @@ export function renderDocument(
 		}
 	}
 	return fragment;
+}
+
+function parseMarkdown(markdown: string): Promise<string | null> {
+	return new Promise((resolve) => {
+		let worker: Worker;
+		try {
+			worker = new Worker(new URL('./markdown.worker.ts', import.meta.url), { type: 'module' });
+		} catch {
+			resolve(null);
+			return;
+		}
+		const finish = (html: string | null) => {
+			clearTimeout(timer);
+			worker.terminate();
+			resolve(html);
+		};
+		const timer = setTimeout(() => finish(null), markdownTimeoutMs);
+		worker.onmessage = ({ data }) => finish(typeof data === 'string' ? data : null);
+		worker.onerror = () => finish(null);
+		try {
+			worker.postMessage(markdown);
+		} catch {
+			finish(null);
+		}
+	});
 }
 
 function plainText(window: Window, markdown: string): DocumentFragment {
