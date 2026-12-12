@@ -309,11 +309,13 @@ type Store interface {
 }
 ```
 
-The endpoint passes the store's part of the page's position if it is of this run,
-else `""`. It collects a whole answer before it writes any of it. On
-`ErrStartOver` it discards, asks with `""`, and sets `reset` (also set when it
-asked with `""`). `ErrNotReady` is 503: the page keeps its copy, never an empty
-graph, and asks again.
+In slice 3 the endpoint passes the store part of a position only if the run and
+generation are current. An older or foreign position goes directly to a full
+read with `""`. Passing older same-run positions to the store starts in slice
+4, when the browser can apply changes. The endpoint collects a whole answer
+before it writes any of it. On `ErrStartOver` it discards, asks with `""`, and
+sets `reset` (also set when it asked with `""`). `ErrNotReady` is 503: the page
+keeps its copy, never an empty graph, and asks again.
 
 **First, ddx's own store.** `Memory` holds the current generation; its position
 is a random value plus a counter. It answers `ErrNotReady` before the first
