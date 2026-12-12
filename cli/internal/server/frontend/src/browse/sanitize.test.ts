@@ -1,7 +1,21 @@
+import createDOMPurify from 'dompurify';
 // @ts-expect-error jsdom does not ship TypeScript declarations.
 import { JSDOM } from 'jsdom';
+import { marked } from 'marked';
 import { describe, expect, it, vi } from 'vitest';
 import { renderDocument } from './sanitize';
+
+vi.mock('dompurify', async (loadActual) => {
+	const actual = await loadActual<typeof import('dompurify')>();
+	return {
+		...actual,
+		default: vi.fn((...args: Parameters<typeof actual.default>) => {
+			const purifier = actual.default(...args);
+			vi.spyOn(purifier, 'sanitize');
+			return purifier;
+		})
+	};
+});
 
 const window = new JSDOM('').window as unknown as Window;
 
@@ -14,6 +28,59 @@ function render(markdown: string) {
 }
 
 describe('renderDocument', () => {
+	it('uses the exact element and attribute allowlists', () => {
+		render('# Heading');
+		const purifier = vi.mocked(createDOMPurify).mock.results.at(-1)?.value;
+		expect(purifier?.sanitize).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+			RETURN_DOM_FRAGMENT: true,
+			ALLOWED_TAGS:
+				'h1 h2 h3 h4 h5 h6 p a ul ol li blockquote pre code em strong del hr br table thead tbody tr th td img sup sub'.split(
+					' '
+				),
+			ALLOWED_ATTR: ['href', 'src', 'alt', 'title'],
+			ALLOW_DATA_ATTR: false,
+			ALLOW_ARIA_ATTR: false
+		});
+	});
+
+	it.each(['<frameset>', '<!-- note --><frameset>'])(
+		'returns an empty fragment for %s',
+		(markdown) => {
+			const { fragment } = render(markdown);
+			expect(fragment.nodeType).toBe(window.document.DOCUMENT_FRAGMENT_NODE);
+			expect(fragment.childNodes).toHaveLength(0);
+		}
+	);
+
+	it('renders the original text when the Markdown parser fails', () => {
+		const parse = vi.spyOn(marked, 'parse').mockImplementationOnce(() => {
+			throw new RangeError('parser fixture');
+		});
+		try {
+			const markdown = '<b>literal</b>';
+			const { fragment } = render(markdown);
+			expect(fragment.firstElementChild?.tagName).toBe('PRE');
+			expect(fragment.textContent).toBe(markdown);
+			expect(fragment.querySelector('b')).toBeNull();
+		} finally {
+			parse.mockRestore();
+		}
+	});
+
+	it('caps synchronous Markdown parsing at 4096 UTF-16 code units', () => {
+		const parse = vi.spyOn(marked, 'parse');
+		try {
+			const atLimit = 'x'.repeat(4096);
+			expect(render(atLimit).fragment.querySelector('p')?.textContent).toBe(atLimit);
+			expect(parse).toHaveBeenCalledOnce();
+			const overLimit = atLimit + 'x';
+			expect(render(overLimit).fragment.querySelector('pre')?.textContent).toBe(overLimit);
+			expect(parse).toHaveBeenCalledOnce();
+		} finally {
+			parse.mockRestore();
+		}
+	});
+
 	it.each([
 		'<sCrIpT>fixture()</sCrIpT>',
 		'<iframe src="/fixture"></iframe>',

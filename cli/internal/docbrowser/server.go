@@ -13,6 +13,7 @@ import (
 )
 
 const DefaultPort = 47100
+const maxRequestBodyBytes = 64 * 1024
 
 const contentSecurityPolicy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; manifest-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
@@ -49,6 +50,7 @@ func Listen(o Options) (*Server, error) {
 	s.http = &http.Server{
 		Handler:                      s.Handler(),
 		ReadHeaderTimeout:            5 * time.Second,
+		IdleTimeout:                  15 * time.Second,
 		DisableGeneralOptionsHandler: true,
 	}
 	return s, nil
@@ -66,7 +68,9 @@ func (s *Server) HandleAPI(pattern string, h http.Handler) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		h.ServeHTTP(w, r)
+		if limitRequestBody(w, r) {
+			h.ServeHTTP(w, r)
+		}
 	}))
 }
 
@@ -89,8 +93,13 @@ func (s *Server) Serve(ctx context.Context) error {
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := s.http.Shutdown(shutdown); err != nil {
-			_ = s.http.Close()
-			return err
+			closeErr := s.http.Close()
+			if !errors.Is(err, context.DeadlineExceeded) {
+				return errors.Join(err, closeErr)
+			}
+			if closeErr != nil {
+				return closeErr
+			}
 		}
 		err := <-done
 		if errors.Is(err, http.ErrServerClosed) {
@@ -129,7 +138,9 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case session && r.Method == http.MethodPost:
-		s.tokens.exchange(w, r)
+		if limitRequestBody(w, r) {
+			s.tokens.exchange(w, r)
+		}
 	case session:
 		http.NotFound(w, r)
 	case api:
@@ -139,4 +150,15 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func limitRequestBody(w http.ResponseWriter, r *http.Request) bool {
+	if r.ContentLength > maxRequestBodyBytes {
+		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		return false
+	}
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	}
+	return true
 }

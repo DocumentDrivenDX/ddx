@@ -11,6 +11,9 @@ const allowedTags =
 		' '
 	);
 
+// Bound the synchronous parser's work on the browser thread.
+const maxMarkdownLength = 4096;
+
 function isRelative(url: string): boolean {
 	// eslint-disable-next-line no-control-regex -- Control characters make paths ineligible for resolution.
 	return !/^(?:[a-z][a-z\d+.-]*:|[/#])|[\u0000-\u001f\u007f-\u009f\\]/i.test(url);
@@ -21,14 +24,24 @@ export function renderDocument(
 	markdown: string,
 	resolve: Resolve
 ): DocumentFragment {
+	if (markdown.length > maxMarkdownLength) return plainText(window, markdown);
+
+	let html: string;
+	try {
+		html = marked.parse(markdown, { async: false });
+	} catch {
+		return plainText(window, markdown);
+	}
+
 	const purifier = createDOMPurify(window as Window & WindowLike);
-	const fragment = purifier.sanitize(marked.parse(markdown, { async: false }), {
+	const fragment = purifier.sanitize(html, {
 		RETURN_DOM_FRAGMENT: true,
 		ALLOWED_TAGS: allowedTags,
 		ALLOWED_ATTR: ['href', 'src', 'alt', 'title'],
 		ALLOW_DATA_ATTR: false,
 		ALLOW_ARIA_ATTR: false
 	});
+	if (!fragment) return window.document.createDocumentFragment();
 
 	for (const element of fragment.querySelectorAll('a, img')) {
 		if (element.tagName === 'A') {
@@ -56,5 +69,13 @@ export function renderDocument(
 			}
 		}
 	}
+	return fragment;
+}
+
+function plainText(window: Window, markdown: string): DocumentFragment {
+	const fragment = window.document.createDocumentFragment();
+	const pre = window.document.createElement('pre');
+	pre.textContent = markdown;
+	fragment.append(pre);
 	return fragment;
 }

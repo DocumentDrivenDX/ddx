@@ -6,6 +6,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -146,6 +149,7 @@ func TestSecEdge(t *testing.T) {
 	}{
 		{"wrong host", "GET", "/", "localhost:" + link.Port(), "", "", 403},
 		{"wrong port", "GET", "/", "127.0.0.1:0", "", "", 403},
+		{"wrong session host", "POST", "/session", "localhost:" + link.Port(), link.String(), "Bearer " + launch, 403},
 		{"missing session origin", "POST", "/session", link.Host, "", "Bearer " + launch, 403},
 		{"foreign session origin", "POST", "/session", link.Host, "http://localhost:" + link.Port(), "Bearer " + launch, 403},
 		{"missing launch header", "POST", "/session", link.Host, link.String(), "", 401},
@@ -157,6 +161,9 @@ func TestSecEdge(t *testing.T) {
 	}
 
 	session := signIn(t, s, link, launch)
+	t.Run("wrong API host", func(t *testing.T) {
+		request(t, s, "POST", "/api/test", "localhost:"+link.Port(), link.String(), "Bearer "+session, 403)
+	})
 	t.Run("launch is one use", func(t *testing.T) {
 		request(t, s, "POST", "/session", link.Host, link.String(), "Bearer "+launch, 401)
 		fresh, _ := url.Parse(s.LaunchURL())
@@ -188,6 +195,57 @@ func TestSecEdge(t *testing.T) {
 	}
 }
 
+func TestRequestBodyLimitAndIdleTimeout(t *testing.T) {
+	const limit = 64 * 1024
+	s, link, launch := browserForTest(t, nil)
+	if got := s.http.IdleTimeout; got != 15*time.Second {
+		t.Fatalf("idle timeout = %v, want 15s", got)
+	}
+
+	const oversized = limit + 1
+	bodyRequest := func(path, token string, size int, chunked bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(make([]byte, size)))
+		r.Host = link.Host
+		r.Header.Set("Origin", link.String())
+		r.Header.Set("Authorization", "Bearer "+token)
+		if chunked {
+			r.ContentLength = -1
+			r.TransferEncoding = []string{"chunked"}
+		}
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		return w
+	}
+	if got := bodyRequest("/session", launch, oversized, false).Code; got != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized sign-in returned %d", got)
+	}
+	session := signIn(t, s, link, launch)
+	calls := 0
+	s.HandleAPI("POST /api/input", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_, err := io.Copy(io.Discard, r.Body)
+		var tooLarge *http.MaxBytesError
+		switch {
+		case errors.As(err, &tooLarge):
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+		case err != nil:
+			t.Errorf("reading request body: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	if got := bodyRequest("/api/input", session, oversized, false).Code; got != http.StatusRequestEntityTooLarge || calls != 0 {
+		t.Fatalf("oversized Content-Length returned %d with %d handler calls", got, calls)
+	}
+	if got := bodyRequest("/api/input", session, oversized, true).Code; got != http.StatusRequestEntityTooLarge || calls != 1 {
+		t.Fatalf("oversized chunked request returned %d with %d handler calls", got, calls)
+	}
+	if got := bodyRequest("/api/input", session, limit, false).Code; got != http.StatusNoContent {
+		t.Errorf("body at the limit returned %d", got)
+	}
+}
+
 func TestServeStopsOnCancellation(t *testing.T) {
 	s, link, _ := browserForTest(t, fstest.MapFS{"index.html": {Data: []byte("app")}})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -211,6 +269,43 @@ func TestServeStopsOnCancellation(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-time.After(2 * time.Second):
+		t.Fatal("listener did not stop")
+	}
+}
+
+func TestServeStopsNormallyWithAnActiveConnection(t *testing.T) {
+	s, link, launch := browserForTest(t, nil)
+	session := signIn(t, s, link, launch)
+	active := make(chan struct{})
+	s.HandleAPI("POST /api/hold", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(active)
+		<-r.Context().Done()
+	}))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx) }()
+
+	conn, err := net.DialTimeout("tcp", link.Host, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := fmt.Fprintf(conn, "POST /api/hold HTTP/1.1\r\nHost: %s\r\nOrigin: %s\r\nAuthorization: Bearer %s\r\nContent-Length: 0\r\n\r\n", link.Host, link.String(), session); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-active:
+	case <-time.After(3 * time.Second):
+		t.Fatal("request did not reach the handler")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("cancellation with an active connection returned %v", err)
+		}
+	case <-time.After(8 * time.Second):
 		t.Fatal("listener did not stop")
 	}
 }
