@@ -474,6 +474,7 @@ func TestPersonaEdit_EditorWorksOnACopy(t *testing.T) {
 		"valid":             {`sed s/old/new/ "$1" > x && cat x > "$1"`, "", strings.Replace(old, "old", "new", 1)},
 		"editor fails":      {`echo half > "$1"; exit 3`, "editor exited with error", old},
 		"not valid":         {`echo "--- broken" > "$1"`, "persona", old},
+		"too large":         {`head -c 1100000 /dev/zero | tr '\0' x >> "$1"`, "exceeds maximum size", old},
 		"changed meanwhile": {`echo edited >> "$1"; echo theirs > .ddx/personas/mine.md`, "changed by someone else", "theirs\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -499,10 +500,74 @@ func TestPersonaEdit_EditorWorksOnACopy(t *testing.T) {
 				return
 			}
 			require.ErrorContains(t, err, tt.wantErr)
+			assert.Empty(t, backupsOf(t, path), "nothing may have been written")
 			require.Len(t, copies, 1, "the edit must not be lost")
 			assert.ErrorContains(t, err, copies[0])
 		})
 	}
+}
+
+func TestPersonaEdit_NeverOpensAFileOutside(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the editor is a shell script")
+	}
+	for name, tt := range map[string]struct{ persona, link string }{
+		"path as name":   {"../../outside", ""},
+		"link to a file": {"mine", ".ddx/personas/mine.md"},
+		"linked folder":  {"outside", ".ddx/personas"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolateHome(t)
+			te := NewTestEnvironment(t)
+			te.CreateDefaultConfig()
+			t.Chdir(te.Dir)
+			outside := filepath.Join(te.Dir, "outside.md")
+			writeString(t, outside, "---\nname: outside\nroles: [a]\ndescription: d\n---\nsecret\n")
+			require.NoError(t, os.MkdirAll(".ddx/personas", 0o755))
+			if tt.link != "" {
+				require.NoError(t, os.RemoveAll(tt.link))
+				target := outside
+				if tt.link == ".ddx/personas" {
+					target = te.Dir
+				}
+				require.NoError(t, os.Symlink(target, tt.link))
+			}
+			seen := filepath.Join(t.TempDir(), "seen")
+			editor := filepath.Join(t.TempDir(), "editor")
+			require.NoError(t, os.WriteFile(editor, []byte("#!/bin/sh\ncp \"$1\" "+seen+"\n"), 0o755))
+			t.Setenv("EDITOR", editor)
+			_, err := te.RunCommand("persona", "edit", tt.persona)
+			require.Error(t, err)
+			assert.NoFileExists(t, seen, "the editor must not start")
+		})
+	}
+}
+
+// TestPersonaBind_InALinkedWorktree: bind, bindings and load use the settings of
+// the primary worktree, as ddx config does.
+func TestPersonaBind_InALinkedWorktree(t *testing.T) {
+	isolateHome(t)
+	primary, linked := t.TempDir(), filepath.Join(t.TempDir(), "linked")
+	const settings = "version: \"1.0\"\nlibrary:\n  path: lib\n  repository: {url: https://example.com/l, branch: main}\n"
+	writeString(t, filepath.Join(primary, ".ddx", "config.yaml"), settings)
+	writeString(t, filepath.Join(primary, "lib", "personas", "mine.md"), "---\nname: mine\nroles: [a]\ndescription: d\n---\ntext\n")
+	gitIn(t, primary, "init", "-b", "main")
+	gitIn(t, primary, "add", "-A")
+	gitIn(t, primary, "-c", "user.name=Test", "-c", "user.email=test@test.com", "commit", "-m", "start")
+	gitIn(t, primary, "worktree", "add", linked)
+	t.Chdir(linked)
+
+	run := func(args ...string) string {
+		output, err := executeCommand(NewCommandFactory(linked).NewRootCommand(), args...)
+		require.NoError(t, err, output)
+		return output
+	}
+	run("persona", "bind", "reviewer", "mine")
+	assert.Contains(t, run("persona", "bindings"), "mine")
+	run("persona", "load")
+	assert.Contains(t, readString(t, filepath.Join(linked, "CLAUDE.md")), "### Reviewer: mine")
+	assert.Contains(t, run("config", "export"), "reviewer: mine")
+	assert.Equal(t, settings, readString(t, filepath.Join(linked, ".ddx", "config.yaml")))
 }
 
 // TestPersonaNewAndFork_SameNameAtOnce: one run makes the file, the others

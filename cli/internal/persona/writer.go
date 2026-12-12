@@ -36,9 +36,11 @@ func (w *ProjectPersonaWriter) lock() (*safewrite.Writer, error) {
 	// The state folder, and the personas in it, can be outside the project.
 	outside := w.loader.projectDir
 	if rel, err := filepath.Rel(w.workingDir, outside); err == nil && filepath.IsLocal(rel) {
-		outside = ""
+		return lockFiles(w.workingDir)
 	}
-	return lockFiles(w.workingDir, outside)
+	// Name the state folder, not the personas in it: the writer follows a link at
+	// the folder it is given, but none below.
+	return lockFiles(w.workingDir, filepath.Dir(outside))
 }
 
 func lockFiles(project string, derived ...string) (*safewrite.Writer, error) {
@@ -97,29 +99,60 @@ func (w *ProjectPersonaWriter) UpdateFrom(name string, original []byte, body str
 	return w.update(name, &original, body)
 }
 
-func (w *ProjectPersonaWriter) update(name string, original *[]byte, body string) (*Persona, error) {
-	if w.workingDir == "" {
-		return nil, NewPersonaError(ErrorNoProjectContext, "a project working directory is required to update a persona", nil)
-	}
-	if err := validateName(name); err != nil {
-		return nil, err
-	}
-	files, err := w.lock()
+// Read returns the text of a project persona that can be edited. It reads
+// nothing outside the persona folder and follows no link.
+func (w *ProjectPersonaWriter) Read(name string) ([]byte, error) {
+	files, filePath, err := w.open(name)
 	if err != nil {
 		return nil, err
 	}
 	defer files.Close()
+	content, err := os.ReadFile(filePath)
+	if err != nil {
+		return nil, NewPersonaError(ErrorFileOperation,
+			fmt.Sprintf("failed to read persona file %s", filePath), err)
+	}
+	return content, nil
+}
+
+// open finds a project persona that can be edited, and locks.
+func (w *ProjectPersonaWriter) open(name string) (*safewrite.Writer, string, error) {
+	if w.workingDir == "" {
+		return nil, "", NewPersonaError(ErrorNoProjectContext, "a project working directory is required to update a persona", nil)
+	}
+	if err := validateName(name); err != nil {
+		return nil, "", err
+	}
+	files, err := w.lock()
+	if err != nil {
+		return nil, "", err
+	}
 	filePath := filepath.Join(w.loader.projectDir, name+PersonaFileExtension)
+	if err := files.CheckRemove(filePath); err != nil {
+		files.Close()
+		return nil, "", NewPersonaError(ErrorFileOperation,
+			fmt.Sprintf("cannot edit persona '%s'", name), err)
+	}
 	if !fileExists(filePath) {
+		files.Close()
 		// If a library persona exists, advise the user to fork first.
 		libraryPath := filepath.Join(w.loader.personasDir, name+PersonaFileExtension)
 		if fileExists(libraryPath) {
-			return nil, NewPersonaError(ErrorReadOnlyLibrary,
+			return nil, "", NewPersonaError(ErrorReadOnlyLibrary,
 				fmt.Sprintf("persona '%s' is a library persona and cannot be edited; fork it first", name), nil)
 		}
-		return nil, NewPersonaError(ErrorPersonaNotFound,
+		return nil, "", NewPersonaError(ErrorPersonaNotFound,
 			fmt.Sprintf("project persona '%s' not found", name), nil)
 	}
+	return files, filePath, nil
+}
+
+func (w *ProjectPersonaWriter) update(name string, original *[]byte, body string) (*Persona, error) {
+	files, filePath, err := w.open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer files.Close()
 	if original != nil {
 		current, err := os.ReadFile(filePath)
 		if err != nil || !bytes.Equal(current, *original) {
@@ -251,6 +284,10 @@ func normalizePersonaBody(name string, body string) (string, error) {
 	}
 	if parsed.Name != name {
 		body = rewriteFrontmatterName(body, name)
+	}
+	if len(body) > MaxPersonaFileSize {
+		return "", NewPersonaError(ErrorValidation,
+			fmt.Sprintf("persona '%s' exceeds maximum size of %d bytes", name, MaxPersonaFileSize), nil)
 	}
 	return body, nil
 }
