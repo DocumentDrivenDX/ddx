@@ -30,7 +30,15 @@ func (f *CommandFactory) runUpdate(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
 	out := cmd.OutOrStdout()
 
-	w, err := f.fileWriter(global, out, out)
+	state, err := registry.LoadStateFor(global)
+	if err != nil {
+		return err
+	}
+	packages, updated, err := f.fetchUpdates(state, target, global, force)
+	if err != nil {
+		return err
+	}
+	w, err := f.fileWriter(global, packages, out, out)
 	if err != nil {
 		return err
 	}
@@ -40,14 +48,6 @@ func (f *CommandFactory) runUpdate(cmd *cobra.Command, args []string) error {
 		}
 		defer w.Close()
 	}
-	state, err := registry.LoadStateFor(global)
-	if err != nil {
-		return err
-	}
-	packages, updated, err := f.fetchUpdates(state, target, global, force)
-	if err != nil {
-		return err
-	}
 
 	var files []safewrite.File
 	refreshShipped := target == "" && !global
@@ -56,7 +56,7 @@ func (f *CommandFactory) runUpdate(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
-	packageFiles, err := f.packageFiles(w, packages, global)
+	packageFiles, err := f.packageFiles(w, packages, state, global)
 	if err != nil {
 		return err
 	}

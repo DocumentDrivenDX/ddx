@@ -199,8 +199,10 @@ Desired behavior:
      a kill or full disk at any moment. It does not protect against another program
      that keeps an old file open and writes to it during the replacement, or a
      hostile local process that swaps folders during the run
-   - Takes the lock before reading anything the new content depends on. Downloads
-     everything before the first write, so a failed download changes nothing
+   - Downloads packages first, without the lock, so a slow download blocks nobody and
+     a failed one changes nothing. Then takes the lock, reads what the write depends
+     on, checks every destination, and writes. If another run has installed a
+     different version meanwhile, the command stops
    - Writes only the files that the package or binary ships. Removes a file only
      when the install record names its exact path and the new package drops it.
      Other files in the same folders stay, and no folder is deleted or replaced
@@ -212,15 +214,21 @@ Desired behavior:
      the target. The target is never missing. A new file is created only if the
      path is still free
    - Never moves or deletes a file because its name looks like one of its own. A
-     kill can leave a `.ddx-new-*` file beside the target; it is safe to delete
+     kill can leave a `.ddx-new-*` file beside the target, or a `partial-*` file in
+     the backup folder that may be incomplete. Both are safe to delete
    - Keeps the permission bits of a replaced file, except that the execute bits
-     follow the new one. Accepted limits: extended attributes are not kept, a rename
-     that changes only upper and lower case keeps the old spelling when the content
-     is the same, and a line break in a file name also breaks the displayed line
+     follow the new one
+   - Accepted limits: do not edit a file while ddx is replacing it, because a save
+     in the last moment before the rename is lost. Extended attributes are not kept.
+     A rename that changes only upper and lower case keeps the old spelling when the
+     content is the same. A line break in a file name also breaks the displayed
+     line. A disk without hard links cannot take new files, and the command stops
    - Resolves the project root, or the global and home skill folders, to real paths.
-     Refuses a root or target inside `.git`, a root that a link leads into another
-     checkout, and below the root any link, nested repository, folder where a file
-     belongs, or the reverse
+     Refuses a root or target inside `.git`, and below the root any link, nested
+     repository, folder where a file belongs, or the reverse. A project may be
+     reached through a link. A folder that ddx derives itself, such as
+     `~/.agents/skills`, or that a package manifest names, may not lead into another
+     checkout, neither to its top nor to a folder in it
    - An `AGENTS.md` or `CLAUDE.md` that is itself a link, dangling or not, is not read
      or changed. The command names it and goes on, and `--check` says the same
    - Backups go to a new folder per run,
@@ -228,10 +236,14 @@ Desired behavior:
      `~/.local/share/ddx/backups/`). Only the user can read them, and they stay until
      the user deletes them. The command prints the folder when the first copy is
      done, so also when it fails later
-   - Locks are in `~/.local/share/ddx/locks/`, also when `XDG_DATA_HOME` is set, so
-     two runs for one project always share them. A run waits up to 30 seconds
-   - Refuses a backup or lock folder inside `.git` or inside the project being
-     written. A repository at the home folder itself is therefore refused
+   - One lock serves every ddx write of a user: `~/.local/share/ddx/write.lock`,
+     also when `XDG_DATA_HOME` is set. It must be a regular file, never a link. A run
+     waits up to 30 seconds
+   - Refuses a backup folder or lock inside `.git` or inside a folder that the
+     command writes to, also in `--check`. The home folder itself can therefore not
+     be a DDx project
+   - If the home folder is a Git repository, backups and the lock show up there as
+     untracked files. Add `.local/share/ddx/` to its `.gitignore`
    - A recorded file that cannot be removed safely stays in place and on record
    - `ddx update` refreshes the DDx block in `AGENTS.md` only when the block exists
      and no single plugin was named. It never adds the block

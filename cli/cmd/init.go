@@ -306,7 +306,7 @@ func initGlobal(out, notice io.Writer) error {
 		return fmt.Errorf("resolving home directory: %w", err)
 	}
 	surfaces := []string{filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".agents", "skills")}
-	w, err := safewrite.New(append([]string{globalDir}, surfaces...)...)
+	w, err := safewrite.New("", append([]string{globalDir}, surfaces...)...)
 	if err != nil {
 		return err
 	}

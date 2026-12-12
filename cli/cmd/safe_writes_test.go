@@ -14,12 +14,12 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 	gitpkg "github.com/DocumentDrivenDX/ddx/internal/git"
 	"github.com/DocumentDrivenDX/ddx/internal/registry"
+	"github.com/DocumentDrivenDX/ddx/internal/safewrite"
 	updatepkg "github.com/DocumentDrivenDX/ddx/internal/update"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -310,34 +310,87 @@ func TestLinkedGuidanceFilesAreSkipped(t *testing.T) {
 	}
 }
 
-// TestUpdate_WaitsForAnotherRun starts a second update while the first one
-// downloads. The second must read the record only after the first is done.
-func TestUpdate_WaitsForAnotherRun(t *testing.T) {
+// TestUpdate_WhileAnotherRunFinishes lets a second update finish, and the user
+// edit its result, while the first one downloads. A download blocks nobody.
+func TestUpdate_WhileAnotherRunFinishes(t *testing.T) {
+	for _, versions := range [][2]string{{"9.9.9", ""}, {"10.0.0", "another ddx command installed helix 10.0.0"}} {
+		t.Run(versions[0], func(t *testing.T) {
+			isolateHome(t)
+			te := NewTestEnvironment(t)
+			writeRegistryInstalled(t, []registry.InstalledEntry{{Name: "helix", Version: "0.1.0"}})
+			guide := filepath.Join(te.Dir, ddxroot.DirName, "plugins", "helix", "guide.md")
+			factory := servedFactory(t, te.Dir, map[string]string{"guide.md": "first run\n"})
+			fetch := factory.updatePreparePackage
+			factory.updatePreparePackage = func(pkg *registry.Package, root string) (*registry.Prepared, error) {
+				second := servedFactory(t, te.Dir, map[string]string{"guide.md": "second run\n", "extra.md": "x\n"})
+				second.updateFetchLatestReleaseForRepo = func(string) (*updatepkg.GitHubRelease, error) {
+					return &updatepkg.GitHubRelease{TagName: "v" + versions[0]}, nil
+				}
+				output, err := executeCommand(second.NewRootCommand(), "update")
+				require.NoError(t, err, output)
+				writeString(t, guide, "edit\n")
+				return fetch(pkg, root)
+			}
+			output, err := executeCommand(factory.NewRootCommand(), "update")
+			if versions[1] != "" {
+				require.ErrorContains(t, err, versions[1])
+				assert.Equal(t, "edit\n", readString(t, guide))
+				return
+			}
+			require.NoError(t, err, output)
+			assert.Equal(t, "first run\n", readString(t, guide))
+			assert.Equal(t, []string{"edit\n"}, backupsOf(t, guide))
+			assert.NoFileExists(t, filepath.Join(filepath.Dir(guide), "extra.md"), "the second run's record must be used")
+		})
+	}
+}
+
+// TestInstallAndConfigSetGlobalAtOnce installs a package whose manifest writes
+// ~/.ddx/config.yaml while settings in that file are changed.
+func TestInstallAndConfigSetGlobalAtOnce(t *testing.T) {
+	home := isolateHome(t)
+	te := NewTestEnvironment(t)
+	path := ddxroot.JoinHome(home, "config.yaml")
+	shipped := "version: \"1.0\"\nlibrary: {path: p, repository: {url: https://example.com/l, branch: main}}\n"
+	for i := range 10 {
+		content := shipped + fmt.Sprintf("# release %d\n", i)
+		value, done := fmt.Sprintf("v%d", i), make(chan error, 2)
+		go func() {
+			p := &registry.Prepared{
+				Entry: registry.InstalledEntry{Name: "demo", Version: value, Files: []string{path}},
+				Files: []safewrite.File{{Path: path, Data: []byte(content)}},
+				Roots: []string{filepath.Dir(path)},
+			}
+			done <- NewCommandFactory(te.Dir).installPackages([]*registry.Prepared{p}, nil, false, nil, nil)
+		}()
+		go func() { done <- NewCommandFactory(te.Dir).configSet("library.path", value, true) }()
+		require.NoError(t, <-done)
+		require.NoError(t, <-done)
+		// Whichever ran last, the value is live or in the backup the install made.
+		live := readString(t, path)
+		if !strings.Contains(live, value) {
+			assert.Equal(t, content, live)
+			assert.Contains(t, strings.Join(backupsOf(t, path), "\n"), "path: "+value)
+		} else {
+			assert.Contains(t, live, fmt.Sprintf("# release %d", i))
+		}
+	}
+}
+
+func TestProfileDelete_BacksUpAndRefusesAFolder(t *testing.T) {
 	isolateHome(t)
 	te := NewTestEnvironment(t)
-	writeRegistryInstalled(t, []registry.InstalledEntry{{Name: "helix", Version: "0.1.0"}})
-	plugin := filepath.Join(te.Dir, ddxroot.DirName, "plugins", "helix")
-	factory := servedFactory(t, te.Dir, map[string]string{"guide.md": "first run\n", "extra.md": "x\n"})
-	second := servedFactory(t, te.Dir, map[string]string{"guide.md": "second run\n"})
-	fetch, done := factory.updatePreparePackage, make(chan error, 1)
-	factory.updatePreparePackage = func(pkg *registry.Package, root string) (*registry.Prepared, error) {
-		go func() {
-			_, err := executeCommand(second.NewRootCommand(), "update", "--force")
-			done <- err
-		}()
-		select {
-		case err := <-done:
-			t.Errorf("the second run did not wait: %v", err)
-		case <-time.After(300 * time.Millisecond):
-		}
-		return fetch(pkg, root)
-	}
-	output, err := executeCommand(factory.NewRootCommand(), "update")
+	t.Chdir(te.Dir)
+	profile, folder := filepath.Join(te.Dir, ".ddx.old.yml"), filepath.Join(te.Dir, ".ddx.folder.yml")
+	writeString(t, profile, "mine\n")
+	require.NoError(t, os.Mkdir(folder, 0o755))
+	output, err := te.RunCommand("config", "profile", "delete", "old")
 	require.NoError(t, err, output)
-	require.NoError(t, <-done)
-	assert.Equal(t, "second run\n", readString(t, filepath.Join(plugin, "guide.md")))
-	assert.Equal(t, []string{"first run\n"}, backupsOf(t, filepath.Join(plugin, "guide.md")))
-	assert.NoFileExists(t, filepath.Join(plugin, "extra.md"), "the first run's record must be used")
+	assert.NoFileExists(t, profile)
+	assert.Equal(t, []string{"mine\n"}, backupsOf(t, profile))
+	_, err = te.RunCommand("config", "profile", "delete", "folder")
+	require.ErrorContains(t, err, "a folder stands there")
+	assert.DirExists(t, folder)
 }
 
 func TestConfigSet_TwoAtOnceKeepBoth(t *testing.T) {

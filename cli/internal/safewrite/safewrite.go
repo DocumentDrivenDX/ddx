@@ -12,7 +12,6 @@ package safewrite
 import (
 	"bytes"
 	"crypto/rand"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -38,13 +37,13 @@ type File struct {
 	Remove bool
 }
 
-// Writer changes files below its roots. It holds one lock per root.
+// Writer changes files below its roots, while it holds the one lock of this user.
 type Writer struct {
 	Out    io.Writer // receives the list of changes; nil for none
 	Notice io.Writer // names the backup folder, also when Out is nil
 
 	roots  []root
-	locks  []*os.File
+	lock   *os.File
 	backup string // this run's backup folder, once created
 	told   bool   // Notice has named it
 }
@@ -59,36 +58,45 @@ var lockWait = 30 * time.Second
 // atStep is called between the steps of a replacement. Tests stop there.
 var atStep = func(string) {}
 
-// New returns a Writer for the given folders. Each is resolved here, once;
-// below it no link is followed. The caller may only Preview until Lock.
-func New(folders ...string) (*Writer, error) {
+// New returns a Writer for a project, which may be "", and for folders that ddx
+// derives itself, such as ~/.agents/skills. Each is resolved here, once; below
+// it no link is followed. The project may be reached through a link. A derived
+// folder may not lead into another checkout. Only Preview works until Lock.
+func New(project string, derived ...string) (*Writer, error) {
 	w := &Writer{}
-	return w, w.Allow(folders...)
-}
-
-// Allow adds folders that the Writer may change. Lock does not cover folders
-// that are added after it.
-func (w *Writer) Allow(folders ...string) error {
-	for _, folder := range folders {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	for i, folder := range append([]string{project}, derived...) {
+		if folder == "" {
+			continue
+		}
 		given, err := filepath.Abs(folder)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		real, err := resolve(given)
 		if err != nil {
-			return fmt.Errorf("resolving %s: %w", folder, err)
+			return nil, fmt.Errorf("resolving %s: %w", folder, err)
+		}
+		// own is where the folder is when no link leads out of its checkout.
+		own, err := resolve(gitpkg.RepositoryRoot(given))
+		for _, base := range []string{filepath.Dir(ddxroot.DataDir("")), home} {
+			if rel, relErr := filepath.Rel(base, given); i > 0 && relErr == nil && filepath.IsLocal(rel) {
+				own, err = resolve(base)
+				own = gitpkg.RepositoryRoot(filepath.Join(own, rel))
+			}
 		}
 		r := root{given: given, real: real}
-		if inGit(real) {
+		if repo := gitpkg.RepositoryRoot(real); inGit(real) {
 			r.refused = fmt.Errorf("%s belongs to git", real)
-		} else if repo := gitpkg.RepositoryRoot(real); repo != "" {
-			if own, err := resolve(gitpkg.RepositoryRoot(given)); err != nil || own != repo {
-				r.refused = fmt.Errorf("%s leads through a link into another checkout, %s", given, repo)
-			}
+		} else if repo != "" && (err != nil || own != repo) {
+			r.refused = fmt.Errorf("%s leads through a link into another checkout, %s", given, repo)
 		}
 		w.roots = append(w.roots, r)
 	}
-	return nil
+	return w, nil
 }
 
 // resolve follows links in path, which may not exist yet.
@@ -111,82 +119,82 @@ func inGit(path string) bool {
 	})
 }
 
-// LockDir returns the folder of the lock files. It does not follow
-// XDG_DATA_HOME: two runs with different settings must share a lock.
-func LockDir() (string, error) {
+// LockFile returns the one lock of this user. It does not follow XDG_DATA_HOME:
+// two runs with different settings must share it.
+func LockFile() (string, error) {
 	home, err := os.UserHomeDir()
-	return filepath.Join(home, ".local", "share", "ddx", "locks"), err
+	return filepath.Join(home, ".local", "share", "ddx", "write.lock"), err
 }
 
-// checkOwnFolder refuses a backup or lock folder where it would end up in git
-// or in the project.
-func (w *Writer) checkOwnFolder(dir, hint string) error {
-	real, err := resolve(dir)
-	if err != nil {
-		return fmt.Errorf("resolving %s: %w", dir, err)
-	}
-	if inGit(real) {
-		return fmt.Errorf("refusing to use %s: it belongs to git%s", dir, hint)
-	}
-	for _, r := range w.roots {
-		if rel, err := filepath.Rel(r.real, real); err == nil && filepath.IsLocal(rel) {
-			return fmt.Errorf("refusing to use %s: it is inside %s, which this command changes%s", dir, r.given, hint)
-		}
-	}
-	return nil
-}
-
-// Lock keeps other ddx runs out of the same folders until Close. Take it before
-// reading anything that the new content depends on.
-func (w *Writer) Lock() error {
-	dir, err := LockDir()
+// checkStorage refuses a lock or backup folder in git or in a folder that this
+// run changes, and a lock that is not a regular file.
+func (w *Writer) checkStorage() error {
+	lock, err := LockFile()
 	if err != nil {
 		return err
 	}
-	if err := w.checkOwnFolder(dir, ""); err != nil {
-		return err
+	if info, err := os.Lstat(lock); err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("refusing to use the lock %s: it is not a regular file", lock)
 	}
-	if err := w.checkOwnFolder(ddxroot.DataDir("backups"), "; set XDG_DATA_HOME to a folder elsewhere"); err != nil {
-		return err
-	}
-	var names []string
-	for _, r := range w.roots {
-		sum := sha256.Sum256([]byte(strings.ToLower(r.real)))
-		names = append(names, fmt.Sprintf("%x.lock", sum[:12]))
-	}
-	slices.Sort(names) // one order for every run, so two runs cannot deadlock
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	deadline := time.Now().Add(lockWait)
-	for _, name := range slices.Compact(names) {
-		f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_RDWR, 0o600)
+	for path, hint := range map[string]string{lock: "", ddxroot.DataDir("backups"): "; set XDG_DATA_HOME to a folder elsewhere"} {
+		real, err := resolve(path)
 		if err != nil {
-			w.Close()
-			return err
+			return fmt.Errorf("resolving %s: %w", path, err)
 		}
-		w.locks = append(w.locks, f)
-		for {
-			held, err := jsonl.TryLock(f)
-			if err == nil && !held {
-				break
+		if inGit(real) {
+			return fmt.Errorf("refusing to use %s: it belongs to git%s", path, hint)
+		}
+		for _, r := range w.roots {
+			in, err1 := filepath.Rel(r.real, real)
+			out, err2 := filepath.Rel(real, r.real)
+			if err1 == nil && filepath.IsLocal(in) || err2 == nil && filepath.IsLocal(out) {
+				return fmt.Errorf("refusing to use %s: this command changes %s%s", path, r.given, hint)
 			}
-			if err != nil || time.Now().After(deadline) {
-				w.Close()
-				return errors.Join(fmt.Errorf("another ddx command is changing files in %s; try again when it is done", w.roots[0].given), err)
-			}
-			time.Sleep(50 * time.Millisecond)
 		}
 	}
 	return nil
 }
 
-// Close releases the locks.
-func (w *Writer) Close() {
-	for _, f := range w.locks {
-		_ = f.Close()
+// Lock keeps every other ddx write of this user out until Close. Take it before
+// reading anything that the new content depends on, but after downloads.
+func (w *Writer) Lock() error {
+	if err := w.checkStorage(); err != nil {
+		return err
 	}
-	w.locks = nil
+	path, err := LockFile()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	// Creating never follows a link, and opening never creates a file.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		f, err = os.OpenFile(path, os.O_RDWR, 0)
+	}
+	if err != nil {
+		return err
+	}
+	for deadline := time.Now().Add(lockWait); ; time.Sleep(50 * time.Millisecond) {
+		held, err := jsonl.TryLock(f)
+		if err == nil && !held {
+			w.lock = f
+			return nil
+		}
+		if err != nil || time.Now().After(deadline) {
+			_ = f.Close()
+			return errors.Join(errors.New("another ddx command is changing files; try again when it is done"), err)
+		}
+	}
+}
+
+// Close releases the lock.
+func (w *Writer) Close() {
+	if w.lock != nil {
+		_ = w.lock.Close()
+		w.lock = nil
+	}
 }
 
 // locate maps a path to its real location and checks every part below the
@@ -266,21 +274,39 @@ func (w *Writer) CheckRemove(path string) error {
 	return err
 }
 
-// matches reports whether what is at path already is f.
-func matches(path string, info fs.FileInfo, f File) (bool, error) {
-	if info.Mode()&fs.ModeSymlink != 0 || f.Link != "" {
-		target, err := os.Readlink(path)
-		return err == nil && f.Link != "" && target == f.Link, nil
+// snapshot is what stood at a path: a file's bytes or a link's target.
+type snapshot struct {
+	data []byte
+	link string
+	mode fs.FileMode
+}
+
+func read(path string) (s snapshot, err error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return s, err
 	}
-	if f.Mode != 0 && runtime.GOOS != "windows" && (info.Mode()&0o111 != 0) != (f.Mode&0o111 != 0) {
-		return false, nil
+	if s.mode = info.Mode(); s.mode&fs.ModeSymlink != 0 {
+		s.link, err = os.Readlink(path)
+	} else {
+		s.data, err = os.ReadFile(path)
 	}
-	data, err := os.ReadFile(path)
-	return err == nil && bytes.Equal(data, f.Data), err
+	return s, err
+}
+
+// holds reports whether the content of s is that of f.
+func (s snapshot) holds(f File) bool {
+	return s.link == f.Link && bytes.Equal(s.data, f.Data)
+}
+
+// change is one step of the plan. Note is "new", "replace" or "remove".
+type change struct {
+	File
+	note string
 }
 
 // plan drops what is already in place. It changes nothing.
-func (w *Writer) plan(files []File) (todo []File, notes []string, err error) {
+func (w *Writer) plan(files []File) (todo []change, err error) {
 	last := map[string]int{} // a path given twice: the last write wins
 	for i, f := range files {
 		if _, written := last[f.Path]; !f.Remove || !written {
@@ -288,55 +314,52 @@ func (w *Writer) plan(files []File) (todo []File, notes []string, err error) {
 		}
 	}
 	var wanted []fs.FileInfo // what stands at the paths that will be written
-	for i, f := range files {
-		if f.Remove || last[f.Path] != i {
-			continue
-		}
-		real, info, err := w.check(f)
-		if err != nil {
-			return nil, nil, err
-		}
-		note := "new"
-		if info != nil {
-			wanted = append(wanted, info)
-			same, err := matches(real, info, f)
-			if err != nil {
-				return nil, nil, fmt.Errorf("reading %s: %w", f.Path, err)
-			}
-			if same {
+	for _, removing := range []bool{false, true} {
+		for i, f := range files {
+			if f.Remove != removing || last[f.Path] != i {
 				continue
 			}
-			note = "replace"
+			real, info, err := w.check(f)
+			if err != nil {
+				return nil, err
+			}
+			switch {
+			case removing:
+				// On a disk that ignores case, an old name may be the new file.
+				if info != nil && !slices.ContainsFunc(wanted, func(o fs.FileInfo) bool { return os.SameFile(o, info) }) {
+					todo = append(todo, change{f, "remove"})
+				}
+			case info == nil:
+				todo = append(todo, change{f, "new"})
+			default:
+				wanted = append(wanted, info)
+				old, err := read(real)
+				if err != nil {
+					return nil, fmt.Errorf("reading %s: %w", f.Path, err)
+				}
+				sameMode := f.Link != "" || f.Mode == 0 || runtime.GOOS == "windows" || (old.mode&0o111 != 0) == (f.Mode&0o111 != 0)
+				if !sameMode || !old.holds(f) {
+					todo = append(todo, change{f, "replace"})
+				}
+			}
 		}
-		todo, notes = append(todo, f), append(notes, note)
 	}
-	for i, f := range files {
-		if !f.Remove || last[f.Path] != i {
-			continue
-		}
-		_, info, err := w.check(f)
-		if err != nil {
-			return nil, nil, err
-		}
-		// On a disk that ignores case, an old name may be the new file.
-		if info == nil || slices.ContainsFunc(wanted, func(o fs.FileInfo) bool { return os.SameFile(o, info) }) {
-			continue
-		}
-		todo, notes = append(todo, f), append(notes, "remove")
-	}
-	return todo, notes, nil
+	return todo, nil
 }
 
 // Preview lists what Write would change. It writes nothing.
 func (w *Writer) Preview(files []File) error {
-	todo, notes, err := w.plan(files)
+	if err := w.checkStorage(); err != nil {
+		return err
+	}
+	todo, err := w.plan(files)
 	if err == nil {
-		w.list(todo, notes)
+		w.list(todo)
 	}
 	return err
 }
 
-func (w *Writer) list(todo []File, notes []string) {
+func (w *Writer) list(todo []change) {
 	if w.Out == nil {
 		return
 	}
@@ -345,48 +368,48 @@ func (w *Writer) list(todo []File, notes []string) {
 		return
 	}
 	fmt.Fprintln(w.Out, "Files to change (ddx does not commit them):")
-	for i, f := range todo {
-		name := f.Path
-		if rel, err := filepath.Rel(w.roots[0].given, f.Path); err == nil && filepath.IsLocal(rel) {
+	for _, c := range todo {
+		name := c.Path
+		if rel, err := filepath.Rel(w.roots[0].given, c.Path); err == nil && filepath.IsLocal(rel) {
 			name = rel
 		}
-		fmt.Fprintf(w.Out, "  %-8s %s\n", notes[i], name)
+		fmt.Fprintf(w.Out, "  %-8s %s\n", c.note, name)
 	}
 }
 
 // Write checks every file, lists the changes, then makes them one by one. It
 // stops at the first that fails.
 func (w *Writer) Write(files []File) error {
-	if w.locks == nil {
+	if w.lock == nil {
 		return errors.New("safewrite: Write needs Lock")
 	}
-	todo, notes, err := w.plan(files)
+	todo, err := w.plan(files)
 	if err != nil {
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
-	w.list(todo, notes)
-	for i, f := range todo {
-		if err := w.change(f); err != nil {
-			return fmt.Errorf("changing %s (%d of %d files were done): %w", f.Path, i, len(todo), err)
+	w.list(todo)
+	for i, c := range todo {
+		if err := w.apply(c.File); err != nil {
+			return fmt.Errorf("changing %s (%d of %d files were done): %w", c.Path, i, len(todo), err)
 		}
 	}
 	return nil
 }
 
-// change makes one change.
-func (w *Writer) change(f File) error {
+// apply makes one change.
+func (w *Writer) apply(f File) error {
 	target, info, err := w.check(f) // again: time has passed since the plan
 	if err != nil {
 		return err
 	}
-	var old File // what the backup holds
+	var old snapshot
 	if info != nil {
-		if old, err = w.save(target, info); err != nil {
+		if old, err = w.save(target); err != nil {
 			return fmt.Errorf("the backup failed, the file was left alone: %w", err)
 		}
 	}
 	if f.Remove {
-		if err := unchanged(target, info, old); err != nil {
+		if err := unchanged(target, old); err != nil {
 			return err
 		}
 		return os.Remove(target)
@@ -398,20 +421,15 @@ func (w *Writer) change(f File) error {
 		return os.Symlink(f.Link, target) // fails if the path exists
 	}
 	temp := filepath.Join(filepath.Dir(target), ".ddx-new-"+rand.Text())
-	if err := create(temp, f, newMode(f, info)); err != nil {
+	if err := create(temp, f, newMode(f, old.mode)); err != nil {
 		return err
 	}
 	defer func() { _ = os.Remove(temp) }() // gone already unless a step failed
 	atStep("new file written")
 	if info == nil {
-		// A link fails if the path exists. Some disks have none; there a kill
-		// can leave a part of a new file.
-		if err := os.Link(temp, target); err == nil || errors.Is(err, fs.ErrExist) {
-			return err
-		}
-		return create(target, f, newMode(f, nil))
+		return os.Link(temp, target) // fails if the path exists
 	}
-	if err := unchanged(target, info, old); err != nil {
+	if err := unchanged(target, old); err != nil {
 		return err
 	}
 	if err := os.Rename(temp, target); err != nil {
@@ -422,13 +440,9 @@ func (w *Writer) change(f File) error {
 }
 
 // unchanged fails if target is no longer what was backed up.
-func unchanged(target string, before fs.FileInfo, old File) error {
-	now, err := os.Lstat(target)
-	same := err == nil && now.Mode() == before.Mode()
-	if same {
-		same, err = matches(target, now, old)
-	}
-	if err != nil || !same {
+func unchanged(target string, old snapshot) error {
+	now, err := read(target)
+	if err != nil || now.mode != old.mode || !now.holds(File{Data: old.data, Link: old.link}) {
 		return errors.Join(errors.New("it changed while ddx was working, so it was left alone; run the command again"), err)
 	}
 	return nil
@@ -436,11 +450,11 @@ func unchanged(target string, before fs.FileInfo, old File) error {
 
 // newMode keeps who may read and write the current file. Only the execute bits
 // follow the new one.
-func newMode(f File, current fs.FileInfo) fs.FileMode {
-	if current == nil || !current.Mode().IsRegular() {
+func newMode(f File, current fs.FileMode) fs.FileMode {
+	if current == 0 || !current.IsRegular() {
 		return 0
 	}
-	keep := current.Mode().Perm()
+	keep := current.Perm()
 	if f.Mode != 0 {
 		keep &^= 0o111
 		if f.Mode&0o111 != 0 {
@@ -479,13 +493,8 @@ func create(path string, f File, mode fs.FileMode) error {
 
 // save copies what is at target to the backup and returns what it copied. The
 // copy gets its final name only after it was compared with the original.
-func (w *Writer) save(target string, info fs.FileInfo) (old File, err error) {
-	if info.Mode()&fs.ModeSymlink != 0 {
-		old.Link, err = os.Readlink(target)
-	} else {
-		old.Data, err = os.ReadFile(target)
-	}
-	if err != nil {
+func (w *Writer) save(target string) (old snapshot, err error) {
+	if old, err = read(target); err != nil {
 		return old, err
 	}
 	if w.backup == "" {
@@ -508,23 +517,16 @@ func (w *Writer) save(target string, info fs.FileInfo) (old File, err error) {
 		return old, errors.Join(fmt.Errorf("%s is already there", dst), err)
 	}
 	partial := filepath.Join(filepath.Dir(dst), "partial-"+rand.Text())
-	if err := create(partial, old, info.Mode().Perm()|0o400); err != nil {
+	f := File{Data: old.data, Link: old.link}
+	if err := create(partial, f, old.mode.Perm()|0o400); err != nil {
 		return old, err
 	}
+	defer func() { _ = os.Remove(partial) }() // gone already unless a step failed
 	atStep("backup written")
-	copied, err := os.Lstat(partial)
-	same := false
-	if err == nil {
-		same, err = matches(partial, copied, File{Data: old.Data, Link: old.Link})
+	if copied, err := read(partial); err != nil || !copied.holds(f) {
+		return old, errors.Join(errors.New("the copy does not match"), err)
 	}
-	if err == nil && !same {
-		err = errors.New("the copy does not match")
-	}
-	if err == nil {
-		err = os.Rename(partial, dst)
-	}
-	if err != nil {
-		_ = os.Remove(partial)
+	if err := os.Rename(partial, dst); err != nil {
 		return old, err
 	}
 	if !w.told && w.Notice != nil {

@@ -311,15 +311,13 @@ func (f *CommandFactory) lockSettings(global bool) (*safewrite.Writer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("getting home dir: %w", err)
 	}
-	roots := []string{ddxroot.JoinHome(home)}
+	project, derived := "", []string{ddxroot.JoinHome(home)}
 	if !global {
-		project := resolveDDxProjectRoot(f.WorkingDir)
-		roots = projectRoots(project)
-		if project != f.WorkingDir { // profiles are written there
-			roots = append(roots, f.WorkingDir)
-		}
+		project = filepath.Clean(resolveDDxProjectRoot(f.WorkingDir))
+		// Profiles are written in the working folder.
+		derived = []string{externalState(project), f.WorkingDir}
 	}
-	w, err := safewrite.New(roots...)
+	w, err := safewrite.New(project, derived...)
 	if err != nil {
 		return nil, err
 	}
@@ -327,13 +325,13 @@ func (f *CommandFactory) lockSettings(global bool) (*safewrite.Writer, error) {
 	return w, w.Lock()
 }
 
-// projectRoots returns a checkout and, if it is elsewhere, its state folder.
-func projectRoots(project string) []string {
-	roots := []string{project}
+// externalState returns the state folder of a project if it is outside the
+// checkout, or "".
+func externalState(project string) string {
 	if state := ddxroot.Location(context.Background(), project); state != ddxroot.InTree(project) {
-		roots = append(roots, state)
+		return state
 	}
-	return roots
+	return ""
 }
 
 // saveSettings replaces a settings file, if the new text loads.
@@ -548,7 +546,7 @@ func (f *CommandFactory) handleProfileSubcommand(cmd *cobra.Command, args []stri
 		if len(args) < 2 {
 			return fmt.Errorf("profile delete requires a profile name")
 		}
-		return deleteProfile(cmd, args[1])
+		return f.deleteProfile(cmd, args[1])
 	default:
 		return fmt.Errorf("unknown profile action: %s", action)
 	}
@@ -864,11 +862,17 @@ func diffProfiles(cmd *cobra.Command, profileA, profileB string) error {
 }
 
 // deleteProfile deletes an environment profile
-func deleteProfile(cmd *cobra.Command, profileName string) error {
+func (f *CommandFactory) deleteProfile(cmd *cobra.Command, profileName string) error {
 	profilePath := fmt.Sprintf(".ddx.%s.yml", profileName)
 
+	w, err := f.lockSettings(false)
+	if err != nil {
+		return err
+	}
+	defer w.Close()
+
 	// Check if profile exists
-	if _, err := os.Stat(profilePath); os.IsNotExist(err) {
+	if _, err := os.Lstat(profilePath); os.IsNotExist(err) {
 		return fmt.Errorf("profile '%s' does not exist", profileName)
 	}
 
@@ -882,7 +886,7 @@ func deleteProfile(cmd *cobra.Command, profileName string) error {
 	// In a real implementation, we would ask for confirmation
 
 	// Delete the profile file
-	if err := os.Remove(profilePath); err != nil {
+	if err := w.Write([]safewrite.File{{Path: profilePath, Remove: true}}); err != nil {
 		return fmt.Errorf("failed to delete profile file: %w", err)
 	}
 

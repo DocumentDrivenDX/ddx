@@ -54,7 +54,7 @@ func InstallPackageFromFS(pkg *Package, src iofs.FS, projectRoot string) (Instal
 }
 
 func (p *Prepared) install() (InstalledEntry, error) {
-	w, err := safewrite.New(append([]string{p.base}, p.Roots...)...)
+	w, err := safewrite.New(p.base, p.Roots...)
 	if err != nil {
 		return p.Entry, err
 	}

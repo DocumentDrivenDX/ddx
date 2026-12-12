@@ -69,19 +69,9 @@ func (f *CommandFactory) runPluginInstall(cmd *cobra.Command, args []string) err
 	name := args[0]
 	cmd.SilenceUsage = true
 
-	// Lock before reading what is installed.
-	w, err := f.fileWriter(global, out, cmd.ErrOrStderr())
-	if err != nil {
-		return err
-	}
-	if err := w.Lock(); err != nil {
-		return err
-	}
-	defer w.Close()
-
 	// Handle --local: install from a local directory instead of registry.
 	if localPath, _ := cmd.Flags().GetString("local"); localPath != "" {
-		return f.installLocal(w, name, localPath, global, out)
+		return f.installLocal(name, localPath, global, out, cmd.ErrOrStderr())
 	}
 
 	if registry.IsResourcePath(name) {
@@ -91,7 +81,7 @@ func (f *CommandFactory) runPluginInstall(cmd *cobra.Command, args []string) err
 		if err != nil {
 			return fmt.Errorf("install resource: %w", err)
 		}
-		if err := f.installPackages(w, []*registry.Prepared{prepared}, false); err != nil {
+		if err := f.installPackages([]*registry.Prepared{prepared}, nil, false, out, cmd.ErrOrStderr()); err != nil {
 			return fmt.Errorf("install resource: %w", err)
 		}
 		fmt.Fprintf(out, "Installed %s\n", name)
@@ -141,16 +131,25 @@ func (f *CommandFactory) runPluginInstall(cmd *cobra.Command, args []string) err
 	if err != nil {
 		return fmt.Errorf("install package: %w", err)
 	}
-	if err := f.installPackages(w, []*registry.Prepared{prepared}, global); err != nil {
+	if err := f.installPackages([]*registry.Prepared{prepared}, state, global, out, cmd.ErrOrStderr()); err != nil {
 		return fmt.Errorf("install package: %w", err)
 	}
 	fmt.Fprintf(out, "Installed %s %s (%d file(s))\n", pkg.Name, pkg.Version, len(prepared.Files))
 	return nil
 }
 
-// installPackages writes fetched packages and their install record.
-func (f *CommandFactory) installPackages(w *safewrite.Writer, packages []*registry.Prepared, global bool) error {
-	files, err := f.packageFiles(w, packages, global)
+// installPackages writes fetched packages and their install record. They were
+// chosen from the record before, which was read without the lock.
+func (f *CommandFactory) installPackages(packages []*registry.Prepared, before *registry.InstalledState, global bool, out, notice io.Writer) error {
+	w, err := f.fileWriter(global, packages, out, notice)
+	if err != nil {
+		return err
+	}
+	if err := w.Lock(); err != nil {
+		return err
+	}
+	defer w.Close()
+	files, err := f.packageFiles(w, packages, before, global)
 	if err != nil {
 		return err
 	}
@@ -158,17 +157,21 @@ func (f *CommandFactory) installPackages(w *safewrite.Writer, packages []*regist
 }
 
 // fileWriter returns the writer for everything that a project or a global
-// command may change.
-func (f *CommandFactory) fileWriter(global bool, out, notice io.Writer) (*safewrite.Writer, error) {
+// command may change, including the folders that package manifests name.
+func (f *CommandFactory) fileWriter(global bool, packages []*registry.Prepared, out, notice io.Writer) (*safewrite.Writer, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("getting home dir: %w", err)
 	}
-	roots := []string{ddxroot.GlobalDir(), filepath.Join(home, ".agents", "skills"), filepath.Join(home, ".claude", "skills")}
+	project, derived := "", []string{ddxroot.GlobalDir(), filepath.Join(home, ".agents", "skills"), filepath.Join(home, ".claude", "skills")}
 	if !global {
-		roots = append(projectRoots(f.WorkingDir), ddxroot.JoinHome(home))
+		project = filepath.Clean(f.WorkingDir)
+		derived = []string{externalState(project), ddxroot.JoinHome(home)}
 	}
-	w, err := safewrite.New(roots...)
+	for _, p := range packages {
+		derived = append(derived, p.Roots...)
+	}
+	w, err := safewrite.New(project, derived...)
 	if err != nil {
 		return nil, err
 	}
@@ -178,14 +181,9 @@ func (f *CommandFactory) fileWriter(global bool, out, notice io.Writer) (*safewr
 
 // packageFiles lists what installing packages changes: their files, the files
 // that only their old record names, and the record itself.
-func (f *CommandFactory) packageFiles(w *safewrite.Writer, packages []*registry.Prepared, global bool) ([]safewrite.File, error) {
+func (f *CommandFactory) packageFiles(w *safewrite.Writer, packages []*registry.Prepared, before *registry.InstalledState, global bool) ([]safewrite.File, error) {
 	if len(packages) == 0 {
 		return nil, nil
-	}
-	for _, p := range packages {
-		if err := w.Allow(p.Roots...); err != nil {
-			return nil, err
-		}
 	}
 	state, err := registry.LoadStateFor(global)
 	if err != nil {
@@ -202,7 +200,13 @@ func (f *CommandFactory) packageFiles(w *safewrite.Writer, packages []*registry.
 			written[file.Path] = true
 		}
 		files = append(files, p.Files...)
-		if old := state.FindInstalled(p.Entry.Name); old != nil {
+		old := state.FindInstalled(p.Entry.Name)
+		if before != nil && old != nil && old.Version != p.Entry.Version {
+			if was := before.FindInstalled(old.Name); was == nil || was.Version != old.Version {
+				return nil, fmt.Errorf("another ddx command installed %s %s meanwhile, nothing was changed; run the command again", old.Name, old.Version)
+			}
+		}
+		if old != nil {
 			for _, recorded := range old.Files {
 				path := registry.ExpandHome(recorded)
 				if !filepath.IsAbs(path) {
@@ -382,7 +386,7 @@ func (f *CommandFactory) runPluginShow(cmd *cobra.Command, args []string) error 
 // the plugin folder and each skill become links to it. Links go into the
 // project, or with global into the machine-wide tree and the home skill
 // folders. The install record keeps the version the project declares.
-func (f *CommandFactory) installLocal(w *safewrite.Writer, name, localPath string, global bool, out io.Writer) error {
+func (f *CommandFactory) installLocal(name, localPath string, global bool, out, notice io.Writer) error {
 	// Resolve to absolute path. Relative paths are resolved against
 	// f.WorkingDir (the project root).
 	var absPath string
@@ -495,9 +499,14 @@ func (f *CommandFactory) installLocal(w *safewrite.Writer, name, localPath strin
 		files = append(files, scripts.Files...)
 	}
 
-	if err := w.Allow(scripts.Roots...); err != nil {
+	w, err := f.fileWriter(global, []*registry.Prepared{scripts}, out, notice)
+	if err != nil {
 		return err
 	}
+	if err := w.Lock(); err != nil {
+		return err
+	}
+	defer w.Close()
 	if err := w.Write(files); err != nil {
 		return err
 	}

@@ -58,7 +58,7 @@ func put(t *testing.T, path, content string) {
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 }
 
-func read(t *testing.T, path string) string {
+func text(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -86,7 +86,7 @@ func backups(t *testing.T, path string) []string {
 	require.NoError(t, err)
 	var contents []string
 	for _, p := range found {
-		contents = append(contents, read(t, p))
+		contents = append(contents, text(t, p))
 	}
 	return contents
 }
@@ -106,8 +106,8 @@ func TestWrite_ReplacesAndBacksUp(t *testing.T) {
 	put(t, gone, "old")
 	notice, err := write(t, dir, File{Path: a, Data: []byte("new")}, File{Path: b, Data: []byte("b")}, File{Path: gone, Remove: true})
 	require.NoError(t, err)
-	assert.Equal(t, "new", read(t, a))
-	assert.Equal(t, "b", read(t, b))
+	assert.Equal(t, "new", text(t, a))
+	assert.Equal(t, "b", text(t, b))
 	assert.NoFileExists(t, gone)
 	assert.Equal(t, []string{"mine"}, backups(t, a))
 	assert.Equal(t, []string{"old"}, backups(t, gone))
@@ -184,7 +184,7 @@ func TestWrite_Refuses(t *testing.T) {
 			_, err := write(t, dir, File{Path: first, Data: []byte("new")}, File{Path: filepath.Join(dir, tt.path), Data: []byte("new")})
 			require.ErrorContains(t, err, "nothing was changed")
 			assert.NoFileExists(t, first, "a refusal comes before any change")
-			assert.Equal(t, "outside", read(t, filepath.Join(outside, "a.md")))
+			assert.Equal(t, "outside", text(t, filepath.Join(outside, "a.md")))
 		})
 	}
 }
@@ -195,7 +195,7 @@ func TestWrite_RootMayBeALink(t *testing.T) {
 	require.NoError(t, os.Symlink(real, link))
 	_, err := write(t, link, File{Path: filepath.Join(link, "a.md"), Data: []byte("new")})
 	require.NoError(t, err)
-	assert.Equal(t, "new", read(t, filepath.Join(real, "a.md")))
+	assert.Equal(t, "new", text(t, filepath.Join(real, "a.md")))
 }
 
 func TestWrite_LinksReplaceOnlyLinksAndFiles(t *testing.T) {
@@ -226,7 +226,7 @@ func TestWrite_CaseOnlyRename(t *testing.T) {
 		put(t, old, content)
 		_, err := write(t, dir, File{Path: renamed, Data: []byte("new")}, File{Path: old, Remove: true})
 		require.NoError(t, err)
-		assert.Equal(t, "new", read(t, renamed))
+		assert.Equal(t, "new", text(t, renamed))
 		entries, err := os.ReadDir(dir)
 		require.NoError(t, err)
 		assert.Len(t, entries, 1)
@@ -239,32 +239,75 @@ func TestWrite_CaseOnlyRename(t *testing.T) {
 func TestWrite_RefusesRoots(t *testing.T) {
 	base, err := resolve(t.TempDir())
 	require.NoError(t, err)
-	project := filepath.Join(base, "project")
-	put(t, filepath.Join(project, ".git", "config"), "git's")
-	put(t, filepath.Join(project, "skills", "config"), "theirs")
-	for name, to := range map[string]string{
-		"into .git":                filepath.Join(project, ".git"),
-		"into another checkout":    filepath.Join(project, "skills"),
-		"to the top of a checkout": project,
-		"to a missing folder":      filepath.Join(base, "none"),
-	} {
-		t.Run(name, func(t *testing.T) {
-			link := filepath.Join(t.TempDir(), "skills")
-			require.NoError(t, os.Symlink(to, link))
-			w, err := New(link)
+	other := filepath.Join(base, "other")
+	put(t, filepath.Join(other, ".git", "config"), "git's")
+	put(t, filepath.Join(other, "skills", "config"), "theirs")
+	put(t, filepath.Join(other, "config"), "top")
+	plain := filepath.Join(base, "plain")
+	require.NoError(t, os.Mkdir(plain, 0o755))
+	tests := []struct {
+		name, to string
+		project  bool // given by the user, not derived by ddx
+		want     string
+	}{
+		{"into .git", filepath.Join(other, ".git"), false, "belongs to git"},
+		{"project into .git", filepath.Join(other, ".git"), true, "belongs to git"},
+		{"into another checkout", filepath.Join(other, "skills"), false, "into another checkout"},
+		{"to the top of a checkout", other, false, "into another checkout"},
+		{"to a missing folder", filepath.Join(base, "none"), false, "no such file"},
+		{"to a plain folder", plain, false, ""},
+		{"project to the top of a checkout", other, true, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			link := filepath.Join(home, ".agents", "skills")
+			require.NoError(t, os.Mkdir(filepath.Dir(link), 0o755))
+			require.NoError(t, os.Symlink(tt.to, link))
+			w, err := New("", link)
+			if tt.project {
+				w, err = New(link)
+			}
 			if err == nil {
 				require.NoError(t, w.Lock())
 				defer w.Close()
 				err = w.Write([]File{{Path: filepath.Join(link, "config"), Data: []byte("new")}})
 			}
-			if to == project { // the usual way to reach a checkout through a link
+			if tt.want == "" {
 				require.NoError(t, err)
+				assert.Equal(t, "new", text(t, filepath.Join(tt.to, "config")))
 				return
 			}
-			require.Error(t, err)
-			assert.Equal(t, "git's", read(t, filepath.Join(project, ".git", "config")))
-			assert.Equal(t, "theirs", read(t, filepath.Join(project, "skills", "config")))
+			require.ErrorContains(t, err, tt.want)
+			assert.Equal(t, "git's", text(t, filepath.Join(other, ".git", "config")))
+			assert.Equal(t, "theirs", text(t, filepath.Join(other, "skills", "config")))
+			assert.Equal(t, "top", text(t, filepath.Join(other, "config")))
 		})
+	}
+}
+
+func TestLock_RefusesALink(t *testing.T) {
+	for _, exists := range []bool{false, true} {
+		t.Setenv("HOME", t.TempDir())
+		path, err := LockFile()
+		require.NoError(t, err)
+		target := filepath.Join(t.TempDir(), ".git", "target")
+		require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
+		if exists {
+			put(t, target, "git's")
+		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.Symlink(target, path))
+		w, err := New(t.TempDir())
+		require.NoError(t, err)
+		require.ErrorContains(t, w.Lock(), "not a regular file")
+		require.ErrorContains(t, w.Preview(nil), "not a regular file")
+		if exists {
+			assert.Equal(t, "git's", text(t, target))
+		} else {
+			assert.NoFileExists(t, target)
+		}
 	}
 }
 
@@ -280,7 +323,7 @@ func TestLock_RefusesItsFoldersInTheWrongPlace(t *testing.T) {
 				require.NoError(t, err)
 				require.ErrorContains(t, w.Lock(), "refusing to use")
 				require.Error(t, w.Write([]File{{Path: path, Data: []byte("new")}}))
-				assert.Equal(t, "mine", read(t, path))
+				assert.Equal(t, "mine", text(t, path))
 				assert.NoDirExists(t, place)
 			})
 		}
@@ -309,12 +352,12 @@ func TestWrite_KillBetweenSteps(t *testing.T) {
 			if step == "backup written" {
 				saved = nil
 			}
-			assert.Equal(t, want, read(t, path), "never missing, never partial")
+			assert.Equal(t, want, text(t, path), "never missing, never partial")
 			assert.Equal(t, saved, backups(t, path), "an unchecked copy has no final name")
 
 			_, err := write(t, dir, File{Path: path, Data: []byte("new")})
 			require.NoError(t, err, "the next run must not be blocked by a lock or leftovers")
-			assert.Equal(t, "new", read(t, path))
+			assert.Equal(t, "new", text(t, path))
 			assert.Contains(t, backups(t, path), "mine")
 		})
 	}
@@ -327,7 +370,7 @@ func TestWrite_NeverTouchesFilesThatLookLikeItsOwn(t *testing.T) {
 	put(t, lookalike, "personal")
 	_, err := write(t, dir, File{Path: path, Data: []byte("new")})
 	require.NoError(t, err)
-	assert.Equal(t, "personal", read(t, lookalike))
+	assert.Equal(t, "personal", text(t, lookalike))
 }
 
 func TestWrite_ChangedTargetIsLeftAlone(t *testing.T) {
@@ -356,7 +399,7 @@ func TestWrite_ChangedTargetIsLeftAlone(t *testing.T) {
 			tt.file.Path = path
 			notice, err := write(t, dir, tt.file)
 			require.Error(t, err)
-			assert.Equal(t, "edit", read(t, path))
+			assert.Equal(t, "edit", text(t, path))
 			assert.Empty(t, leftovers(t, dir))
 			if tt.old {
 				require.ErrorContains(t, err, "it changed while ddx was working")
@@ -378,7 +421,7 @@ func TestWrite_FailedBackup(t *testing.T) {
 		put(t, path, "mine")
 		_, err := write(t, dir, File{Path: path, Data: []byte("new")})
 		require.ErrorContains(t, err, "the file was left alone")
-		assert.Equal(t, "mine", read(t, path))
+		assert.Equal(t, "mine", text(t, path))
 	})
 	t.Run("a bad copy gets no final name", func(t *testing.T) {
 		dir := t.TempDir()
@@ -397,7 +440,7 @@ func TestWrite_FailedBackup(t *testing.T) {
 		notice, err := write(t, dir, File{Path: path, Data: []byte("new")})
 		require.ErrorContains(t, err, "the copy does not match")
 		assert.Empty(t, notice)
-		assert.Equal(t, "mine", read(t, path))
+		assert.Equal(t, "mine", text(t, path))
 		left, err := filepath.Glob(filepath.Join(ddxroot.DataDir("backups"), "*", real, "*"))
 		require.NoError(t, err)
 		assert.Empty(t, left)
@@ -408,32 +451,19 @@ func TestLock_OneRunAtATime(t *testing.T) {
 	saved := lockWait
 	lockWait = 100 * time.Millisecond
 	t.Cleanup(func() { lockWait = saved })
-	dir, other := t.TempDir(), t.TempDir()
-	open := func(folders ...string) (*Writer, error) {
-		w, err := New(folders...)
+	open := func(folder string) (*Writer, error) {
+		w, err := New(folder)
 		require.NoError(t, err)
 		return w, w.Lock()
 	}
-	first, err := open(dir, dir)
-	require.NoError(t, err)
-	_, err = open(other, dir)
-	require.ErrorContains(t, err, "another ddx command")
-	free, err := open(other)
-	require.NoError(t, err, "a failed Lock must let go of what it had")
-	free.Close()
-	first.Close()
-	again, err := open(other, dir)
-	require.NoError(t, err)
-	again.Close()
-
-	first, err = open(dir)
+	first, err := open(t.TempDir())
 	require.NoError(t, err)
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	_, err = open(dir)
-	require.ErrorContains(t, err, "another ddx command", "the lock must not follow XDG_DATA_HOME")
+	_, err = open(t.TempDir())
+	require.ErrorContains(t, err, "another ddx command", "one lock for every folder, whatever XDG_DATA_HOME says")
 	first.Close()
-
-	unlocked, err := New(dir)
+	again, err := open(t.TempDir())
 	require.NoError(t, err)
-	require.Error(t, unlocked.Write([]File{{Path: filepath.Join(dir, "a.md")}}))
+	again.Close()
+	require.Error(t, again.Write(nil), "Write needs the lock")
 }
