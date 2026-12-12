@@ -467,7 +467,7 @@ func TestWorkLoop_PreClaimDecompositionClearsTransientLiveness(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			projectRoot := t.TempDir()
-			store := bead.NewStore(projectRoot)
+			store := bead.NewStore(filepath.Join(projectRoot, ".ddx"))
 			require.NoError(t, store.Init(context.Background()))
 
 			candidate := &bead.Bead{
@@ -559,7 +559,7 @@ func TestWorkLoop_PreClaimDecompositionClearsTransientLiveness(t *testing.T) {
 			assert.False(t, found, "preclaim decomposition must not leave a claim heartbeat for the candidate")
 			assert.False(t, fresh, "preclaim decomposition must not leave a fresh claim heartbeat for the candidate")
 
-			report := runWorkStatusJSONForTest(t, projectRoot)
+			report := runBeadStatusJSONForTest(t, projectRoot)
 			assert.Equal(t, 1, report.ActiveWork.Count)
 			assert.NotContains(t, report.ActiveWork.BeadIDs, candidate.ID, "candidate must not remain visible in active work after cleanup")
 			assert.Contains(t, report.ActiveWork.BeadIDs, foreignBead.ID, "foreign worker active work must remain visible after current-hook cleanup")
@@ -579,7 +579,7 @@ func TestWorkLoop_PreClaimDecompositionClearsTransientLiveness(t *testing.T) {
 	}
 }
 
-type workStatusJSONReport struct {
+type beadStatusJSONReport struct {
 	ActiveWork struct {
 		Count   int      `json:"count"`
 		BeadIDs []string `json:"bead_ids"`
@@ -592,23 +592,24 @@ type workStatusJSONReport struct {
 	} `json:"active_work"`
 }
 
-func runWorkStatusJSONForTest(t *testing.T, projectRoot string) workStatusJSONReport {
+func runBeadStatusJSONForTest(t *testing.T, projectRoot string) beadStatusJSONReport {
 	t.Helper()
 
 	_, filename, _, ok := runtime.Caller(0)
 	require.True(t, ok, "resolve test file path")
 	cliDir := filepath.Clean(filepath.Join(filepath.Dir(filename), "..", ".."))
 
-	cmd := exec.Command("go", "run", ".", "work", "status", "--json", "--project", projectRoot)
+	t.Setenv("DDX_BEAD_DIR", filepath.Join(projectRoot, ".ddx"))
+	cmd := exec.Command("go", "run", ".", "bead", "status", "--json")
 	cmd.Dir = cliDir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("ddx work status --json failed: %v\n%s", err, out)
+		t.Fatalf("ddx bead status --json failed: %v\n%s", err, out)
 	}
 
-	var report workStatusJSONReport
+	var report beadStatusJSONReport
 	if err := json.Unmarshal(out, &report); err != nil {
-		t.Fatalf("parse ddx work status --json output: %v\n%s", err, out)
+		t.Fatalf("parse ddx bead status --json output: %v\n%s", err, out)
 	}
 	return report
 }
