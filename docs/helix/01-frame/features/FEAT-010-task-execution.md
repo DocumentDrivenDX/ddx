@@ -1379,7 +1379,7 @@ The three top-level verbs map 1:1 onto the layers:
 
 ```bash
 ddx run --prompt <file> [--harness <name>] [--provider <name>] [--model <name>]  # layer 1
-ddx try <bead-id> [--from <rev>] [--no-merge]           # layer 2
+ddx try <bead-id> [--from <rev>]                        # layer 2
 ddx work [--workers N] [--budget <duration>]            # layer 3
 ```
 

@@ -105,7 +105,7 @@ Durable-audit commit collision-safety contract: lock-acquire timeout and git-sub
   losing attempts exit through the existing not-claimable path without creating
   durable evidence bundles that look terminal.
 - `TestIntegration_ConcurrentTryPreserveRefsUnique`: force non-landed attempts
-  with `--no-merge` or a failing gate and assert hidden refs under
+  with a failing gate and assert hidden refs under
   `refs/ddx/iterations/<bead-id>/` are unique when attempts start within the
   same second.
 - `TestIntegration_WorkersCoordinateThroughReachableServer`: start a real DDx
