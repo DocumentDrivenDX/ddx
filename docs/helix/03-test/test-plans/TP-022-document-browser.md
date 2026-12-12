@@ -91,7 +91,7 @@ document. Git history is made at test time (base
 ## Known Gaps
 
 - No test against a Truss other than the pinned module; an upgrade reruns T-TRUSS-REAL.
-- Signing, Linux compatibility, size, and licences are checked once, in slice 0.
+- Signing and Linux compatibility are checked once, in slice 0.
 - The sanitizer is tested against a fixed table, not fuzzed.
 - A same-user local process is out of scope.
 

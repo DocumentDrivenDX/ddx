@@ -210,9 +210,8 @@ a copy synced from Truss equals one synced from ddx.
 
 - Git is authoritative; the index holds nothing the files do not.
 - Truss is experimental and supports PostgreSQL 18.6. Its graph interface runs
-  in its Python host today, its PGlite prototype is not distributable, and its
-  change feed is partly proposed; DDx syncs with its own store until the Truss
-  Go module meets ADR-030. The owner requires no user install. The owner decided that
+  in its Python host today and its Go module is planned, not reviewed; DDx
+  syncs with its own store until that module meets ADR-030. The owner requires no user install. The owner decided that
   links between projects are in the first version.
 
 ## Dependencies

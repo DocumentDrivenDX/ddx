@@ -23,19 +23,20 @@ citations, and links between projects. The owner asked that Truss
 browser storage with PGlite, local-first. The vision says DDx is "not a
 database", and the plain CLI must work with no database.
 
-Truss today (0.0.58, read 2026-12-12):
+Truss today (0.0.58) has the graph interface in its Python host only; its Go host
+implements only `installation.inspect`, and its PGlite prototype is not
+distributable. The planned, unreviewed Go design (only neighbour reads and grouped
+writes exist, in a proof):
 
-- The graph interface (ADR-011, CONTRACT-016) runs in the Python host only.
-- A Go host exists in `hosts/go` (ADR-010 D4, CONTRACT-015, slice 1). It runs on
-  a caller's `pgx` transaction, speaks `truss-host/0.1`, and implements only
-  `installation.inspect`. Graph operations are `truss-host/0.2`.
-- It reaches Weft through cgo over a static `libweft_ffi.a` built from a Weft
-  checkout.
-- It supplies no PostgreSQL. The local PostgreSQL (`LocalPostgres`) is Python and
-  comes from the `pgserver-pg18` wheel.
-- Its ROADMAP lists the graph interface on the Go host as a later step.
-- Its PGlite prototype (`packages/browser`) is marked not distributable and holds
-  no relationships. Change-feed CONTRACT-006 is a draft, partly proposals.
+- Packages `truss` (on a caller's `pgx` transaction: `Replace`, `Changes`, reads)
+  and optional `truss/local` (private PostgreSQL, install, catalog).
+- Weft runs as WebAssembly in Go (0.32 MB compressed); `CGO_ENABLED=0` passes;
+  four targets cross-compile, only linux/amd64 was run.
+- PostgreSQL builds ship as a Go module from `DocumentDrivenDX/pgserver`, 4.3 to
+  5.0 MB compressed, for macOS arm64 and Linux arm64 and amd64.
+- `graph.changes`: an opaque position, full copy or changes in pages, deletes by
+  key, "start over" with a reason.
+- For PGlite: a plain table copy, not the Truss schema.
 
 ## Decision
 
@@ -57,8 +58,8 @@ Truss today (0.0.58, read 2026-12-12):
    in the page changes.
 6. **Truss is a library inside `ddx`.** It starts and stops its private
    PostgreSQL as a subprocess, on a Unix socket, with no TCP and no external DSN;
-   the user never installs or runs anything. Signing, Linux compatibility, size,
-   licence notices, and recovery after `ddx` is killed are proven first (SD-026
+   the user never installs or runs anything. Signing, Linux compatibility,
+   and recovery after `ddx` is killed are proven first (SD-026
    slice 0). Windows and Intel Macs have no server build and keep ddx's own
    store.
 7. **A separate loopback listener at a fixed address,** so browser storage has one
@@ -68,27 +69,16 @@ Truss today (0.0.58, read 2026-12-12):
 
 ## What DDx needs from the Truss module
 
-Requirements on Truss, to be agreed with its maintainers.
+The planned API covers replace, changes, the lifecycle, and a build without C.
+Still needed, worst first:
 
-1. A Go package that opens on a directory, replaces all projects' records as one
-   generation or not at all (one call, or one transaction spanning per-project
-   replaces), returns the changes after a position or says to reset, and closes.
-   Records may refer across projects. Replace writes only differences (there is no
-   bulk load). `Links` and `Walk` go unused: the page queries its own copy.
-2. A change feed (CONTRACT-006) with an explicit epoch and retention-gap answer.
-3. Speed: HELIX and Stemma together (417 nodes, 1,750 edges) replaced within 2 s
-   and changes answered within 0.5 s. Plausible for few changes; not shown for a
-   first full load (the trial took 35 to 40 s).
-4. The PostgreSQL lifecycle: atomic unpacking per digest; a server left running
-   is picked up by the next open and stopped by the last close; a new directory, rebuilt from the next replace, when the PostgreSQL
-   major version or catalog is incompatible (the index is derived, so no
-   `pg_upgrade`); no deletion on refusal.
-5. A build with no Rust toolchain or cgo in a DDx build, for example Weft as WASM
-   under a pure-Go runtime. Release targets are cross-built for Linux and Windows
-   and built on macOS runners for macOS (`release.yml`).
-6. An exported API and a stable version pin.
-7. Later, if ddx is to drop its own page apply code: a distributable browser
-   client that holds relationships.
+1. Several `Replace` calls in one transaction that accept links into a project
+   replaced later, checking endpoints at commit; and a way to remove a project.
+2. A catalog bundle committed to ddx, so a ddx build needs no Truss tooling.
+3. A PGlite apply step that runs inside the page's transaction, so starting over
+   and loading commit together.
+4. HELIX and Stemma together (417 nodes, 1,750 links) replaced within 2 s and
+   changes answered within 0.5 s.
 
 ## Why We Chose This
 
@@ -111,8 +101,7 @@ journal.
 
 ### Over fetching PostgreSQL on first use
 
-Smaller binary, but it needs network and a download step the user can see.
-Kept as the fallback if the embedded size is refused (SD-026 §Open Choices).
+It needs network and a download step the user can see, to save about 5 MB.
 
 ### Over an external PostgreSQL, per-file updates, and a watcher
 
@@ -123,8 +112,9 @@ All deferred. Each adds failure modes the first version does not need.
 **Cost**
 
 - The `ddx` binary grows by PGlite (about 5.4 MB gzipped) and, with Truss, by the
-  PostgreSQL server tree (37 MB unpacked in the Python wheel; compressed size
-  measured in slice 0). Every user pays it.
+  server (about 5 MB) and Weft (0.32 MB). Every user pays it. PostgreSQL security
+  updates reach users when ddx raises the version and releases; its licence
+  notice ships.
 - The full text of private documents sits unencrypted in the browser profile
   (SD-026 §Safety).
 - The graph is held in the files, the store, and the browser.

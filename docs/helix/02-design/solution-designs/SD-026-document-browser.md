@@ -178,31 +178,33 @@ that Stemma also names have no `ddx:` header, so nothing can reference them.
 
 ## Domain Model
 
-One model, the same in the store and in the page.
+One model, in Truss's planned record form, in the store and in the page. A node
+is a type and a key; a link is a type, a key, and two nodes. A key is a JSON
+array, `["project","id"]`, the same from one refresh to the next, never holding a
+snapshot or generation.
 
-| Node | Id |
-|---|---|
-| Document | `<project>:doc:<ddx.id>` |
-| Requirement | `<project>:req:<ddx.id>#<FR-n>` |
-| Unresolved target | `<project>:missing:<reference>`, owned by the referring project |
-
-| Edge | From → To | Properties |
+| Node type | Key id | Fields |
 |---|---|---|
-| DependsOn | Document → Document or unresolved target, in any loaded project | `origin`, `kind`, `ambiguous` |
-| Defines | Document → Requirement | none |
-| Cites | Document → Requirement | `lines` (up to three short excerpts) |
+| `document` | `<ddx.id>` | `path`, `title`, `state` (`defined`, `missing`, `unloaded`), `stale` |
+| `requirement` | `<ddx.id>#<FR-n>` | `label` |
 
-A project's records are its nodes, the edges that start at them, its issues, and
-its referenced images. A document node carries path, title, frontmatter, body,
-and stale state, so the page needs nothing else.
+An unresolved target is a `document` of the referring project with id
+`?<reference>` and state `missing` or `unloaded`, so every link type has one
+target type.
 
-**Keys** are (project, id), the same from one refresh to the next, and never hold
-a snapshot or generation; the generation is only the store's position. The node
-ids above are that pair written together. An edge's project is its source's and
-its id a hash of from, type, to, origin, and kind; an issue's id hashes kind,
-path, and target; an image's is its path. In Truss all three edge types are
-association edges, the only ones with a key, neighbour reads, history, and
-changes.
+| Link type | From → To | Fields |
+|---|---|---|
+| `depends_on` | document → document, in any loaded project | `origin`, `kind`, `ambiguous` |
+| `defines` | document → requirement | none |
+| `cites` | document → requirement | `lines` (up to three short excerpts) |
+
+A link's key is its source's project and a hash of source, type, target, origin,
+and kind. In Truss all three are association edges, the only ones with a key,
+neighbour reads, history, and changes.
+
+**ddx-only data** is not in the graph: per project name, commit, dirty flag, and
+scan time; per document frontmatter and body; issues (id: a hash of kind, path,
+and target); referenced images (id: path).
 
 Rules:
 
@@ -230,59 +232,73 @@ A refresh is manual (a button, `POST /api/refresh`); there is no watcher. One
 runs at a time; a second gets 409.
 
 - **Generation.** A refresh scans every project (the scan checks itself, job B),
-  then calls `Replace` once with all of them. That publishes project list,
-  records, and metadata as one generation, or changes nothing. A failed scan or
-  replace keeps the last generation.
+  then, under one write lock, calls `Replace` once with all of them and swaps in
+  the ddx-only data. A failed scan or replace keeps both.
 - **Request.** `POST /api/sync` with `{format, position}`. `format` is one integer
   for both the wire and the page's schema; if it differs from the server's, the
-  answer is 409 `{format}` and no data. Otherwise the answer has the current
-  position and either nothing more (the position is current) or the whole
-  generation marked `reset`. Slice 4 adds changes after a position.
+  answer is 409 `{format}` and no data. The answer has the new position and,
+  unless the position is current, `nodes`, `links`, `deletes`, the ddx-only data,
+  and `reset`. Until slice 4 it is always the whole generation with `reset`.
+- **Position.** One opaque string, never parsed or compared by the page. `ddx`
+  builds it from the store's position and its own generation.
 - **Apply.** The page parses the whole answer and checks the record counts, then
-  replaces schema, records, and position in one PGlite transaction. A truncated
-  answer or a failed statement leaves the old copy. Each view reads in one PGlite
-  transaction, so it never spans two generations.
+  in one PGlite transaction starts over if `reset`, applies in the order received,
+  and saves the position. A truncated answer or a failed statement leaves the old
+  copy. Each view reads in one PGlite transaction.
+- **Start over** is one function that empties every data table. It runs only
+  inside an apply, so the old copy is readable until the new one commits.
 - **When.** After sign-in, after Refresh, and every 30 s while the page is
   visible.
 
 ```go
 package graphstore
 
-type Key struct { Project, Kind, ID string } // Kind: "node", "edge", "issue", "asset"
-type Record struct { Key Key; Value json.RawMessage }
-type Project struct { Name, Commit string; Dirty bool; ScannedAt time.Time; Records []Record }
-type Position string                      // opaque to the page
-type Changes struct { Position Position; Reset bool; Projects []Project; Deletes []Key }
+type Ref struct { Type string; Key [2]string }              // {project, id}
+type Node struct { Ref; Fields json.RawMessage; Version int64 }  // Version 0 until Truss
+type Link struct { Ref; Source, Target Ref; Fields json.RawMessage; Version int64 }
+type Project struct { Name string; Nodes []Node; Links []Link }  // links that start in it
+type Position string
+type Changes struct { Position Position; Reset bool; Nodes []Node; Links []Link; Deletes []Ref }
 
 type Store interface {
     // Replace publishes all projects as one generation, or changes nothing.
+    // A project not listed is removed.
     Replace(ctx context.Context, projects []Project) error
     // Changes returns what follows after: nothing if it is current, else
-    // (until slice 4) the whole generation with Reset.
+    // (until slice 4) every node and link with Reset.
     Changes(ctx context.Context, after Position) (Changes, error)
 }
 ```
 
 **First, ddx's own store.** `Memory` holds the current generation; a position is a
-random per-process value plus a counter. **When Truss is ready**, its adapter
-replaces `Memory`: it publishes a whole generation or keeps the previous one, and
-its change feed supplies positions. The endpoint, page schema, and queries stay.
-If Truss fails, `ddx` puts its last scan into a new `Memory`, so the page takes a
-full copy, shows the reason, and nothing is deleted. Truss runs as ADR-030
-decision 6 says, in the one directory `ddx` gives it,
-`$XDG_STATE_HOME/ddx/doc-index/<sha256 of the sorted project paths>/`, never
-inside a checkout or `ddxroot.Path`; `--no-truss` keeps `Memory` and starts
-no database. Neither the Truss browser client nor its
-change feed is usable today: the PGlite prototype is "not distributable" and holds
-no relationships, and CONTRACT-006 is a draft, partly proposals.
+random per-process value plus a counter.
+
+**Then Truss** (planned, unreviewed API). The adapter replaces `Memory`; the
+endpoint, page schema, and queries stay.
+
+- `Replace` opens one `local.Store.Write` and calls `Graph.Replace` for each
+  project in it, so one commit is one generation.
+- `Changes` reads every page of `Graph.Changes` in one `local.Store.Read` and
+  answers once. On `ErrStartOver` (other store, expired position, changed catalog,
+  any Truss upgrade) it reads again with no position and answers `reset`.
+- ddx-only data stays in the `ddx` process, so one `ddx` uses a store directory
+  at a time (a file lock; a second one uses `Memory`).
+- If Truss fails, `ddx` puts its last scan into a new `Memory`, so the page takes
+  a full copy and shows the reason; nothing is deleted.
+- The directory is `$XDG_STATE_HOME/ddx/doc-index/<sha256 of the sorted project
+  paths>/`, never inside a checkout or `ddxroot.Path`. `--no-truss` keeps
+  `Memory` and starts no database.
 
 ## Local Copy
 
 - **What it holds.** For every loaded project: all documents with frontmatter and
   body, requirements, links, issues, referenced images, and freshness. It is
   derived, never edited, and can always be copied again.
-- **Schema.** `meta(format, position)`, `project`, `node`, `edge`, `issue`, and
-  `asset`, in `idb://ddx-docs`.
+- **Schema.** Truss's plain-table copy, `node(type, key jsonb, fields jsonb,
+  version)`, `link(type, key jsonb, source_type, source_key jsonb, target_type,
+  target_key jsonb, fields jsonb, version)`, and `sync(position)` with one row, no
+  foreign keys; and ddx's own `meta(format)`, `project`, `content` (frontmatter
+  and body, keyed like its node), `issue`, and `asset`. In `idb://ddx-docs`.
 - **One tab.** A tab takes the Web Lock `ddx-copy` when it loads and holds it
   until closed. A tab without it says "open in another tab" and opens nothing.
   Sync, replacement, and clear therefore never overlap. Several tabs come in
@@ -335,6 +351,8 @@ Targets, both projects, desktop Chromium:
 For slice 7 to meet them, Truss must replace both projects within 2 s and answer
 changes within 0.5 s. With a difference-only replace, 2 s is plausible for a
 refresh with few changes; for a first full load it is a target, not shown.
+Weft's first call took 3.4 s with an empty compile cache. The server adds about
+5 MB compressed to the binary, and Weft 0.32 MB.
 
 ## Listener
 
@@ -422,7 +440,7 @@ tests green. No tracker items yet. Only slice 7 needs Truss.
 
 | Slice | Content | Tests |
 |---|---|---|
-| 0 | Packaging proof. Nothing that carries PostgreSQL starts before it passes | report |
+| 0 | Packaging proof | report |
 | 1 | Listener, sign-in, safe rendering (job A) | T-SEC-ROUTES, T-SEC-EDGE, T-SAN |
 | 2 | Roots, references, unresolved report (job B) | T-ROOTS, T-SCAN, T-XPROJ, T-CLI |
 | 3 | First full copy of one project into PGlite; search and links from it; offline; clear (job C) | T-STORE, T-SYNC, T-COPY, T-SEARCH, T-UI-1, T-UI-2 |
@@ -433,20 +451,16 @@ tests green. No tracker items yet. Only slice 7 needs Truss.
 
 ### Slice 0: Packaging proof
 
-A throwaway Go program embeds a PostgreSQL 18.6 build from
-`DocumentDrivenDX/pgserver` (macOS arm64, Linux arm64 and amd64), unpacks it, runs `initdb`, starts it on a Unix socket, and stops. It needs
-no Truss. It is built by the release matrix and answers, in a short report:
+A throwaway Go program with the `DocumentDrivenDX/pgserver` Go module (macOS
+arm64 4.3 MB, Linux arm64 4.9 MB, amd64 5.0 MB; PostgreSQL License notice
+shipped), built by the release matrix. No C toolchain. It reports:
 
-1. macOS arm64: does the signed and notarized program start the
-   unpacked server on a clean machine? (The owner supplies signing credentials.)
-2. Linux: does it run on the oldest supported distribution (proposed: Ubuntu
-   22.04) and a current one; what happens on musl and on a `noexec` directory?
-3. How many compressed bytes does the tree add to a release binary?
-4. Which licence notices must ship (PostgreSQL, PGlite, and every bundled
-   library)?
-5. Does first start work with no network?
-6. After the parent is killed (`SIGKILL`), does the next start pick up the
-   running server, and the last close stop it?
+1. macOS arm64: does the signed, notarized program start the server on a clean
+   machine? (The owner supplies signing credentials.)
+2. Linux amd64 and arm64: does it start on Ubuntu 22.04 and a current
+   distribution, and end as "unavailable" on musl and a `noexec` directory?
+3. After `SIGKILL`, does the next start pick up the running server, and the last
+   close stop it?
 
 A failed check goes to the owner before slice 7.
 
@@ -694,12 +708,15 @@ frontend.
 Needs A and B. A short check of this text comes before it is built. Files (new
 unless said):
 
-- `cli/internal/docbrowser/graphstore/{store.go,memory.go,store_test.go}`.
+- `cli/internal/docbrowser/graphstore/{store.go,memory.go,store_test.go}`: the
+  types of §Sync and `Memory`.
 - `cli/internal/docbrowser/{records.go,sync.go,sync_test.go}`: `scan.Set` to
-  records; `POST /api/sync` and `POST /api/refresh`.
+  nodes, links, and ddx-only data (§Domain Model); `POST /api/sync` and
+  `POST /api/refresh`.
 - `cli/cmd/doc_browse.go`; edit `doc.go` only to add it.
-- Frontend: `src/browse/db/{schema.ts,apply.ts,queries.ts}` and tests (Vitest,
-  PGlite in Node); `browser/{sw.ts,playwright.config.ts,e2e/doc-browser.spec.ts}`
+- Frontend: `src/browse/db/{schema.ts,apply.ts,queries.ts}` (§Local Copy tables,
+  indexes on `(source_type, source_key)` and `(target_type, target_key)`, the one
+  start-over function) and tests (Vitest, PGlite in Node); `browser/{sw.ts,playwright.config.ts,e2e/doc-browser.spec.ts}`
   (not `e2e/`, which the existing Playwright run picks up); edit `browser/main.ts`,
   `browser/build.mjs`, `package.json` (exact `@electric-sql/pglite`), `bun.lock`.
 
@@ -726,7 +743,7 @@ Offline install and upgrade:
 Acceptance:
 
 1. `TestStore`, `TestSync`: two scans of an unchanged checkout give identical
-   keys and record bytes; token needed; another `format`, higher or lower, gets
+   keys and record bytes; no key holds a generation; token needed; another `format`, higher or lower, gets
    409 and no records; a current position gets none; a reset equals the scan; a
    scan failing in a second project keeps the previous generation.
 2. `apply.test.ts`, `queries.test.ts`: a truncated or failing apply leaves the old
@@ -765,8 +782,8 @@ dependencies, and `helix.prd` has 33 direct and 42 transitive dependents.
 
 | Risk | Mitigation |
 |---|---|
-| Truss change feed or browser client does not arrive, needs cgo, or misses the times | ddx's own sync behind the same interface; slice 7 waits |
-| The embedded server fails signing, compatibility, size, or licences | Slice 0, before anything depends on it |
+| Truss's planned API changes in review, does not arrive, or misses the times | ddx's own sync behind the same interface; slice 7 waits |
+| The embedded server fails signing or compatibility | Slice 0, before anything depends on it |
 | PGlite on IndexedDB is much slower than measured in Node | Job C reports browser times |
 | The browser evicts the copy | Ask for persistent storage and show the answer; copy again |
 | Private text left in the browser | §Safety: clear, removal on sync, stated residual |
@@ -782,8 +799,3 @@ decision record is ADR-030.
 1. **Candidate references.** Approve any of the five in §Candidate references.
 2. **Unencrypted copy.** Recommended: accept the residual in §Safety, which
    offline reading requires.
-3. **cgo.** Recommended: require a build without cgo from Truss (ADR-030); if it
-   cannot, ship the browser in a separate build.
-4. **Size.** PGlite adds about 5.4 MB. If slice 0 finds the server tree over
-   20 MB compressed, choose between paying it and a digest-checked download on
-   first use.
