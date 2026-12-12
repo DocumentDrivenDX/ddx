@@ -39,7 +39,7 @@ observations. The implemented package timing check is a separate measurement.
 
 ## Goal
 
-The metric block records the historical target. No gate reads MET-001.
+The metric block retains the historical goal. The former 400 ms budget was removed because no gate reads MET-001.
 
 <!-- HELIX v0.26.0 required sections. The body above remains the record. -->
 
