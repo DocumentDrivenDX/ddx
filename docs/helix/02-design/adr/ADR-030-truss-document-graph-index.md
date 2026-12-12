@@ -23,20 +23,18 @@ citations, and links between projects. The owner asked that Truss
 browser storage with PGlite, local-first. The vision says DDx is "not a
 database", and the plain CLI must work with no database.
 
-Truss today (0.0.58) has the graph interface in its Python host only; its Go host
-implements only `installation.inspect`, and its PGlite prototype is not
-distributable. The planned, unreviewed Go design (only neighbour reads and grouped
-writes exist, in a proof):
+Truss today (0.0.58) has the graph interface in its Python host only, and its
+PGlite prototype is not distributable. Its Go interface is reviewed but not built
+(CONTRACT-015, branch `easel/truss-go-embed` at `592be1d2`):
 
-- Packages `truss` (on a caller's `pgx` transaction: `Replace`, `Changes`, reads)
-  and optional `truss/local` (private PostgreSQL, install, catalog).
-- Weft runs as WebAssembly in Go (0.32 MB compressed); `CGO_ENABLED=0` passes;
-  four targets cross-compile, only linux/amd64 was run.
-- PostgreSQL builds ship as a Go module from `DocumentDrivenDX/pgserver`, 4.3 to
+- Package `truss`, on a caller's `pgx` transaction: `Replace` of the complete set
+  of projects, and `Changes`, one streamed answer with its position at the end. No
+  node, link, or walk reads.
+- Optional package `local`: a private PostgreSQL as a child process, the
+  installation, and the catalog. Several processes may join one store.
+- Weft runs as WebAssembly in Go (0.32 MB compressed), with no C toolchain.
+  PostgreSQL builds ship as a Go module from `DocumentDrivenDX/pgserver`, 4.3 to
   5.0 MB compressed, for macOS arm64 and Linux arm64 and amd64.
-- `graph.changes`: an opaque position, full copy or changes in pages, deletes by
-  key, "start over" with a reason.
-- For PGlite: a plain table copy, not the Truss schema.
 
 ## Decision
 
@@ -51,8 +49,9 @@ writes exist, in a proof):
 3. **The server's job is sync.** Go parses, resolves links across projects, and
    publishes all projects as one generation. The page takes the whole generation;
    changes after a position come later (slice 4).
-4. **One interface, two operations:** replace the generation, and read what
-   follows a position (SD-026 §Sync). The server needs no neighbour read.
+4. **One interface, two operations:** replace the complete set, and stream what
+   follows a position, or "not ready" or "start over" (SD-026 §Sync). The server
+   needs no neighbour read.
 5. **ddx's own store first, Truss when ready.** An in-memory implementation ships
    first. The Truss adapter replaces it when Truss meets the needs below; nothing
    in the page changes.
@@ -69,15 +68,12 @@ writes exist, in a proof):
 
 ## What DDx needs from the Truss module
 
-The planned API covers one generation across projects (one replace per project,
-checked together at the end, which also removes unlisted projects), changes, the
-lifecycle, and a build without C. ddx commits the catalog bundle. Still needed,
-worst first:
+The reviewed interface covers replace, changes, the lifecycle, and a build without
+C. ddx commits the catalog bundle and keeps one store per workspace. Still needed:
 
-1. A store setting that lets a deleted key be created again. Truss refuses that
-   today, so a removed and restored file would fail a refresh.
-2. HELIX and Stemma together (417 nodes, 1,750 links) replaced within 2 s and
-   changes answered within 0.5 s; a full first load in that time is unproven.
+1. The module itself.
+2. HELIX and Stemma together replaced within 2 s and changes answered within
+   0.5 s; a full first load in that time is unproven.
 3. Proof off Linux amd64 (slice 0).
 
 ## Why We Chose This

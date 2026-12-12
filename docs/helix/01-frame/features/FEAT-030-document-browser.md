@@ -132,8 +132,9 @@ to the document that defines it.
    version copies all projects as one generation each time; change-by-change
    sync comes later. A sync must never leave the copy partly updated, and on any
    failure or version mismatch the last readable copy stays.
-   A project no longer listed is removed from the copy. Changes since a
-   revision, history, diff, and refresh need the server.
+   A project no longer listed is removed from the copy. A link to a missing or
+   unloaded document is not a link in the copy; it is listed as unresolved.
+   Changes since a revision, history, diff, and refresh need the server.
 10. **Freshness and source (FR-21).** The page must always show, per project, the
     commit, whether it was uncommitted, and when it was scanned; whether the
     copy is synced, offline, or not signed in; and whether Truss is serving or
@@ -210,9 +211,10 @@ a copy synced from Truss equals one synced from ddx.
 
 - Git is authoritative; the index holds nothing the files do not.
 - Truss is experimental and supports PostgreSQL 18.6. Its graph interface runs
-  in its Python host today and its Go module is planned, not reviewed; DDx
-  syncs with its own store until that module meets ADR-030. The owner requires no user install. The owner decided that
-  links between projects are in the first version.
+  in its Python host today; its Go interface is reviewed, not built. DDx syncs
+  with its own store until that module meets ADR-030. The owner requires no
+  user install, and decided that links between projects are in the first
+  version.
 
 ## Dependencies
 

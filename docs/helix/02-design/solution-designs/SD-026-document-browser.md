@@ -56,7 +56,8 @@ ddx doc browse (Go, 127.0.0.1)                     browser, same origin
 - `cli/internal/docbrowser/scan`: document roots, reading, link resolution.
 - `cli/internal/docbrowser/graphstore`: record types, the `Store` interface,
   `Memory`, contract tests, later the Truss adapter.
-- `cli/cmd/doc_browse.go`: `ddx doc browse [--project name=path ...] [--port n]`.
+- `cli/cmd/doc_browse.go`: `ddx doc browse [--workspace name]
+  [--project name=path ...] [--port n]`.
   It overrides the `doc` command's pre-run so it registers with no `ddx server`.
 - Frontend: a second Vite entry, `cli/internal/server/frontend/browser/`, without
   SvelteKit (whose inline bootstrap script and GraphQL root layout the CSP and
@@ -178,19 +179,18 @@ that Stemma also names have no `ddx:` header, so nothing can reference them.
 
 ## Domain Model
 
-One model, in Truss's planned record form, in the store and in the page. A node
-is a type and a key; a link is a type, a key, and two nodes. A key is a JSON
+One model, in Truss's record form, in the store and in the page. A node is a
+type and a key; a link is a type, a key, and two nodes. A key is a JSON
 array, `["project","id"]`, the same from one refresh to the next, never holding a
 snapshot or generation.
 
 | Node type | Key id | Fields |
 |---|---|---|
-| `document` | `<ddx.id>` | `path`, `title`, `state` (`defined`, `missing`, `unloaded`), `stale` |
+| `document` | `<ddx.id>` | `path`, `title`, `stale` |
 | `requirement` | `<ddx.id>#<FR-n>` | `label` |
 
-An unresolved target is a `document` of the referring project with id
-`?<reference>` and state `missing` or `unloaded`, so every link type has one
-target type.
+A link's two ends are always in the set: a reference to a document that is
+missing or not loaded makes no link and no node. It is listed as unresolved.
 
 | Link type | From → To | Fields |
 |---|---|---|
@@ -199,12 +199,13 @@ target type.
 | `cites` | document → requirement | `lines` (up to three short excerpts) |
 
 A link's key is its source's project and a hash of source, type, target, origin,
-and kind. In Truss all three are association edges, the only ones with a key,
-neighbour reads, history, and changes.
+and kind. In Truss all three are association edges, and the page follows them in
+its own copy.
 
 **ddx-only data** is not in the graph: per project name, commit, dirty flag, and
-scan time; per document frontmatter and body; issues (id: a hash of kind, path,
-and target); referenced images (id: path).
+scan time; per document frontmatter and body; issues, unresolved references and
+their suggestions included (id: a hash of kind, path, and target); referenced
+images (id: path). One node or link is at most 1 MiB, so text never goes in one.
 
 Rules:
 
@@ -223,8 +224,11 @@ Measured on the pinned corpora with a throwaway script:
 
 | Project | Documents | Requirements | DependsOn | Defines | Cites | Nodes | Edges | Unresolved citations |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| HELIX | 66 (+6 unresolved targets) | 45 | 92 | 45 | 10 | 117 | 147 | 32 |
+| HELIX | 66 | 45 | 92* | 45 | 10 | 111 | 147* | 32 |
 | Stemma | 190 | 110 | 660 | 110 | 833 | 300 | 1,603 | 0 |
+
+\* Includes the links to six missing targets, which are now issues, not links.
+Job B's run on the checkout gives the count to subtract.
 
 ## Sync
 
@@ -242,9 +246,9 @@ runs at a time; a second gets 409.
 - **Position.** One opaque string, never parsed or compared by the page. `ddx`
   builds it from the store's position and its own generation.
 - **Apply.** The page parses the whole answer and checks the record counts, then
-  in one PGlite transaction starts over if `reset`, applies in the order received,
-  and saves the position. A truncated answer or a failed statement leaves the old
-  copy. Each view reads in one PGlite transaction.
+  in one PGlite transaction starts over if `reset`, upserts and deletes by type and
+  key, in any order, and saves the position. A truncated answer or a failed
+  statement leaves the old copy. Each view reads in one PGlite transaction.
 - **Start over** is one function that empties every data table. It runs only
   inside an apply, so the old copy is readable until the new one commits.
 - **When.** After sign-in, after Refresh, and every 30 s while the page is
@@ -253,46 +257,62 @@ runs at a time; a second gets 409.
 ```go
 package graphstore
 
-type Ref struct { Type string; Key [2]string }              // {project, id}
-type Node struct { Ref; Fields json.RawMessage; Version int64 }  // Version 0 until Truss
-type Link struct { Ref; Source, Target Ref; Fields json.RawMessage; Version int64 }
-type Project struct { Name string; Nodes []Node; Links []Link }  // links that start in it
+type Ref struct { Type string; Key [2]string }               // {project, id}
+type Node struct { Ref; Fields json.RawMessage; Version string }  // empty until Truss
+type Link struct { Ref; Source, Target Ref; Fields json.RawMessage; Version string }
+type Project struct { Name string; Nodes []Node; Links []Link }   // links that start in it
 type Position string
-type Changes struct { Position Position; Reset bool; Nodes []Node; Links []Link; Deletes []Ref }
+type Change struct { Node *Node; Link *Link; DeletedNode, DeletedLink *Ref } // one is set
+
+var ErrNotReady = errors.New("no generation yet")
+var ErrStartOver = errors.New("ask again with no position")
 
 type Store interface {
-    // Replace publishes all projects as one generation, or changes nothing.
-    // A project not listed is removed.
+    // Replace takes the complete set of projects, never empty, and publishes one
+    // generation or changes nothing. A project not listed is removed. A link
+    // whose end is not in the set fails the call.
     Replace(ctx context.Context, projects []Project) error
-    // Changes returns what follows after: nothing if it is current, else
-    // (until slice 4) every node and link with Reset.
-    Changes(ctx context.Context, after Position) (Changes, error)
+    // Changes calls each, in no set order and once per type and key, for what
+    // follows after; "" asks for everything, a current position for nothing.
+    // The position is good only if err is nil; otherwise discard what each got.
+    Changes(ctx context.Context, after Position, each func(Change) error) (Position, error)
 }
 ```
 
+The endpoint collects a whole answer before it writes any of it. On
+`ErrStartOver` it discards, asks with `""`, and sets `reset` (also set when the
+page sent no position). `ErrNotReady` is 503 `{"error":"not_ready"}`: the page
+keeps its copy, never an empty graph, and asks again.
+
 **First, ddx's own store.** `Memory` holds the current generation; a position is a
-random per-process value plus a counter.
+random per-process value plus a counter. It answers `ErrNotReady` before the
+first `Replace` and, until slice 4, `ErrStartOver` for any position that is not
+current.
 
-**Then Truss** (planned, unreviewed API). The adapter replaces `Memory`; the
-endpoint, page schema, and queries stay.
+**Then Truss** (CONTRACT-015, reviewed, on Truss branch `easel/truss-go-embed` at
+`592be1d2`; not built). The adapter implements `Store`.
 
-- `Replace` opens one `local.Store.Write`, starts a generation on its
-  transaction (`NewGeneration`), calls the generation's `Replace` per project, and
-  `Finish`es with `RemoveOthers`, so one commit is one generation. A missing link
-  target refuses all of it (the default).
-- The store is created to let a deleted key return (a Truss setting still to
-  come, used by `local`).
-- ddx commits the catalog bundle. A bundle from another Truss release fails
-  before the database is touched.
-- `Changes` reads every page of `Graph.Changes` in one transaction (ordinary, not
-  read-only, until Truss 0.1.0) and answers once. On `ErrStartOver` (other store, expired position, changed catalog,
-  any Truss upgrade) it reads again with no position and answers `reset`.
-- ddx-only data stays in the `ddx` process, so one `ddx` uses a store directory
-  at a time (a file lock; a second one uses `Memory`).
+- `Replace`: one `truss.Scope` per project, one `Graph.Replace` in one
+  `local.Store.Write`, so one commit is one generation. Truss refuses a stored
+  project that is not listed; ddx calls only after every project was read, so it
+  names those in `Remove` and calls again in a new `Write`. It never sends an
+  empty set. One call carries at most 16 MiB; more is an error.
+- `Changes`: `Graph.Changes` in a `local.Store.Read`; a `StartOverError` is
+  `ErrStartOver`. Each server start gives new positions, so the page takes one
+  full copy. It answers `ErrNotReady` until this process's first `Replace` has
+  committed, so an earlier run's graph is never sent with this run's text.
+- The position also carries ddx's own generation: text can change when the graph
+  does not.
+- ddx commits the catalog bundle. One from another Truss release fails before the
+  database is touched.
+- **Lock.** Truss lets processes join one store, but each `ddx` holds its own
+  text, issues, and project list, so a second writer would leave the first's
+  text beside another graph. One `ddx` uses a workspace's store at a time (a file
+  lock). A taken port already stops most second runs; the lock covers another
+  `--port`, and that run uses `Memory`.
 - If Truss fails, `ddx` puts its last scan into a new `Memory`, so the page takes
   a full copy and shows the reason; nothing is deleted.
-- The directory is `$XDG_STATE_HOME/ddx/doc-index/<sha256 of the sorted project
-  paths>/`, never inside a checkout or `ddxroot.Path`. `--no-truss` keeps
+- The store is in the workspace directory (§Listener). `--no-truss` keeps
   `Memory` and starts no database.
 
 ## Local Copy
@@ -301,8 +321,8 @@ endpoint, page schema, and queries stay.
   body, requirements, links, issues, referenced images, and freshness. It is
   derived, never edited, and can always be copied again.
 - **Schema.** Truss's plain-table copy, `node(type, key jsonb, fields jsonb,
-  version)`, `link(type, key jsonb, source_type, source_key jsonb, target_type,
-  target_key jsonb, fields jsonb, version)`, and `sync(position)` with one row, no
+  version text)`, `link(type, key jsonb, source_type, source_key jsonb, target_type,
+  target_key jsonb, fields jsonb, version text)`, and `sync(position)` with one row, no
   foreign keys; and ddx's own `meta(format)`, `project`, `content` (frontmatter
   and body, keyed like its node), `issue`, and `asset`. In `idb://ddx-docs`.
 - **One tab.** A tab takes the Web Lock `ddx-copy` when it loads and holds it
@@ -315,7 +335,7 @@ endpoint, page schema, and queries stay.
 - **Offline.** A service worker serves one complete version of the app, so a new
   tab works with the server stopped (job C).
 - **Freshness.** The header shows, per project, commit, dirty flag, and scan
-  time, plus one of: `synced <time>`, `offline` (no answer), `not signed in`
+  time, plus one of: `synced <time>`, `offline` (no answer), `ddx not ready` (503), `not signed in`
   (401), `ddx updated: close all its tabs and open a new link` (409), or `no copy
   yet`; and the sync source: `ddx`, `Truss <version>`, or `Truss unavailable:
   <reason>`.
@@ -374,8 +394,15 @@ document, link, search, or image to the page.
 The project list is `--project name=path` flags or a user config file; the UI
 cannot open an arbitrary path.
 
+**Workspace** (slice 4). Its id is its name, `--workspace <name>`, `default` if
+none, with the characters of a project name; it does not depend on the project
+list. `$XDG_STATE_HOME/ddx/doc-browser/<name>/` keeps the saved port and Truss's
+store (`truss/`), outside every checkout. A port given with `--port` is saved
+there and used by later runs. A workspace other than `default` needs `--port` the
+first time, so two never take turns replacing one browser copy.
+
 **Fixed address.** Browser storage belongs to the origin, so the listener is
-always `http://127.0.0.1:47100` unless `--port` says otherwise. A taken port is
+always `http://127.0.0.1:47100`, or the workspace's saved port. A taken port is
 an error, never a silent change. Another port is another, empty copy, and the old
 one stays until cleared.
 
@@ -450,7 +477,7 @@ tests green. No tracker items yet. Only slice 7 needs Truss.
 | 1 | Listener, sign-in, safe rendering (job A) | T-SEC-ROUTES, T-SEC-EDGE, T-SAN |
 | 2 | Roots, references, unresolved report (job B) | T-ROOTS, T-SCAN, T-XPROJ, T-CLI |
 | 3 | First full copy of one project into PGlite; search and links from it; offline; clear (job C) | T-STORE, T-SYNC, T-COPY, T-SEARCH, T-UI-1, T-UI-2 |
-| 4 | All projects: cross-project links, removed projects, changes after a position, several tabs | T-STORE, T-SYNC, T-SET |
+| 4 | All projects: cross-project links, removed projects, changes after a position, several tabs, workspaces | T-STORE, T-SYNC, T-SET |
 | 5 | Requirement definitions and citations, closure; `ddx doc deps` and `dependents` list typed links | T-SCAN, T-COPY |
 | 6 | Stale, changes, history, diff | T-GIT, T-COPY |
 | 7 | Truss as the store; needs slice 0 and the Truss module (ADR-030) | T-STORE, T-TRUSS-REAL |
@@ -715,10 +742,12 @@ Needs A and B. A short check of this text comes before it is built. Files (new
 unless said):
 
 - `cli/internal/docbrowser/graphstore/{store.go,memory.go,store_test.go}`: the
-  types of §Sync and `Memory`.
+  types, errors, and `Store` of §Sync, and `Memory`. Nothing in C imports or
+  waits for Truss.
 - `cli/internal/docbrowser/{records.go,sync.go,sync_test.go}`: `scan.Set` to
-  nodes, links, and ddx-only data (§Domain Model); `POST /api/sync` and
-  `POST /api/refresh`.
+  nodes, links, and ddx-only data (§Domain Model), leaving out links to missing
+  or unloaded documents and keeping them as issues; `POST /api/sync` (§Sync,
+  through `Store` only) and `POST /api/refresh`.
 - `cli/cmd/doc_browse.go`; edit `doc.go` only to add it.
 - Frontend: `src/browse/db/{schema.ts,apply.ts,queries.ts}` (§Local Copy tables,
   indexes on `(source_type, source_key)` and `(target_type, target_key)`, the one
@@ -730,7 +759,8 @@ Behaviour: `ddx doc browse --project name=path` takes exactly one project, scans
 and prints a sign-in link; Enter prints another. After the confirmation of
 §Safety the page copies it (§Sync), then lists documents, opens one with
 frontmatter, images, links both ways, and issues, and searches, all from PGlite.
-A link to another project reads "project `x` is not loaded". §Local Copy and
+The document page lists its unresolved references
+from the issues; one to another project reads "project `x` is not loaded". §Local Copy and
 clearing apply.
 
 Offline install and upgrade:
@@ -749,9 +779,13 @@ Offline install and upgrade:
 Acceptance:
 
 1. `TestStore`, `TestSync`: two scans of an unchanged checkout give identical
-   keys and record bytes; no key holds a generation; token needed; another `format`, higher or lower, gets
-   409 and no records; a current position gets none; a reset equals the scan; a
-   scan failing in a second project keeps the previous generation.
+   keys and record bytes; no key holds a generation; every link's ends are in the
+   set, and each reference left out is an issue; token needed; another `format`,
+   higher or lower, gets 409 and no records; a current position gets none; a
+   reset equals the scan; a scan failing in a second project keeps the previous
+   generation. With a fake `Store`: `ErrNotReady` is 503 with no records;
+   `ErrStartOver` answers once, with `reset`, nothing from the first try; an error
+   after some items sends none of them.
 2. `apply.test.ts`, `queries.test.ts`: a truncated or failing apply leaves the old
    copy; a view read during an apply sees one generation; a copy of another format
    is untouched until a full apply; links and search equal an independent scan of
@@ -775,11 +809,10 @@ A data model was tried through Truss 0.0.58's Python host on the pinned corpora.
 It accepted all nodes and edges, including edges across projects, and refused
 every neighbour read: a Truss fault (the read takes a row lock, refused in a
 read-only transaction; it works in a read-write one), with a fix meant for 0.1.0.
-Loading Stemma took 35 to 40 seconds. Slice 7 needs the change feed and the
-times in §Size and Speed. The Go module, embedding, and packaging are
-untested.
+Loading Stemma took 35 to 40 seconds. Slice 7 needs the Go module of
+CONTRACT-015 and the times in §Size and Speed; neither is built or measured.
 
-Expected counts for any rerun: Stemma 300 nodes, 1,603 edges; `stemma.prd` has
+Counts of that run, with missing targets as nodes: Stemma 300 nodes, 1,603 edges; `stemma.prd` has
 79 direct and 183 transitive dependents; `SD-009` has an upstream closure of 45;
 `FR-61` is cited by 21 documents; HELIX has 117 nodes, 147 edges, 8 missing
 dependencies, and `helix.prd` has 33 direct and 42 transitive dependents.
@@ -788,7 +821,7 @@ dependencies, and `helix.prd` has 33 direct and 42 transitive dependents.
 
 | Risk | Mitigation |
 |---|---|
-| Truss's planned API changes in review, does not arrive, or misses the times | ddx's own sync behind the same interface; slice 7 waits |
+| Truss's Go module is late or misses the times | ddx's own sync behind the same interface; slice 7 waits |
 | The embedded server fails signing or compatibility | Slice 0, before anything depends on it |
 | PGlite on IndexedDB is much slower than measured in Node | Job C reports browser times |
 | The browser evicts the copy | Ask for persistent storage and show the answer; copy again |
