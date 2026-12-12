@@ -17,13 +17,16 @@ ddx:
 
 A later read API over the local store may return. Worker supervision, MCP
 expansion, and full HTTP coverage of CLI state are not acceptance criteria.
-The body below is history until a new server spec is written.
+The one active part is the read-only document endpoints, which FEAT-030 owns
+(FR-19 to FR-23): their routes, loopback default, and tsnet opt-in override
+the matching text below. The rest of the body is history until a new server
+spec is written.
 See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
 **Priority:** P1
 **Owner:** DDx Team
 
 **Covered PRD Subsystem(s)**: Read API
-**Covered PRD Requirements**: FR-15
+**Covered PRD Requirements**: FR-15 (document endpoints: FR-19 to FR-23, owned by FEAT-030)
 **Cross-Subsystem Rationale**: None — single subsystem. Demoted; not P0.
 
 ## Overview

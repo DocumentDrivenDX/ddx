@@ -12,8 +12,8 @@ ddx:
 ---
 # Product Vision: DDx
 
-**Version:** 2.4.0
-**Date:** 2026-12-03
+**Version:** 2.5.0
+**Date:** 2026-12-12
 **Status:** Active
 
 Standards: HELIX v0.26.0 product-vision template. The sections below are the
@@ -195,6 +195,10 @@ deliver the artifacts agents produce and consume to build software.
 - **Multi-media artifact graph** — artifact identity, relationships, and content
   hashing across document and non-document media. Any file with a sidecar
   `.ddx.yaml` is a first-class artifact.
+- **Document browser** — a read-only, local, one-project view of the artifact
+  graph for governed document sets such as HELIX and Stemma projects: what a
+  document depends on, what cites it, what is stale, what changed, and where a
+  phrase appears. Git stays the source of truth (FEAT-030).
 - **Bead tracker** — work items with a dependency DAG, ready/waiting queues,
   and JSONL interchange. Beads are the unit of work agents execute.
 - **Three-layer run architecture** — `ddx run` (one Fizeau session request and
@@ -211,7 +215,10 @@ deliver the artifacts agents produce and consume to build software.
 - **Not a workflow methodology.** No phases, no gates, no prescribed artifact
   types. DDx defines the Plan -> Execute -> Measure -> Adapt operating loop;
   workflow tools such as HELIX decide the phase model and gates.
-- **Not a database.** Files in Git. No proprietary backend.
+- **Not a database.** Files in Git. No proprietary backend. One exception is
+  allowed: a local index that is derived from the files, can be deleted and
+  rebuilt at any time, and is never read by the CLI to decide anything
+  (ADR-030). It exists to power the read-only document browser (FEAT-030).
 - **Not an editor or IDE.** Editing happens wherever the user works.
 - **Not an agent runtime or direct harness adapter.** DDx consumes the Fizeau
   execution contract. Concrete harnesses plug into Fizeau; DDx never invokes or
