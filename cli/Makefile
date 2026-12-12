@@ -156,16 +156,18 @@ deps:
 	go mod download
 	go mod tidy
 
+# Clear repository settings inherited from Git hooks before starting tests.
+TEST_ENV = . ../scripts/clear-git-local-env.sh &&
+
 # Run tests
 test: copy-skills go-discovery-verify
 	@echo "Running tests..."
-	go test -v -timeout 30m ./...
+	$(TEST_ENV) go test -v -timeout 30m ./...
 
 # Run full test suite with race detector and coverage (mirrors CI; opt-in for local pre-push verification)
 test-full: copy-skills
 	@echo "Running full test suite (race + coverage)..."
-	for var in $$(git rev-parse --local-env-vars 2>/dev/null); do unset "$$var"; done; \
-	CGO_ENABLED=1 go test -race -cover -timeout 30m ./...
+	$(TEST_ENV) CGO_ENABLED=1 go test -race -cover -timeout 30m ./...
 
 # Run the GraphQL perf harness (ddx-9ce6842a). Seeds a 10 × 500 bead fixture
 # and records baseline numbers under docs/helix/06-iterate/perf/. Override
@@ -175,7 +177,7 @@ BENCH_REPORT_DATE ?= $(shell date -u +%Y-%m-%d)
 bench-graphql:
 	@echo "Running GraphQL perf harness (fixture: 10 × 500 beads = 5,000)..."
 	@mkdir -p $(BENCH_REPORT_DIR)
-	DDX_BENCH_REPORT_DIR=$(BENCH_REPORT_DIR) \
+	$(TEST_ENV) DDX_BENCH_REPORT_DIR=$(BENCH_REPORT_DIR) \
 	DDX_BENCH_REPORT_DATE=$(BENCH_REPORT_DATE) \
 	go test -tags=perf ./internal/server/perf/ -run TestGraphQLPerfMatrix_Baseline -v -timeout 5m
 	@echo "Baseline report written to $(BENCH_REPORT_DIR)/$(BENCH_REPORT_DATE)-baseline.md"
@@ -188,23 +190,23 @@ COVERAGE_PROFILE ?= coverage.out
 COVERAGE_BASELINE ?= coverage-baseline.yml
 coverage-ratchet: copy-skills
 	@echo "Running coverage ratchet (go test -coverprofile=$(COVERAGE_PROFILE))..."
-	@go test -coverprofile=$(COVERAGE_PROFILE) -timeout 30m ./...
+	@$(TEST_ENV) go test -coverprofile=$(COVERAGE_PROFILE) -timeout 30m ./...
 	@go run ./tools/coverage-ratchet -profile $(COVERAGE_PROFILE) -baseline $(COVERAGE_BASELINE)
 
 # Run perf tests (excluded from default `make test`; use this target or CI perf job)
 test-perf:
 	@echo "Running perf tests (excluded from default test run)..."
-	go test -tags=perf ./internal/server/perf/... -v -timeout 5m
+	$(TEST_ENV) go test -tags=perf ./internal/server/perf/... -v -timeout 5m
 
 # Validate the shared bead record schema
 bead-schema:
 	@echo "Validating bead record schema..."
-	go test ./internal/bead -run 'TestBeadRecordSchema' -count=1
+	$(TEST_ENV) go test ./internal/bead -run 'TestBeadRecordSchema' -count=1
 
 # Validate the shared readiness-checks payload schema
 readiness-schema:
 	@echo "Validating readiness-checks schema..."
-	go test ./internal/agent -run 'TestReadinessChecksSchema|TestBuildPreClaimIntakePrompt_UsesDocumentedReadinessSchema|TestPreClaimReadinessPromptSpecifiesOutputShapes' -count=1
+	$(TEST_ENV) go test ./internal/agent -run 'TestReadinessChecksSchema|TestBuildPreClaimIntakePrompt_UsesDocumentedReadinessSchema|TestPreClaimReadinessPromptSpecifiesOutputShapes' -count=1
 
 # Validate bundled skill metadata
 skill-schema:
@@ -285,9 +287,9 @@ obsidian-validate: build
 
 obsidian-test:
 	@echo "Running Obsidian integration tests..."
-	go test ./internal/obsidian/... -v
-	go test ./internal/obsidian/converter/... -v
-	go test ./internal/obsidian/validator/... -v
+	$(TEST_ENV) go test ./internal/obsidian/... -v
+	$(TEST_ENV) go test ./internal/obsidian/converter/... -v
+	$(TEST_ENV) go test ./internal/obsidian/validator/... -v
 
 obsidian-dry-run: build
 	@echo "Running Obsidian migration dry-run..."

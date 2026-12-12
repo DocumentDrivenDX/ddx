@@ -19,6 +19,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// TestMain clears Git hook settings before any browser test starts.
+func TestMain(m *testing.M) {
+	for _, entry := range os.Environ() {
+		if name, _, ok := strings.Cut(entry, "="); ok && strings.HasPrefix(name, "GIT_") {
+			_ = os.Unsetenv(name)
+		}
+	}
+	os.Exit(m.Run())
+}
+
 const (
 	releaseFrontendJob      = "frontend"
 	releaseFrontendArtifact = "verified-frontend-bundle"

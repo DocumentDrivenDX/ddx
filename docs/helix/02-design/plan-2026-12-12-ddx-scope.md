@@ -157,6 +157,30 @@ folders and is checked by a file list and a build.
 - **Dependencies:** `gqlgen`, `gqlparser`, `gorilla/websocket`, `tailscale.com`. Svelte,
   Tailwind, D3, the GraphQL packages, icons and fonts. Their steps in `ci.yml`,
   `heavy.yml`, `release.yml`, `security.yml` and the Makefile.
+- **Browser build before deleting `cli/internal/server`:**
+  - In `.github/workflows/release.yml`, give the browser a build step in
+    `cli/internal/docbrowser/web` with a frozen Bun install. Publish only
+    `cli/internal/docbrowser/web/build` and download to that path in both the
+    release test job and the build matrix.
+  - In `cli/Makefile`, remove the server’s `FRONTEND_*` variables and rules.
+    Keep the browser build and asset checks in `frontend-build` and
+    `frontend-verify`. In `web/release_workflow_test.go`, update
+    `releaseFrontendPath`, `releaseArtifactRoot`, and the two-path upload
+    rule for a single browser bundle. Remove the server verification fixtures
+    and keep the checks for incomplete browser bundles.
+  - In `.github/workflows/heavy.yml`, give the browser tests their own job
+    with a frozen Bun install. Remove the legacy frontend steps and keep the
+    release’s heavy-suite check. In `security.yml`, run the Bun audit from
+    `cli/internal/docbrowser/web`. In `ci.yml`, keep the dedicated release
+    workflow test pointed at `./internal/docbrowser/web`.
+  - In `scripts/verify-full.sh`, revise the recorded command and the suite to
+    run the browser tests from `cli/internal/docbrowser/web`. In
+    `cli/cmd/doctor.go`, keep the browser’s `node_modules` check and remove
+    the server path. Remove the server build exceptions in `.gitignore`
+    and `lefthook.yml`.
+  - In root `package.json`, remove the server design-token export and point the
+    E2E script at the browser. Update the frontend instructions in `README.md`,
+    `CLAUDE.md`, and `cli/cmd/CLAUDE.md` for the browser’s build and tests.
 - **Proof:** `go list -deps .` shows none of those modules. A `doc` command opens no
   network connection. `ddx --help` lists no server or loop command. Tests in `cmd`,
   `docgraph`, `docbrowser` and `bead`.

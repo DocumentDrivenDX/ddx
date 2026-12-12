@@ -258,7 +258,7 @@ pre-commit:
       <<: *go_checks
       name: "Go Tests"
       glob: "cli/**/*.go"
-      run: sh ../scripts/lefthook-go-test.sh {staged_files}
+      run: . ../scripts/clear-git-local-env.sh && sh ../scripts/lefthook-go-test.sh {staged_files}
       skip:
         - merge
         - rebase
@@ -504,7 +504,7 @@ ci:
       # internal/agent already exceed on CI hardware. A kill truncates the
       # package mid-run, so CI reports failure and silently skips the
       # remaining tests (cmd coverage fell to 33% vs 68% locally).
-      run: 'go test -race -cover -timeout 30m ./...'
+      run: . ../scripts/clear-git-local-env.sh && go test -race -cover -timeout 30m ./...
 
     bead-schema:
       <<: *go_checks

@@ -41,7 +41,10 @@ run_suite() {
 }
 
 echo ">> running full suite: ddx-heavy"
-run_suite
+(
+  . scripts/clear-git-local-env.sh
+  run_suite
+)
 
 mkdir -p .ci/evidence
 tools=$( { go version; bun --version; uname -sm; } 2>/dev/null | jq -R -s -c 'split("\n") | map(select(length>0))' )
