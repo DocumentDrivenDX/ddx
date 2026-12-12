@@ -42,9 +42,9 @@ topology, not home-directory state.
 - The agent-facing skill outputs live in the project-local
   `.agents/skills/` and `.claude/skills/` directories.
 - `ddx doctor` checks marketplace plugins declared in the package manifest.
-  A readable manifest without requirements produces no marketplace output
-  when no other layer declares requirements. If all manifests are
-  unavailable, doctor reports that it is checking a default list.
+  The first readable manifest controls the check. Doctor stays silent if
+  it declares no requirements. If all manifests are unavailable, doctor
+  reports that it is checking a default list.
 - Home-directory skill installs are retired; do not add new ones.
 
 Plugin and persona lookup follows a three-layer precedence: project-local

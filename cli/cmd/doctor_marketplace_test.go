@@ -149,6 +149,19 @@ func TestDoctor_SkipsMarketplaceSkillsWithoutRequirements(t *testing.T) {
 	isolateDoctorHome(t)
 	workDir := t.TempDir()
 	writeProjectDDxPackageYAML(t, workDir, "")
+	global := registry.GlobalPluginDir("ddx")
+	require.NoError(t, os.MkdirAll(global, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(global, "package.yaml"), []byte(`name: ddx
+version: 1.0.0
+description: Lower-priority requirements
+type: plugin
+source: https://example.com/ddx
+api_version: 1
+doctor:
+  required_marketplace_plugins:
+    - marketplace: test.example/library
+      plugin: global-fixture
+`), 0o644))
 
 	output, err := executeWithStdoutCapture(t, NewCommandFactory(workDir).NewRootCommand(), "doctor")
 	require.NoError(t, err)

@@ -127,9 +127,8 @@ func inspectMarketplacePlugins(projectRoot string, reqs []registry.MarketplacePl
 }
 
 // loadMarketplaceRequirements walks project → global → baked-in DDx package
-// layers for the first declared marketplace requirements. A readable manifest
-// without requirements lets lower layers participate and suppresses the default
-// list if those layers also have no requirements.
+// layers for the active manifest. The first readable manifest supplies the
+// requirements, including an empty list when the package declares none.
 func loadMarketplaceRequirements(projectRoot string, loadBakedIn func() (*registry.Package, error)) marketplaceRequirements {
 	type candidate struct {
 		layer string
@@ -159,27 +158,18 @@ func loadMarketplaceRequirements(projectRoot string, loadBakedIn func() (*regist
 		},
 	}
 
-	readable := false
 	for _, c := range candidates {
 		pkg, err := c.load()
 		if err != nil || pkg == nil {
 			continue
 		}
-		readable = true
-		reqs := usableMarketplaceRequirements(pkg.Doctor.RequiredMarketplacePlugins)
-		if len(reqs) == 0 {
-			continue
-		}
 		return marketplaceRequirements{
-			plugins:      reqs,
+			plugins:      usableMarketplaceRequirements(pkg.Doctor.RequiredMarketplacePlugins),
 			usedFallback: false,
 			source:       c.layer,
 		}
 	}
 
-	if readable {
-		return marketplaceRequirements{}
-	}
 	return marketplaceRequirements{
 		plugins:      bakedInMarketplacePluginFallback,
 		usedFallback: true,

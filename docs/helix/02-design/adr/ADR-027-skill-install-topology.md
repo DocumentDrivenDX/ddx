@@ -74,7 +74,7 @@ Unmanaged legacy home-directory skill installs (those not created by DDx's
 - `ddx doctor` checks declared marketplace plugin availability using
   skill directories and plugin metadata paths. It reads the project,
   global, and embedded package manifests in that order for requirements.
-- If none of the readable manifests declares requirements, the
+- If the first readable manifest declares no requirements, the
   marketplace check is silent. If no package manifest can be read,
   doctor reports that it is checking a default list.
 - The docs can point agents and operators to the same project-local surfaces

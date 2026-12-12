@@ -34,8 +34,8 @@ precedence (`ddx-937de9fc`):
 
 The project layer always wins when present. `ddx doctor` checks marketplace
 plugins declared in the package manifest and suggests install commands for
-missing plugins. It stays silent when readable manifests declare no
-requirements and reports a default list if no manifest can be read.
+missing plugins. It stays silent when the first readable manifest declares
+no requirements and reports a default list if no manifest can be read.
 
 ### Agent-facing skills
 
