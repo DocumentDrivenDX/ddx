@@ -25,6 +25,8 @@ var errRefreshBusy = errors.New("refresh already running")
 // Sync publishes graph records and local data together for the browser API.
 type Sync struct {
 	store    graphstore.Store
+	truss    graphstore.ManagedStore
+	source   string
 	projects []scan.Config
 	load     func(context.Context, []scan.Config) (*scan.Set, error)
 	run      string
@@ -42,8 +44,30 @@ func NewSync(server *Server, store graphstore.Store, projects []scan.Config) *Sy
 	return newSync(server, store, projects, scan.Load)
 }
 
+// NewSyncWithTruss owns store when it is available. Otherwise it starts with
+// Memory and includes the startup reason in the full sync answer.
+func NewSyncWithTruss(server *Server, store graphstore.ManagedStore, unavailable error, projects []scan.Config) *Sync {
+	s := NewSync(server, &graphstore.Memory{}, projects)
+	if store != nil {
+		s.store, s.truss, s.source = store, store, "truss 0.1.0-dev"
+	} else if unavailable != nil {
+		s.source = unavailableSource(unavailable)
+	}
+	return s
+}
+
+// Close releases the Truss process when this is its last open store.
+func (s *Sync) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.truss == nil {
+		return nil
+	}
+	return s.truss.Close()
+}
+
 func newSync(server *Server, store graphstore.Store, projects []scan.Config, load func(context.Context, []scan.Config) (*scan.Set, error)) *Sync {
-	s := &Sync{store: store, projects: slices.Clone(projects), load: load, run: rand.Text()}
+	s := &Sync{store: store, source: "ddx", projects: slices.Clone(projects), load: load, run: rand.Text()}
 	server.HandleAPI("POST /api/sync", http.HandlerFunc(s.handleSync))
 	server.HandleAPI("POST /api/refresh", http.HandlerFunc(s.handleRefresh))
 	return s
@@ -70,12 +94,37 @@ func (s *Sync) Refresh(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.store.Replace(ctx, projects); err != nil {
-		return err
+	if s.truss != nil && len(set.Projects) < len(s.projects) {
+		reason := errors.New("a listed project has no readable scan")
+		if err := s.useMemory(ctx, projects, reason); err != nil {
+			return err
+		}
+	} else if err := s.store.Replace(ctx, projects); err != nil {
+		if s.truss == nil || ctx.Err() != nil {
+			return err
+		}
+		if err := s.useMemory(ctx, projects, err); err != nil {
+			return err
+		}
 	}
 	s.lastScan = set
 	s.local = local
 	s.generation++
+	return nil
+}
+
+func unavailableSource(err error) string {
+	return "ddx (truss unavailable: " + strings.ReplaceAll(err.Error(), "\x00", `\0`) + ")"
+}
+
+// useMemory is called with mu held, after validating a complete scan for ddx.
+func (s *Sync) useMemory(ctx context.Context, projects []graphstore.Project, reason error) error {
+	store := &graphstore.Memory{}
+	if err := store.Replace(ctx, projects); err != nil {
+		return errors.Join(reason, err)
+	}
+	reason = errors.Join(reason, s.truss.Close())
+	s.store, s.source, s.truss = store, unavailableSource(reason), nil
 	return nil
 }
 
@@ -144,7 +193,29 @@ func (s *Sync) handleRefresh(w http.ResponseWriter, r *http.Request) {
 
 func (s *Sync) syncAnswer(ctx context.Context, position string) ([]byte, error) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
+	answer, err := s.syncAnswerLocked(ctx, position)
+	canFallback := s.truss != nil && s.generation != 0
+	s.mu.RUnlock()
+	if err == nil || !canFallback || ctx.Err() != nil {
+		return answer, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.truss != nil {
+		projects, _, scanErr := scanRecords(s.lastScan)
+		if scanErr != nil {
+			return nil, errors.Join(err, scanErr)
+		}
+		if fallbackErr := s.useMemory(ctx, projects, err); fallbackErr != nil {
+			return nil, fallbackErr
+		}
+		s.generation++
+	}
+	return s.syncAnswerLocked(ctx, "")
+}
+
+func (s *Sync) syncAnswerLocked(ctx context.Context, position string) ([]byte, error) {
 	if s.generation == 0 {
 		return nil, graphstore.ErrNotReady
 	}
@@ -168,7 +239,7 @@ func (s *Sync) syncAnswer(ctx context.Context, position string) ([]byte, error) 
 	}
 	// Marshal under the generation lock, but write to the network after release.
 	return json.Marshal(fullAnswer{
-		positionAnswer: cursor, Source: "ddx", Reset: true,
+		positionAnswer: cursor, Source: s.source, Reset: true,
 		Nodes: result.nodes, Links: result.links, localRecords: s.local,
 	})
 }

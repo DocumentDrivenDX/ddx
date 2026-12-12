@@ -56,3 +56,9 @@ type Store interface {
 	// changes already delivered if the call returns an error.
 	Changes(ctx context.Context, after Position, each func(Change) error) (Position, error)
 }
+
+// ManagedStore owns a backend that the browser closes on shutdown or fallback.
+type ManagedStore interface {
+	Store
+	Close() error
+}

@@ -338,8 +338,10 @@ is a random value plus a counter. It answers `ErrNotReady` before the first
 `Replace`. In slice 3 it answers `ErrStartOver` for every position that is not
 current, so every answer with data is complete; later slices may send changes.
 
-**Then Truss** (CONTRACT-015, reviewed, on Truss branch `easel/truss-go-embed` at
-`592be1d2`; not built). The adapter implements `Store`.
+**Then Truss** (CONTRACT-015). The server adapter implements `Store` behind
+the `truss` build tag. The ordinary build uses Memory and has no dependency
+on unreleased modules. The development build uses the Truss graph host from
+`b5a17f5f` and the local PostgreSQL host in the example merge `83061bcf`.
 
 - `Replace`: one `truss.Scope` per project in one `Graph.Replace` inside
   one `local.Store.Write`. Include the last good scope for each listed project
@@ -351,6 +353,9 @@ current, so every answer with data is complete; later slices may send changes.
 - **Keys.** A node's `["project","id"]` is two `String` values. A link's single
   key value is the `String` `project/hash`, split at the first `/` on the way back
   (a project name has none), for changed and deleted links alike.
+  The catalog carries the graph record fields as a JSON string on each node or
+  link. Document bodies, frontmatter, images, and diagnostics stay in ddx's
+  server memory and travel in the existing full sync response.
 - `Changes`: `Graph.Changes` in a `local.Store.Read`; a `StartOverError` is
   `ErrStartOver`. Each server start gives new positions, so the page takes one
   full copy. The endpoint's fence also covers a server joined while running.
@@ -362,6 +367,16 @@ current, so every answer with data is complete; later slices may send changes.
   a full copy and shows the reason; nothing is deleted.
 - The store is in the workspace directory (§Listener). `--no-truss` keeps
   `Memory` and starts no database.
+
+For a tagged development build, use a disposable Truss checkout at
+`83061bcf` and stage its Go runtime with `scripts/build-go-runtime.py`.
+Put the ddx `cli` and Truss `hosts/go` modules in a temporary Go workspace.
+That workspace supplies local replacements for
+`github.com/DocumentDrivenDX/weft/bindings/go` and
+`github.com/DocumentDrivenDX/pgserver/go` from the prepared builds. Build
+with `go build -tags truss`. The checked-in `truss.catalog` is generated
+from `truss.umf.json` with the matching Truss `scripts/build-go-catalog.py`
+and document revision `r1`.
 
 ## Local Copy
 

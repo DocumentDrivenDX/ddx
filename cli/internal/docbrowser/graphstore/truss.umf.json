@@ -1,0 +1,170 @@
+{
+  "umf": "0.10.0",
+  "id": "ddx-doc-browser",
+  "vocabularies": {
+    "truss.graph": {
+      "version": "0.1.0"
+    }
+  },
+  "extensions": {},
+  "modules": [
+    {
+      "id": "docs",
+      "namespace": "docs",
+      "extensions": {},
+      "elements": [
+        {
+          "id": "Document",
+          "name": "Document",
+          "kind": "record",
+          "members": [
+            {
+              "module": "docs",
+              "element": "Document-project"
+            },
+            {
+              "module": "docs",
+              "element": "Document-id"
+            },
+            {
+              "module": "docs",
+              "element": "Document-payload"
+            }
+          ],
+          "keys": [
+            {
+              "id": "document-key",
+              "name": "key",
+              "primary": true,
+              "fields": [
+                {
+                  "module": "docs",
+                  "element": "Document-project"
+                },
+                {
+                  "module": "docs",
+                  "element": "Document-id"
+                }
+              ]
+            }
+          ],
+          "extensions": {
+            "truss.graph": {
+              "scope": {
+                "module": "docs",
+                "element": "Document-project"
+              }
+            }
+          }
+        },
+        {
+          "id": "Document-project",
+          "name": "project",
+          "kind": "field",
+          "scalarType": "string",
+          "nullability": "required",
+          "cardinality": "one",
+          "extensions": {}
+        },
+        {
+          "id": "Document-id",
+          "name": "id",
+          "kind": "field",
+          "scalarType": "string",
+          "nullability": "required",
+          "cardinality": "one",
+          "extensions": {}
+        },
+        {
+          "id": "Document-payload",
+          "name": "payload",
+          "kind": "field",
+          "scalarType": "string",
+          "nullability": "absent-allowed",
+          "cardinality": "one",
+          "extensions": {}
+        },
+        {
+          "id": "Link",
+          "name": "Link",
+          "kind": "record",
+          "members": [
+            {
+              "module": "docs",
+              "element": "Link-id"
+            },
+            {
+              "module": "docs",
+              "element": "Link-payload"
+            }
+          ],
+          "keys": [
+            {
+              "id": "link-key",
+              "name": "key",
+              "primary": true,
+              "fields": [
+                {
+                  "module": "docs",
+                  "element": "Link-id"
+                }
+              ]
+            }
+          ],
+          "extensions": {}
+        },
+        {
+          "id": "Link-id",
+          "name": "id",
+          "kind": "field",
+          "scalarType": "string",
+          "nullability": "required",
+          "cardinality": "one",
+          "extensions": {}
+        },
+        {
+          "id": "Link-payload",
+          "name": "payload",
+          "kind": "field",
+          "scalarType": "string",
+          "nullability": "absent-allowed",
+          "cardinality": "one",
+          "extensions": {}
+        }
+      ],
+      "relationships": [
+        {
+          "id": "links",
+          "name": "links",
+          "source": [
+            {
+              "module": "docs",
+              "element": "Document"
+            }
+          ],
+          "target": [
+            {
+              "module": "docs",
+              "element": "Document",
+              "key": "document-key"
+            }
+          ],
+          "sourceMultiplicity": {
+            "min": 0,
+            "max": "*"
+          },
+          "targetMultiplicity": {
+            "min": 0,
+            "max": "*"
+          },
+          "targetLifecycle": "independent",
+          "directed": true,
+          "associationRecord": {
+            "module": "docs",
+            "element": "Link"
+          }
+        }
+      ]
+    }
+  ]
+}
