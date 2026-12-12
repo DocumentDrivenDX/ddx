@@ -33,11 +33,15 @@ func (f *CommandFactory) newDocUnresolvedCommand() *cobra.Command {
 			}
 			set, err := scan.Load(cmd.Context(), projects)
 			if err != nil {
-				return err
+				return fmt.Errorf("no reference results: %w", err)
 			}
 			stderr := cmd.ErrOrStderr()
+			incomplete := len(set.Failures) > 0
+			documents := 0
 			for _, project := range set.Projects {
+				documents += len(project.Documents)
 				for _, issue := range project.Issues {
+					incomplete = incomplete || issue.Incomplete()
 					if _, err := fmt.Fprintf(stderr, "%s: %s: %s: %s\n",
 						terminalField(project.Name), terminalField(issue.Path),
 						terminalField(issue.Kind), terminalField(issue.Message)); err != nil {
@@ -51,7 +55,12 @@ func (f *CommandFactory) newDocUnresolvedCommand() *cobra.Command {
 				}
 			}
 			out := cmd.OutOrStdout()
-			if len(set.Unresolved) == 0 {
+			if incomplete {
+				if _, err := fmt.Fprintf(out, "Reference results are partial (documents scanned: %d, projects scanned: %d).\n", documents, len(set.Projects)); err != nil {
+					return err
+				}
+			}
+			if !incomplete && len(set.Unresolved) == 0 {
 				_, err := fmt.Fprintln(out, "No unresolved references.")
 				return err
 			}
@@ -65,6 +74,9 @@ func (f *CommandFactory) newDocUnresolvedCommand() *cobra.Command {
 				if _, err := fmt.Fprintln(out, line.String()); err != nil {
 					return err
 				}
+			}
+			if incomplete {
+				return errors.New("incomplete reference scan")
 			}
 			return nil
 		},

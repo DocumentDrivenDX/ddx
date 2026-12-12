@@ -24,7 +24,9 @@ func TestDocUnresolved(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(other, "docs", "other.md"), []byte("---\nddx: {id: OTHER}\n---\n# Other document\n"), 0o644))
 
 	output, err := env.RunCommand("doc", "unresolved", "--project", "a="+env.Dir, "--project", "b="+other)
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "incomplete reference scan")
+	require.Contains(t, output, "documents scanned: 3, projects scanned: 2")
+	require.NotContains(t, output, "No unresolved references.")
 	require.Contains(t, output, "a: docs/doc.md: OTHER: not found; did you mean b:OTHER (\"Other document\")?\n"+
 		"a: docs/doc.md: missing:X: project \"missing\" is not loaded\n")
 	require.Contains(t, output, `a: docs/review.md: "bad\nname\x1b[31m": not found`)
@@ -39,15 +41,25 @@ func TestDocUnresolved(t *testing.T) {
 	name, err := docgraph.ProjectName(env.Dir)
 	require.NoError(t, err)
 	output, err = env.RunCommand("doc", "unresolved")
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "incomplete reference scan")
 	require.Contains(t, output, name+": docs/doc.md: OTHER: not found")
+
+	env.CreateFile("bad-only/unclosed.md", "---\nddx: {id: UNCLOSED}\n")
+	env.CreateFile(".helix.yml", "flows: [{root: bad-only}]\n")
+	output, err = env.RunCommand("doc", "unresolved")
+	require.ErrorContains(t, err, "incomplete reference scan")
+	require.Contains(t, output, "documents scanned: 0, projects scanned: 1")
+	require.Contains(t, output, "bad-only/unclosed.md: parse_error: frontmatter has no closing --- line")
+	require.NotContains(t, output, "No unresolved references.")
 
 	env.CreateFile(".helix.yml", "flows: [{root: dcos}]\n")
 	output, err = env.RunCommand("doc", "unresolved")
 	require.ErrorContains(t, err, "dcos")
 	require.NotContains(t, output, "No unresolved references.")
 	output, err = env.RunCommand("doc", "unresolved", "--project", "a="+env.Dir, "--project", "b="+other)
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "incomplete reference scan")
+	require.Contains(t, output, "documents scanned: 1, projects scanned: 1")
+	require.NotContains(t, output, "No unresolved references.")
 	require.Contains(t, output, `scan project "a": no readable document root: "dcos"`)
 }
 

@@ -59,7 +59,8 @@
 		"isomorphic-dompurify": "^3.9.0",
 		"lucide-svelte": "^1.0.1",
 		"marked": "^15.0.0",
-		"mode-watcher": "^1.1.0"
+		"mode-watcher": "^1.1.0",
+		"parse5": "8.0.0"
 	},
 	"overrides": {
 		"devalue": "^5.8.1"

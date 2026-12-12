@@ -93,8 +93,10 @@ function parseMarkdown(markdown: string): Promise<string | null> {
 
 function plainText(window: Window, markdown: string): DocumentFragment {
 	const fragment = window.document.createDocumentFragment();
+	const note = window.document.createElement('p');
+	note.textContent = 'Showing plain text because this document could not be rendered safely.';
 	const pre = window.document.createElement('pre');
 	pre.textContent = markdown;
-	fragment.append(pre);
+	fragment.append(note, pre);
 	return fragment;
 }

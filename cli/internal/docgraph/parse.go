@@ -1,6 +1,7 @@
 package docgraph
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 
@@ -24,6 +25,12 @@ func ParseContent(path string, content []byte) (*Parsed, error) {
 	fm, body, err := ParseFrontmatter(content)
 	if err != nil {
 		return nil, err
+	}
+	if !fm.HasFrontmatter {
+		firstLine, _, _ := bytes.Cut(content, []byte("\n"))
+		if bytes.Equal(bytes.TrimRight(firstLine, "\r"), []byte("---")) {
+			return nil, fmt.Errorf("frontmatter has no closing --- line")
+		}
 	}
 	if !fm.HasFrontmatter || fm.Doc.ID == "" {
 		return nil, fmt.Errorf("%w in %s", ErrNotDocGraphDocument, path)

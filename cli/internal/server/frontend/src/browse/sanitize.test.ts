@@ -5,6 +5,7 @@ import createDOMPurify from 'dompurify';
 import { JSDOM } from 'jsdom';
 import { marked } from 'marked';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseMarkdownForSanitizer } from './markdown';
 import { renderDocument } from './sanitize';
 
 vi.mock('dompurify', async (loadActual) => {
@@ -34,13 +35,7 @@ class MarkdownWorker {
 	terminate = vi.fn();
 
 	postMessage(markdown: string) {
-		let html: string | null;
-		try {
-			html = marked.parse(markdown, { async: false });
-		} catch {
-			html = null;
-		}
-		this.onmessage?.({ data: html });
+		this.onmessage?.({ data: parseMarkdownForSanitizer(markdown) });
 	}
 }
 
@@ -84,12 +79,26 @@ describe('renderDocument', () => {
 		try {
 			const markdown = '<b>literal</b>';
 			const { fragment } = await render(markdown);
-			expect(fragment.firstElementChild?.tagName).toBe('PRE');
-			expect(fragment.textContent).toBe(markdown);
+			expect(fragment.querySelector('pre')?.textContent).toBe(markdown);
 			expect(fragment.querySelector('b')).toBeNull();
 		} finally {
 			parse.mockRestore();
 		}
+	});
+
+	it.each([
+		[
+			'a small table that expands to a huge HTML grid',
+			'|x'.repeat(500) + '|\n' + '|-'.repeat(500) + '|\n' + '|x|\n'.repeat(400)
+		],
+		['deep raw HTML', '<em>'.repeat(100) + 'text' + '</em>'.repeat(100)],
+		['too many shallow nodes', '<i>x</i>'.repeat(17000)]
+	])('shows plain text before sending %s to the sanitizer', async (_label, markdown) => {
+		const calls = vi.mocked(createDOMPurify).mock.calls.length;
+		const { fragment } = await render(markdown);
+		expect(vi.mocked(createDOMPurify).mock.calls).toHaveLength(calls);
+		expect(fragment.querySelector('p')?.textContent).toContain('Showing plain text');
+		expect(fragment.querySelector('pre')?.textContent).toBe(markdown);
 	});
 
 	it('renders the longest checked-in document as structured Markdown', async () => {

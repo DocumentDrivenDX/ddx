@@ -198,8 +198,9 @@ as inert text; no write route exists; a symlink out of the root is not read.
 - The port is taken: `ddx doc browse` stops and says so.
 - The first version works in one tab at a time; another tab says so.
 - The browser evicts or lacks storage: the page says so and copies again.
-- A project fails to scan, or changes twice while being scanned: the refresh
-  fails and the previous snapshot stays.
+- A project fails to scan, or changes twice while being scanned: the page
+  shows the failure and keeps its last good copy, even after a ddx restart.
+  Other projects advance. If all scans fail the previous snapshot stays.
 - A project declares no document root: it does not load, and the message names
   the two configuration files.
 - A cross-project target moved to another commit: the next refresh shows the new

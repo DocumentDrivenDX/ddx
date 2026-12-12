@@ -24,10 +24,10 @@ import (
 )
 
 const (
-	maxCopyBytes          = 2 * 1024 * 1024
-	maxScanBytes          = 32 * 1024 * 1024
-	maxImageCandidateWork = 32 * 1024 * 1024
-	maxTitleBytes         = 4096
+	maxCopyBytes     = 2 * 1024 * 1024
+	maxScanBytes     = 32 * 1024 * 1024
+	maxReferenceWork = 500_000_000
+	maxTitleBytes    = 4096
 )
 
 type Config struct{ Name, Path string }
@@ -40,7 +40,6 @@ type Set struct {
 
 type ProjectFailure struct {
 	Name string
-	Path string
 	Err  error
 }
 
@@ -70,6 +69,20 @@ type Image struct {
 	Bytes []byte
 }
 type Issue struct{ Kind, Path, ID, Message string }
+
+// Incomplete reports whether the issue prevented checking references in a
+// document or discovering documents under a configured root.
+func (i Issue) Incomplete() bool {
+	switch i.Kind {
+	case "scan_error", "invalid_root", "outside_project", "outside_root", "broken_symlink", "parse_error", "reference_budget":
+		return true
+	case "oversize":
+		return i.ID == "" // A document that was not opened has no parsed ID.
+	default:
+		return false
+	}
+}
+
 type Unresolved struct {
 	Project, Path, DocID, Reference, Reason string
 	Suggestions                             []Suggestion
@@ -119,7 +132,7 @@ func load(ctx context.Context, configs []Config, beforeRecheck func()) (*Set, er
 		}
 		var pending []scanned
 		fail := func(config Config, err error) {
-			result.Failures = append(result.Failures, ProjectFailure{Name: config.Name, Path: config.Path, Err: err})
+			result.Failures = append(result.Failures, ProjectFailure{Name: config.Name, Err: err})
 		}
 		for _, config := range configs {
 			project, before, images, err := scanProject(ctx, config, false, nil)
@@ -340,8 +353,7 @@ func walkDocuments(ctx context.Context, projectRoot *os.Root, relativeRoot strin
 			return skip("scan_error", err.Error())
 		}
 		if !info.Mode().IsRegular() {
-			sources[relative] = documentSource{target: resolved, skip: "non_regular"}
-			return nil
+			return skip("scan_error", "document target is not a regular file")
 		}
 		if info.Size() > maxScanBytes {
 			return skip("oversize", "document exceeds the 32 MiB scan limit")
@@ -391,20 +403,45 @@ func recordDocument(project *Project, path string, raw []byte, images map[imageC
 		Review: doc.Review, Oversize: oversize, refs: parsed.Refs,
 	})
 	if !oversize && !collectImagePaths(path, body, images) {
-		project.Issues = append(project.Issues, Issue{Kind: "image_error", Path: path, ID: doc.ID, Message: "too many Markdown image candidates"})
+		project.Issues = append(project.Issues, Issue{Kind: "reference_budget", Path: path, ID: doc.ID, Message: "Markdown reference search exceeded the document budget"})
 	}
 }
 
 func collectImagePaths(docPath, body string, paths map[imageCandidate]bool) bool {
-	// The parser can rescan the suffix for every unmatched image opener.
-	count := strings.Count(body, "![")
-	if count == 0 || !strings.Contains(body, "]") {
+	if !strings.Contains(body, "![") || !strings.Contains(body, "]") {
 		return true
 	}
-	if count > maxImageCandidateWork/len(body) {
-		return false
+	// The wikilink search is linear. Budget a full Markdown scan for
+	// each syntax byte. A pass can itself revisit runs of spaces or escapes.
+	scanCost := len(body)
+	syntaxBytes, spaces, escapes := 0, 0, 0
+	for i := range len(body) {
+		c := body[i]
+		switch c {
+		case ' ', '\t':
+			width := 1
+			if c == '\t' {
+				width = 4 // The parser expands tabs before scanning runs of spaces.
+			}
+			spaces += width
+			scanCost += spaces * width
+			escapes = 0
+		case '\\':
+			escapes++
+			scanCost += escapes
+			spaces = 0
+		default:
+			spaces, escapes = 0, 0
+		}
+		switch {
+		case '!' <= c && c <= '/', ':' <= c && c <= '@', '[' <= c && c <= '`', '{' <= c && c <= '~':
+			syntaxBytes++
+		}
+		if scanCost > maxReferenceWork/(1+syntaxBytes) {
+			return false
+		}
 	}
-	parser := blackfriday.New(blackfriday.WithExtensions(blackfriday.CommonExtensions))
+	parser := blackfriday.New(blackfriday.WithExtensions(blackfriday.CommonExtensions &^ blackfriday.Autolink))
 	parser.Parse([]byte(body)).Walk(func(node *blackfriday.Node, entering bool) blackfriday.WalkStatus {
 		if entering && node.Type == blackfriday.Image {
 			if path, ok := imagePath(docPath, string(node.Destination)); ok {

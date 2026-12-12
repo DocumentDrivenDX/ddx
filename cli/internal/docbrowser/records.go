@@ -19,6 +19,11 @@ type projectRecord struct {
 	ScannedAt time.Time `json:"scanned_at"`
 }
 
+type failedProjectRecord struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
 type contentRecord struct {
 	Key         [2]string `json:"key"`
 	Frontmatter string    `json:"frontmatter"`
@@ -39,19 +44,21 @@ type assetRecord struct {
 }
 
 type localRecords struct {
-	Projects []projectRecord `json:"projects"`
-	Content  []contentRecord `json:"content"`
-	Issues   []issueRecord   `json:"issues"`
-	Assets   []assetRecord   `json:"assets"`
+	Projects       []projectRecord       `json:"projects"`
+	FailedProjects []failedProjectRecord `json:"failed_projects"`
+	Content        []contentRecord       `json:"content"`
+	Issues         []issueRecord         `json:"issues"`
+	Assets         []assetRecord         `json:"assets"`
 }
 
 func scanRecords(set *scan.Set) ([]graphstore.Project, localRecords, error) {
 	graph := make([]graphstore.Project, 0, len(set.Projects))
 	local := localRecords{
-		Projects: make([]projectRecord, 0, len(set.Projects)),
-		Content:  []contentRecord{},
-		Issues:   []issueRecord{},
-		Assets:   []assetRecord{},
+		Projects:       make([]projectRecord, 0, len(set.Projects)),
+		FailedProjects: make([]failedProjectRecord, 0, len(set.Failures)),
+		Content:        []contentRecord{},
+		Issues:         []issueRecord{},
+		Assets:         []assetRecord{},
 	}
 	for _, project := range set.Projects {
 		local.Projects = append(local.Projects, projectRecord{
@@ -96,8 +103,9 @@ func scanRecords(set *scan.Set) ([]graphstore.Project, localRecords, error) {
 		local.Issues = append(local.Issues, unresolvedIssue(ref))
 	}
 	for _, failure := range set.Failures {
+		local.FailedProjects = append(local.FailedProjects, failedProjectRecord{Name: failure.Name, Reason: failure.Err.Error()})
 		local.Issues = append(local.Issues, issueRecord{
-			Project: failure.Name, Path: failure.Path, Kind: "scan_error", Message: failure.Err.Error(),
+			Project: failure.Name, Path: ".", Kind: "project_scan_error", Message: failure.Err.Error(),
 		})
 	}
 	return graph, local, nil

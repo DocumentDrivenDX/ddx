@@ -1,11 +1,5 @@
-import { marked } from 'marked';
+import { parseMarkdownForSanitizer } from './markdown';
 
 self.addEventListener('message', (event: MessageEvent<string>) => {
-	let html: string | null;
-	try {
-		html = marked.parse(event.data, { async: false });
-	} catch {
-		html = null;
-	}
-	self.postMessage(html);
+	self.postMessage(parseMarkdownForSanitizer(event.data));
 });

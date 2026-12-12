@@ -239,9 +239,10 @@ A refresh is manual (a button, `POST /api/refresh`); there is no watcher. One
 runs at a time.
 
 - **Refresh.** It scans every project in the user's list (the scan checks itself,
-  job B). A failed project retains its last good scan and timestamp, or stays
-  absent if it has never loaded. Its failure is published as an issue while
-  healthy projects advance. References resolve against the combined set. Under
+  job B). A failed project retains its last good scan and timestamp if this run
+  has one. Each failed project is named with its reason in the sync answer,
+  including after a restart when the run has no copy of that project. Healthy
+  projects advance. References resolve against the combined server-side set. Under
   one write lock, it calls `Replace` with that set and swaps in the ddx-only
   data. If every project fails or the store rejects the replacement, the
   previous generation stays available and refresh returns an error.
@@ -265,6 +266,7 @@ runs at a time.
    "target": {"type": "document", "key": ["a","a.prd"]},
    "fields": {"origin": "depends_on", "kind": ""}}],
  "projects": [{"name": "a", "revision": "1f0c2d9", "dirty": false, "scanned_at": "2026-12-12T06:00:00Z"}],
+ "failed_projects": [{"name": "b", "reason": "no readable document root: \"docs\": document root does not exist"}],
  "content": [{"key": ["a","FEAT-1"], "frontmatter": "ddx:\n  id: FEAT-1\n", "body": "# Login\n"}],
  "issues": [{"project": "a", "path": "docs/feat.md", "kind": "unresolved", "message": "c:X: project \"c\" is not loaded"}],
  "assets": [{"project": "a", "path": "docs/img/p.png", "data": "iVBORw0KGgo="}]}
@@ -279,12 +281,15 @@ runs at a time.
 - **Lock.** A sync holds one read lock across the generation check, every store
   read and retry, and the copy of the ddx-only data. It answers 503 until this
   run has published its first generation, whatever the store already holds.
-- **Apply.** The page parses the whole body, then in one PGlite transaction: if
-  `reset`, empties `node` and `link`; upserts `nodes` and `links` and removes
-  `deletes` by type and key; replaces `project`, `content`, `issue`, and `asset`
-  whole; writes `sync`. A position-only answer writes only `sync.synced_at`. A
-  broken body or a failed statement leaves the old copy. Each view reads in one
-  transaction.
+- **Apply.** The page parses the whole body, then applies it in one PGlite
+  transaction. On `reset`, a project sent in `projects` gets the server's
+  complete records and a project named only in `failed_projects` keeps its
+  last good copy. A project in neither list is removed. The page displays the
+  failure reason whether or not it has a copy. For deltas, upsert `nodes`
+  and `links` and apply `deletes` by type and key while retaining the rows of
+  any project named only in `failed_projects`. Write `sync` in the same
+  transaction. A position-only answer writes only `sync.synced_at`. A broken
+  body or failed statement leaves the old copy. Each view reads in one transaction.
 - **When.** After sign-in, after Refresh, and every 30 s while the page is
   visible.
 
@@ -331,13 +336,13 @@ current, so every answer with data is complete; later slices may send changes.
 **Then Truss** (CONTRACT-015, reviewed, on Truss branch `easel/truss-go-embed` at
 `592be1d2`; not built). The adapter implements `Store`.
 
-- `Replace`: one `truss.Scope` per project, one `Graph.Replace` in one
-  `local.Store.Write`, so one commit is one generation. Truss refuses a stored
-  project that is not listed and names it. `Remove` is the stored names minus the
-  names in the user's current list, never minus what a scan returned, and is used
-  only after every listed project was scanned; ddx then calls again in a new
-  `Write`. It never sends an empty set. One call carries at most 16 MiB; more is
-  an error.
+- `Replace`: one `truss.Scope` per project in one `Graph.Replace` inside
+  one `local.Store.Write`. Include the last good scope for each listed project
+  that failed. If any listed project lacks such a scope, leave Truss untouched
+  and publish the healthy projects and failure names from ddx's own store.
+  `Remove` contains stored names absent from the user's current list. A scan
+  failure does not authorize removal. The Truss adapter never sends an empty set.
+  One call carries at most 16 MiB.
 - **Keys.** A node's `["project","id"]` is two `String` values. A link's single
   key value is the `String` `project/hash`, split at the first `/` on the way back
   (a project name has none), for changed and deleted links alike.
@@ -589,7 +594,7 @@ Files (new unless said). Frontend paths are under `cli/internal/server/frontend/
 - `browser/build.mjs`: runs that Vite build; replaces every `.js`, `.css`,
   `.wasm`, or `.data` file over 100 KB with `<name>.gz`; fails if
   `build/browser/index.html` is missing.
-- `src/browse/sanitize.ts`, `markdown.worker.ts`, and `sanitize.test.ts`.
+- `src/browse/sanitize.ts`, `markdown.ts`, `markdown.worker.ts`, and `sanitize.test.ts`.
 - Edit `package.json`: `"build": "vite build && bun run browser/build.mjs"`, so
   the Makefile, release, heavy, and verify scripts build both unchanged (order
   matters: the first build empties `build/`). Add exact `"dompurify": "3.4.13"`
@@ -633,7 +638,10 @@ export function renderDocument(window: Window, markdown: string, resolve: Resolv
 `marked` runs in a disposable worker so a slow parse cannot block the page. A
 parse that fails or exceeds two seconds displays the original Markdown as
 plain text. If sanitizing yields no fragment, the same fallback preserves the
-document text. DOMPurify (created from `window`) uses `RETURN_DOM_FRAGMENT`,
+document text. The worker also checks the parsed HTML before sending it to
+DOMPurify, with limits of 1,048,576 UTF-16 code units, 32,000 nodes, and a depth of
+64. When rendering falls back, the page displays a short note with the text.
+DOMPurify (created from `window`) uses `RETURN_DOM_FRAGMENT`,
 `ALLOWED_TAGS` `h1 h2 h3 h4 h5 h6 p a ul ol li blockquote pre code em strong
 del hr br table thead tbody tr th td img sup sub`, `ALLOWED_ATTR` `href src alt title`, no
 `data-` or ARIA attributes. Then one pass over the returned fragment, which is the
@@ -715,7 +723,8 @@ Scanner:
 
 ```go
 type Config struct { Name, Path string }
-type Set struct { Projects []Project; Unresolved []Unresolved }
+type Set struct { Projects []Project; Unresolved []Unresolved; Failures []ProjectFailure }
+type ProjectFailure struct { Name string; Err error }
 type Project struct { Name, Path, Commit string; Dirty bool; ScannedAt time.Time
     Documents []Document; Images []Image; Issues []Issue }
 type Document struct { Key, ID, Path, Title, Status, Frontmatter, Body, ContentHash string
@@ -737,9 +746,14 @@ func Load(ctx context.Context, projects []Config) (*Set, error)
   more than once in "x"`. Suggestions: every other loaded project defining the id,
   ignoring case.
 - A document over 2 MiB keeps its links, has `Oversize` and an empty `Body`.
+  Titles are truncated to 4,096 UTF-8 bytes at a character boundary.
 - Images: markdown image destinations that are relative, end in png, jpg, jpeg,
   gif, or webp, resolve inside the project (not `.git/` or `.ddx/`), and are at
-  most 2 MiB. `Path` is the cleaned project-relative path.
+  most 2 MiB. `Path` is the cleaned project-relative path. A per-document
+  work budget covers the linear wikilink search and the Markdown parser's
+  possible rescans from syntax characters. When the estimate exceeds 500
+  million byte visits, the scan keeps the document and its graph references,
+  reports a `reference_budget` issue, and skips the Markdown image search.
 - Git: `rev-parse HEAD` and `status --porcelain -- <roots>`; outside a repository
   `Commit` is empty and `Dirty` false.
 - **End-of-scan check.** While loading, record per project HEAD, the roots, a
@@ -747,13 +761,17 @@ func Load(ctx context.Context, projects []Config) (*Set, error)
   image (or "absent"). After every project is loaded and resolved, gather the same
   from disk again, listing the roots anew, for all projects. Any difference (a
   file added, removed, or changed, config, roots, HEAD): load everything once
-  more, then fail with "checkout changed during scan". Tests reach this through an
-  unexported hook run before the second gathering.
+  more. If a project changes again, record "checkout changed during scan" for
+  that project and keep the stable projects. The scan fails outright if no listed
+  project can be scanned. Tests use an unexported hook before the second scan.
 
 `ddx doc unresolved --project [name=]path ...` (default: the current project)
 prints, sorted, `<project>: <path>: <reference>: <reason>` with
-`; did you mean b:SD-1 ("Title")?` when there is a suggestion, or `No unresolved
-references.` It exits 0.
+`; did you mean b:SD-1 ("Title")?` when there is a suggestion. It prints scan
+issues on standard error. A complete scan exits 0 and prints
+`No unresolved references.` if no references are unresolved. An incomplete scan
+prints the count of documents and projects scanned, any findings, and the
+reasons for the omissions. It exits with an error.
 
 Fixtures (tests copy them to a temporary directory, `git init`, and commit, with
 projects `a` and `b` in directories of those names):

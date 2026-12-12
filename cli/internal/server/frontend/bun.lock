@@ -17,6 +17,7 @@
         "lucide-svelte": "^1.0.1",
         "marked": "^15.0.0",
         "mode-watcher": "^1.1.0",
+        "parse5": "8.0.0",
       },
       "devDependencies": {
         "@axe-core/playwright": "^4.10.0",

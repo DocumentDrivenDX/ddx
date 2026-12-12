@@ -260,6 +260,11 @@ func TestScanFileFailures(t *testing.T) {
 	writeFixture(t, dir, "docs/images.md", "---\nddx: {id: images}\n---\n"+
 		"![file](ok.md/pic.png) ![loop](loop.png) ![long]("+strings.Repeat("x", 300)+".png)\n")
 	writeFixture(t, dir, "docs/openers.md", "---\nddx: {id: openers}\n---\n"+strings.Repeat("![", 100_000)+"]")
+	writeFixture(t, dir, "docs/brackets.md", "---\nddx: {id: brackets}\n---\n![a](p.png)\n"+strings.Repeat("[", 200_000))
+	writeFixture(t, dir, "docs/links.md", "---\nddx: {id: links}\n---\n![a](p.png)\n"+strings.Repeat("[a](", 100_000))
+	writeFixture(t, dir, "docs/spaces.md", "---\nddx: {id: spaces}\n---\n![a](p.png)"+strings.Repeat(" ", 100_000)+"x")
+	writeFixture(t, dir, "docs/escaped.md", "---\nddx: {id: escaped}\n---\n![a](p.png)\n"+strings.Repeat("[", 400)+strings.Repeat("\\", 8_000))
+	writeFixture(t, dir, "docs/unclosed.md", "---\nddx: {id: unclosed}\n# Missing closing line\n")
 	writeFixture(t, dir, "docs/title.md", "---\nddx: {id: title}\n---\n# "+strings.Repeat("📝", 270_000)+"\n")
 	writeFixture(t, dir, "docs/huge.md", "---\nddx: {id: huge}\n---\n")
 	require.NoError(t, os.Truncate(filepath.Join(dir, "docs", "huge.md"), maxScanBytes+1))
@@ -267,6 +272,7 @@ func TestScanFileFailures(t *testing.T) {
 		path := filepath.Join(dir, filepath.FromSlash(name))
 		linkFixture(t, path, path)
 	}
+	linkFixture(t, filepath.Join(dir, "docs"), filepath.Join(dir, "docs", "directory.md"))
 
 	writeFixture(t, dir, "docs/noaccess.md", "---\nddx: {id: noaccess}\n---\n")
 	writeFixture(t, dir, "docs/closed/inside.md", "---\nddx: {id: closed}\n---\n")
@@ -298,9 +304,13 @@ func TestScanFileFailures(t *testing.T) {
 		issues[issue.Path] = append(issues[issue.Path], issue.Kind)
 	}
 	require.ElementsMatch(t, []string{"image_error", "image_error", "image_error"}, issues["docs/images.md"])
-	require.Contains(t, issues["docs/openers.md"], "image_error")
+	for _, file := range []string{"openers.md", "brackets.md", "links.md", "spaces.md", "escaped.md"} {
+		require.Contains(t, issues["docs/"+file], "reference_budget")
+	}
+	require.Contains(t, issues["docs/unclosed.md"], "parse_error")
 	require.Contains(t, issues["docs/loop.md"], "scan_error")
 	require.Contains(t, issues["docs/loop-dir"], "scan_error")
+	require.Contains(t, issues["docs/directory.md"], "scan_error")
 	require.Contains(t, issues["docs/ok.md/under-file"], "invalid_root")
 	require.Contains(t, issues["loop-root"], "invalid_root")
 	require.Contains(t, issues["docs/huge.md"], "oversize")

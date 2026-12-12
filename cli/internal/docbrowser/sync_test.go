@@ -60,6 +60,8 @@ func TestSync(t *testing.T) {
 		require.True(t, initial.Reset)
 		require.Len(t, initial.Nodes, 7)
 		require.Len(t, initial.Projects, 2)
+		require.NotNil(t, initial.FailedProjects)
+		require.Empty(t, initial.FailedProjects)
 		require.Len(t, initial.Content, len(initial.Nodes))
 		require.Len(t, initial.Assets, 1)
 		require.Equal(t, "docs/img/p.png", initial.Assets[0].Path)
@@ -105,10 +107,23 @@ func TestSync(t *testing.T) {
 		require.Equal(t, initial.BodyFor("b", "FEAT-1"), partial.BodyFor("b", "FEAT-1"))
 		require.Equal(t, "# New\n", partial.BodyFor("a", "new"))
 		require.Len(t, partial.Links, len(initial.Links)+1)
+		reason := "no readable document root: \"docs\": document root does not exist"
+		require.Equal(t, []failedProjectRecord{{Name: "b", Reason: reason}}, partial.FailedProjects)
 		require.Contains(t, partial.Issues, issueRecord{
-			Project: "b", Path: projects[1].Path, Kind: "scan_error",
-			Message: "no readable document root: \"docs\": document root does not exist",
+			Project: "b", Path: ".", Kind: "project_scan_error", Message: reason,
 		})
+
+		// A new run has no in-memory copy of b. Its full response names b
+		// explicitly so the browser can keep its previous copy.
+		restarted := newSyncClient(t)
+		NewSync(restarted.server, &graphstore.Memory{}, projects)
+		require.Equal(t, http.StatusNoContent, restarted.post("/api/refresh", nil, true).Code)
+		afterRestart := restarted.full(t, partial.Position)
+		require.True(t, afterRestart.Reset)
+		require.Len(t, afterRestart.Projects, 1)
+		require.Equal(t, "a", afterRestart.Projects[0].Name)
+		require.Equal(t, "# New\n", afterRestart.BodyFor("a", "new"))
+		require.Equal(t, partial.FailedProjects, afterRestart.FailedProjects)
 		// If every root fails, keep the last published graph and cursor.
 		require.NoError(t, os.Rename(filepath.Join(projects[0].Path, "docs"), filepath.Join(root, "a-disappeared")))
 		failed := client.post("/api/refresh", nil, true)
@@ -357,8 +372,8 @@ func readFull(t *testing.T, r *httptest.ResponseRecorder) fullAnswer {
 	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
 	var fields map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(r.Body.Bytes(), &fields))
-	require.Len(t, fields, 9)
-	for _, key := range []string{"nodes", "links", "projects", "content", "issues", "assets"} {
+	require.Len(t, fields, 10)
+	for _, key := range []string{"nodes", "links", "projects", "failed_projects", "content", "issues", "assets"} {
 		require.True(t, bytes.HasPrefix(fields[key], []byte("[")), "%s must be an array", key)
 	}
 	var answer fullAnswer
