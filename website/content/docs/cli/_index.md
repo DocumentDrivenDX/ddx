@@ -78,9 +78,6 @@ Browse and apply the document-library resources DDx ships and syncs.
 ddx prompts list
 ddx prompts show <name>
 
-ddx templates list
-ddx templates apply <name>
-
 ddx persona list
 ddx persona show <name>
 ddx persona bind <role> <persona>

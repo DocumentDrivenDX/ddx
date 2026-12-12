@@ -70,9 +70,6 @@ The web UI is a SvelteKit application built with Bun. Run from the repository ro
 # Install frontend dependencies and start dev server
 cd cli/internal/server/frontend && bun install && bun run dev
 
-# Generate GraphQL types from schema
-bun run houdini:generate
-
 # Run unit tests
 bun run test
 
@@ -188,13 +185,12 @@ The CLI follows a noun-verb command structure for clarity and consistency:
 
 **Execution:**
 - `ddx run --harness=<name> --prompt <file>` - Invoke the service once
-- `ddx try <id> [--from <rev>] [--no-merge]` - Run one bead in an isolated worktree
+- `ddx try <id> [--from <rev>]` - Run one bead in an isolated worktree
 - `ddx work` - Drain the bead queue
 - `ddx log` - Session history
 
 **Resource Commands:**
 - `ddx prompts list/show` - AI prompts
-- `ddx templates list/apply` - Project templates
 - `ddx persona list/show/bind` - AI personas
 - `ddx list` - browse the library, including the MCP server catalog. There is no `mcp` subcommand.
 
