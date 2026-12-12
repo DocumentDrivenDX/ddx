@@ -6,8 +6,8 @@ import (
 	"errors"
 )
 
-func (store *Memory) CopyChanges(ctx context.Context, after Position, each func(json.RawMessage) error) (Position, error) {
-	return store.Changes(ctx, after, func(change Change) error {
+func (m *Memory) CopyChanges(ctx context.Context, after Position, each func(json.RawMessage) error) (Position, error) {
+	return m.Changes(ctx, after, func(change Change) error {
 		item, err := encodeCopyChange(change)
 		if err != nil {
 			return err
