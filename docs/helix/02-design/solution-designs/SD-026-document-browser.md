@@ -276,10 +276,16 @@ random per-process value plus a counter.
 **Then Truss** (planned, unreviewed API). The adapter replaces `Memory`; the
 endpoint, page schema, and queries stay.
 
-- `Replace` opens one `local.Store.Write` and calls `Graph.Replace` for each
-  project in it, so one commit is one generation.
-- `Changes` reads every page of `Graph.Changes` in one `local.Store.Read` and
-  answers once. On `ErrStartOver` (other store, expired position, changed catalog,
+- `Replace` opens one `local.Store.Write`, starts a generation on its
+  transaction (`NewGeneration`), calls the generation's `Replace` per project, and
+  `Finish`es with `RemoveOthers`, so one commit is one generation. A missing link
+  target refuses all of it (the default).
+- The store is created to let a deleted key return (a Truss setting still to
+  come, used by `local`).
+- ddx commits the catalog bundle. A bundle from another Truss release fails
+  before the database is touched.
+- `Changes` reads every page of `Graph.Changes` in one transaction (ordinary, not
+  read-only, until Truss 0.1.0) and answers once. On `ErrStartOver` (other store, expired position, changed catalog,
   any Truss upgrade) it reads again with no position and answers `reset`.
 - ddx-only data stays in the `ddx` process, so one `ddx` uses a store directory
   at a time (a file lock; a second one uses `Memory`).

@@ -69,16 +69,16 @@ writes exist, in a proof):
 
 ## What DDx needs from the Truss module
 
-The planned API covers replace, changes, the lifecycle, and a build without C.
-Still needed, worst first:
+The planned API covers one generation across projects (one replace per project,
+checked together at the end, which also removes unlisted projects), changes, the
+lifecycle, and a build without C. ddx commits the catalog bundle. Still needed,
+worst first:
 
-1. Several `Replace` calls in one transaction that accept links into a project
-   replaced later, checking endpoints at commit; and a way to remove a project.
-2. A catalog bundle committed to ddx, so a ddx build needs no Truss tooling.
-3. A PGlite apply step that runs inside the page's transaction, so starting over
-   and loading commit together.
-4. HELIX and Stemma together (417 nodes, 1,750 links) replaced within 2 s and
-   changes answered within 0.5 s.
+1. A store setting that lets a deleted key be created again. Truss refuses that
+   today, so a removed and restored file would fail a refresh.
+2. HELIX and Stemma together (417 nodes, 1,750 links) replaced within 2 s and
+   changes answered within 0.5 s; a full first load in that time is unproven.
+3. Proof off Linux amd64 (slice 0).
 
 ## Why We Chose This
 
