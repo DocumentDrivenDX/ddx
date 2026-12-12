@@ -17,20 +17,20 @@ with the slices in SD-026. Nothing here has run.
 
 Each test answers one question once, at the cheapest layer. The risks, in order:
 exposure of private documents, wrong answers (above all a link that crosses
-projects by accident), a snapshot that mixes states, and Truss breaking the
-plain tool. Fast Go tests with no database cover the scanner, the guard, the
-project set, and the snapshot; the store contract runs on `Memory`. One test runs
-real Truss. The UI gets a few
+projects by accident), a copy that mixes states or goes stale unnoticed, and
+Truss breaking the plain tool. Fast Go tests with no database cover the scanner, the guard, the
+project set, and sync; the store contract runs on `Memory`; the page's queries
+run on PGlite in Node. One test runs real Truss. The UI gets a few
 end-to-end checks against the real listener, never a mock.
 
 ## Framework Selection & Cost
 
 | Layer | Tool | Cost |
 |---|---|---|
-| Scanner, snapshot, guard, protocol, git | Go `testing`, `httptest` | Seconds, in the default suite |
-| Store contract | Go `testing`, same cases on the fake and on the Truss adapter | Seconds on the fake |
+| Scanner, sync, guard, git | Go `testing`, `httptest` | Seconds, in the default suite |
+| Store contract | Go `testing`, same cases on `Memory` and on the Truss adapter | Seconds on `Memory` |
 | Real Truss | Go `testing` with build tag `truss`; unpacks and starts the private PostgreSQL | 1 to 2 minutes; runs only with the tag |
-| Sanitizer | Vitest (`bun run test:unit`) | Seconds |
+| Sanitizer, page schema and queries | Vitest (`bun run test:unit`), PGlite in Node | Seconds |
 | UI | Playwright, real `ddx doc browse` against the fixture workspace | One spec |
 
 No new framework. The tagged test needs no install, only a Linux job that can
@@ -44,8 +44,9 @@ added. The packaging proof (SD-026 slice 0) is a report, not a test here.
 2. A hostile document is inert.
 3. Typed links and requirement citations are correct, a bare id never links into
    another project, and unstamped is not fresh.
-4. A response never mixes two snapshots; a failed refresh keeps the old one.
-5. With no Truss every answer still works and the page says so.
+4. A sync never mixes two sets; a failed one keeps the old copy; the page says
+   how fresh it is.
+5. With the server stopped or no Truss, reading works and the page says so.
 6. Truss failures never delete files or touch a repository.
 
 ## Acceptance Criteria Layer Allocation
@@ -53,20 +54,21 @@ added. The packaging proof (SD-026 slice 0) is a report, not a test here.
 | ID | Proves | Layer | Slice |
 |---|---|---|---|
 | T-SEC-ROUTES | Legacy write, dispatch, GraphQL, MCP, and CSRF routes of `ddx server` return 404 on the browser listener | Go `httptest` | 1 |
-| T-SEC-EDGE | Loopback only; wrong `Host` or port refused; `POST` with a missing or foreign `Origin` refused; no CORS headers; no response sets a cookie; `/api` without the header token is 401; the launch token works once; CSP and `nosniff` present | Go `httptest` | 1 |
+| T-SEC-EDGE | Loopback on the fixed port, a taken port is an error; wrong `Host` or port refused; `POST` with a missing or foreign `Origin` refused; no CORS headers; no response sets a cookie; `/api` without the header token is 401; the launch token works once; CSP and `nosniff` present | Go `httptest` | 1 |
 | T-SAN | `sanitizeDocument()` against script, handlers, `javascript:` and `data:` links, remote `img`, `iframe`, `object`, `embed`, `form`, `style`, SVG, `base`, `meta refresh`, case and encoding variants; benign markdown survives | Vitest | 1 |
 | T-ROOTS | Roots from `.ddx/graphs`, from `.helix.yml`, from both; none is an error; an outside root is an issue; a file outside the roots is never read | Go | 2 |
-| T-SCAN | Link origins; duplicate files all kept; unresolved wikilink and missing id listed; symlinks, `..`, `.git/`, `.ddx/`, oversize, malformed, and no-header files; a change during the scan causes one rescan, then an error. Slice 4 adds requirement definitions (heading and list only), same id in two documents, upstream-first citation | Go | 2, 4 |
-| T-XPROJ | On the two-project fixture: resolved; not loaded; not found; ambiguous; own-project qualified; a bare id defined only in the other project is unresolved and suggested as `b:X` with its title; dependents include the other project's referrers. On the pinned HELIX and Stemma checkouts, by hand: zero resolved cross-project links; `FEAT-002` and `SD-001` stay unlinked | Go | 2 |
+| T-SCAN | Link origins; duplicate files all kept; unresolved wikilink and missing id listed; symlinks, `..`, `.git/`, `.ddx/`, oversize, malformed, and no-header files; a change during the scan causes one rescan, then an error. Slice 5 adds requirement definitions (heading and list only), same id in two documents, upstream-first citation | Go | 2, 5 |
+| T-XPROJ | On the two-project fixture: resolved; not loaded; not found; ambiguous; own-project qualified; a bare id defined only in the other project is unresolved and suggested as `b:X` with its title; a resolved link names its target project and key. On the pinned HELIX and Stemma checkouts, by hand: zero resolved cross-project links; `FEAT-002` and `SD-001` stay unlinked | Go | 2 |
 | T-CLI | A reference to another project is `(external)` in `deps`, causes no missing-dependency or stale reason, and `ddx doc unresolved` lists it when it does not resolve; `ddx doc` output is otherwise unchanged; only `doc browse` starts a database | Go | 2 |
-| T-STORE | On `Memory`, later on the adapter: replace and read back; a second replace removes what is gone; any replace order gives the same neighbours; closure stops at 5,000 nodes | Go | 3, 6 |
-| T-SNAP | Concurrent reads during a refresh each see one whole set; a second refresh gets 409; a failed scan of any project keeps the previous set; while the Truss copy is loading, or holds another set, reads come from memory and no replace runs during a Truss read | Go, on a blocking fake | 3 |
-| T-SET | Project names from the flag, origin, directory; duplicate or invalid refused; `open` scans nothing; one refresh scans every project | Go | 3 |
-| T-GIT | A revision is resolved to a 40-hex commit or refused (`--output=x` is refused); changes include a modified, uncommitted, deleted, and moved document from that tree; unchanged dependents include one in the other project, whose own baseline is its scanned state; history and diff of one document use resolved ids | Go, temp repos | 5 |
-| T-SEARCH | Case-insensitive substring over both projects; each result names project, document, heading; no result from outside the roots | Go | 5 |
-| T-TRUSS-REAL | With the module: unpack, start on a Unix socket with no TCP port, stop at exit and when ddx is killed; a second owner, an incompatible directory, and running as root end as "unavailable" and remove nothing; T-STORE passes unchanged; closure and citations equal memory's on the fixture pair; the SD-026 times on Stemma | Go, tag `truss` | 6 |
-| T-UI-1 | Document page shows links with origins, dependents, unresolved references with suggestions, project and commit on cross-project links, requirement citations (slice 4), Truss status | Playwright | 3, 4 |
-| T-UI-2 | A hostile document renders inert (no dialog, no CSP violation, no remote request); a reload signs out; no edit, save, stamp, or repair control | Playwright | 3 |
+| T-STORE | On `Memory`, later on the adapter: zero position gives a reset equal to the last replace; applied changes yield the latest records, deletions included; unchanged replace yields nothing; foreign epoch or gap resets | Go | 3, 4, 7 |
+| T-SYNC | Sync and refresh need the token; a sync during publication sees one whole set; a second refresh gets 409; a failed scan publishes nothing; restart, gap, and format change send a full copy; a removed project is removed from the copy; two tabs do not corrupt it | Go and Playwright | 3, 4 |
+| T-COPY | PGlite apply is atomic, also when interrupted; schema holds every record kind; links both ways, closure (cycles included), citations (slice 5), issues, and stale states (slice 6) equal an independent scan of the fixture | Vitest, PGlite in Node | 3, 5, 6 |
+| T-SET | Project names from the flag, origin, directory; duplicate or invalid refused; one refresh scans every project; cross-project links and dependents resolve in the copy | Go, Vitest | 4 |
+| T-GIT | A revision is resolved to a 40-hex commit or refused (`--output=x` is refused); changes include a modified, uncommitted, deleted, and moved document from that tree; history and diff of one document use resolved ids | Go, temp repos | 6 |
+| T-SEARCH | Case-insensitive substring over the copy; each result names project, document, heading; works offline | Vitest, Playwright | 3, 4 |
+| T-TRUSS-REAL | With the module: unpack, start on a Unix socket with no TCP port, stop at exit and when ddx is killed; a second owner, an incompatible directory, and running as root end as "unavailable", ddx syncs from its own store, and nothing is removed; T-STORE passes unchanged; the SD-026 times on Stemma | Go, tag `truss` | 7 |
+| T-UI-1 | From the copy: document page with links and origins, unresolved references with suggestions, freshness states; no request while reading; with the server stopped a reload still reads and searches | Playwright | 3 |
+| T-UI-2 | A hostile document renders inert (no dialog, no CSP violation, no remote request); "Clear local copy" leaves no database, cache, or service worker; no edit, save, stamp, or repair control | Playwright | 3 |
 
 ## Secondary Paths
 
@@ -101,8 +103,8 @@ While working, run only what covers the slice:
 cd cli && go test ./internal/docbrowser/...
 cd cli && go test ./internal/docgraph/... ./cmd/...
 cd cli/internal/server/frontend && bun run test:unit -- --run src/lib/browse
-cd cli/internal/server/frontend && bunx playwright test e2e/doc-browser.spec.ts
-# slice 6, needs the Truss module:
+cd cli/internal/server/frontend && bunx playwright test -c browser/playwright.config.ts
+# slice 7, needs the Truss module:
 cd cli && go test -tags truss ./internal/docbrowser/... -run 'TrussReal|TestStore'
 ```
 

@@ -393,7 +393,7 @@ The CLI feature spec should also define requirements for:
 **Document browser**
 - a read-only local browser for the artifact graph of a few projects, with
   dependency, citation, staleness, change, and text-search questions
-  answered from a snapshot built from git (FEAT-030)
+  answered from a local-first copy in the browser, synced from git (FEAT-030)
 
 The former P1 server and website requirements are demoted with FEAT-002,
 FEAT-003, and FEAT-008, except as FEAT-030 uses them. They are not
@@ -486,8 +486,8 @@ artifact owns them. Deferred features have no `FR-n`.
 
 - **FR-19** — A developer can open a read-only browser on one local project and, for any governed document, see it rendered with what it depends on, what depends on it, and the requirements it defines or cites (sections come later), including documents in other loaded projects that link to it. Owned by FEAT-030.
 - **FR-20** — The developer can ask which documents are stale, what changed in a document, and which documents contain a phrase. Owned by FEAT-030.
-- **FR-21** — The browser's index is derived from the git checkout and published one complete snapshot at a time. The page always says whether Truss is ready. No CLI command needs the index, and every `ddx doc` result is the same with or without it. Owned by FEAT-030.
-- **FR-22** — The browser binds to loopback only, serves an allowlist of read routes, treats every document as untrusted content, reads only inside the opened project, and writes nothing. Owned by FEAT-030.
+- **FR-21** — The browser keeps a full local copy, derived from the git checkout and synced by the local `ddx` process, that stays readable with the server stopped. The page always says how fresh the copy is and whether Truss is serving it. No CLI command needs the index, and every `ddx doc` result is the same with or without it. Owned by FEAT-030.
+- **FR-22** — The browser binds to loopback only, serves an allowlist of routes, treats every document as untrusted content, reads only inside the opened project, writes nothing to it, and lets the person clear the local copy. Owned by FEAT-030.
 - **FR-23** — Broken links, duplicate document ids, and unresolved references are shown as such, never hidden or guessed. A reference to another project is shown as not loaded when that project is not loaded, and as not found when it lacks the id. Owned by FEAT-030.
 
 ## Acceptance Test Sketches
@@ -512,7 +512,7 @@ artifact owns them. Deferred features have no `FR-n`.
 | FR-19 | Open a document | A project with a document that has two dependents | The page shows the rendered body, the dependency list, and both dependents |
 | FR-19 | Ask what cites a requirement | A requirement cited by three documents | The browser lists those three |
 | FR-20 | Ask what is stale | One stamped document behind its upstream and one never stamped | The first is listed as behind, the second as unstamped |
-| FR-21 | Run without Truss | Truss unavailable (refused to start, or `--no-truss`) | `ddx doc graph` output is identical; the browser answers from memory and says why Truss is not used |
+| FR-21 | Run without Truss | Truss unavailable (refused to start, or `--no-truss`) | `ddx doc graph` output is identical; the browser syncs without it and says why |
 | FR-22 | Hostile document | A document with a script tag and a `javascript:` link | Nothing runs; the page shows inert text |
 | FR-23 | Duplicate id | Two files with one `ddx.id` | The browser lists both and names the conflict |
 
@@ -522,7 +522,7 @@ FR-15 through FR-18 are demoted and have no P0 sketch.
 
 - **Language/Runtime**: Go for the CLI
 - **Key Libraries**: Cobra. The embedded UI, when present, is SvelteKit
-- **Data/Storage**: Files in the git checkout. Beads in `.ddx/beads.jsonl`. Attempt evidence in `.ddx/executions/<attempt-id>/`. The document browser keeps a derived, rebuildable index outside the repository (ADR-030)
+- **Data/Storage**: Files in the git checkout. Beads in `.ddx/beads.jsonl`. Attempt evidence in `.ddx/executions/<attempt-id>/`. The document browser keeps derived, rebuildable copies in browser storage and outside the repository (ADR-030)
 - **APIs**: Fizeau CONTRACT-003 is the session boundary. No DDx network API is P0. The document browser has its own read-only loopback listener, P1 (FEAT-030)
 - **Platform Targets**: macOS, Linux, and Windows for the CLI. The document-browser index needs Truss and its private PostgreSQL, carried in the binary and tested on Linux and macOS only; on Windows the CLI is unchanged and the browser runs without Truss
 
@@ -553,7 +553,7 @@ Stack choices are recorded in ADR-001 and ADR-002.
 | DDx/plugin boundary is fuzzy | Medium | High | Feedback stays in beads. `ddx metrics` reads existing stores. Plugins own methodology. FEAT-018's compatibility promise is deferred. |
 | Framework requires its author to explain it | High | High | `ddx init` writes agent guidance. The `ddx` skill is the operator surface. |
 | Agent testing and validation is unsolved industry-wide | Medium | High | DDx gives agents a bead contract and attempt evidence. Comparison workflows stay in skills. |
-| The document browser adds Truss and an embedded PostgreSQL to the binary, and the Truss Go module is not finished | High | Medium | The index is optional, needs no user install, and is never started by the CLI. Every answer works from memory behind a two-operation Go interface. Packaging is proven first (SD-026 slice 0); the Truss adapter waits for the module (slice 6). |
+| The document browser adds Truss and an embedded PostgreSQL to the binary, and the Truss Go module is not finished | High | Medium | The index is optional, needs no user install, and is never started by the CLI. The browser reads its own copy, synced through a two-operation Go interface that ddx implements first. Packaging is proven first (SD-026 slice 0); the Truss adapter waits for the module (slice 7). |
 | The feature corpus pulls work back into deferred surfaces | High | High | Deferred and demoted specs are not acceptance criteria. Cleanup follows AR-2026-12-03 §5 and does not start from this PRD alone. |
 | Too much structure discourages adoption | Medium | Medium | The active CLI is the whole product. |
 

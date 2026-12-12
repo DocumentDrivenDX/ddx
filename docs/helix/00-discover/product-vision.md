@@ -218,8 +218,8 @@ deliver the artifacts agents produce and consume to build software.
 - **Not a database.** Files in Git. No proprietary backend. One exception is
   allowed: a local index that is derived from the files, can be deleted and
   rebuilt at any time, and is never read by the CLI to decide anything
-  (ADR-030). It is a private PostgreSQL carried in the binary, with nothing for
-  the user to install. It exists to power the read-only document browser
+  (ADR-030). It is a private PostgreSQL carried in the binary and a copy in the
+  browser (PGlite), with nothing for the user to install. It exists to power the read-only document browser
   (FEAT-030).
 - **Not an editor or IDE.** Editing happens wherever the user works.
 - **Not an agent runtime or direct harness adapter.** DDx consumes the Fizeau

@@ -9,7 +9,7 @@ ddx:
     - FEAT-028
     - ADR-006
 ---
-# ADR-030: Truss as the Document Graph Index, Embedded as a Go Module
+# ADR-030: Truss as the Document Graph Index, Synced to a Local-First Browser Copy
 
 **Status:** Proposed, revised 2026-12-12.
 **Date:** 2026-12-12
@@ -18,9 +18,10 @@ ddx:
 
 FEAT-030 needs a graph of governed documents with typed links, requirement
 citations, and links between projects. The owner asked that Truss
-(`DocumentDrivenDX/truss`) power it, and that the user install nothing: no
-Python, no `uv`, no database. The vision says DDx is "not a database", and the
-plain CLI must work with no database.
+(`DocumentDrivenDX/truss`) power it, that the user install nothing (no Python, no
+`uv`, no database), and that the browser sync with Truss and keep a full copy in
+browser storage with PGlite, local-first. The vision says DDx is "not a
+database", and the plain CLI must work with no database.
 
 Truss today (0.0.58, read 2026-12-12):
 
@@ -33,47 +34,46 @@ Truss today (0.0.58, read 2026-12-12):
 - It supplies no PostgreSQL. The local PostgreSQL (`LocalPostgres`) is Python and
   comes from the `pgserver-pg18` wheel.
 - Its ROADMAP lists the graph interface on the Go host as a later step.
+- Its PGlite prototype (`packages/browser`) is marked not distributable and holds
+  no relationships. Change-feed CONTRACT-006 is a draft, partly proposals.
 
 ## Decision
 
 1. **Derived index.** The index holds nothing the files do not. No CLI command
    reads or starts it. Git stays the source of truth. This is the one allowed
-   exception to "not a database" (vision).
-2. **Go owns everything but the Truss copy of the graph.** Go parses, resolves
-   links across projects, keeps one immutable snapshot with the graph in memory
-   and one traversal, serves a separate read-only loopback listener, and guards
-   access (SD-026).
-3. **Truss is a Go module inside the `ddx` binary.** No child process, no
-   interpreter, no install step. DDx depends on one interface with two
-   operations: replace a project's snapshot, and read the neighbours of a node
-   (SD-026 §Store Interface). The in-memory fake and the Truss adapter implement
-   it. Persistence, batching, cleanup after interruption, and PostgreSQL
-   ownership are on the Truss side.
-4. **A private PostgreSQL arrives inside the binary.** The server tree for the
-   build's OS and architecture, a Unix socket in a private directory, no TCP, no
-   external DSN, nothing for the user to do. Signing, Linux compatibility, size,
-   and licence notices are proven first (SD-026 slice 0). Windows has none.
-5. **Truss is optional and visible.** The page header says whether Truss is
-   loading, ready, unavailable (with the reason), or off. Every first-version
-   answer, including closure and requirement citations, works from memory.
-6. **ddx publishes one set snapshot; Truss is a copy.** Readers use Truss only
-   when it holds the set they are reading; otherwise memory. So Truss needs no
-   atomicity across projects, and a slow load blocks nothing.
-7. **ddx deletes nothing on failure.** Any Truss error means "unavailable". The
-   one directory ddx gives Truss is under `$XDG_STATE_HOME/ddx/doc-index/`, never
-   in `ddxroot.Path` (which prefers an in-repo `.ddx/`) or a checkout.
+   exception to "not a database" (vision); it covers the browser copy.
+2. **The page reads its own copy.** PGlite in browser storage holds every loaded
+   project; all questions are queries over it, with the server running or not.
+   The first version is read-only (SD-026 §Local Copy).
+3. **The server's job is sync.** Go parses, resolves links across projects, and
+   publishes each project to a store. The page takes a full copy, then changes
+   after a position, and a full copy again after a gap, reset, or format change.
+4. **One interface, two operations:** replace a project's records, and read
+   changes after a position (SD-026 §Sync). The server needs no neighbour read.
+5. **ddx's own store first, Truss when ready.** An in-memory implementation ships
+   first. The Truss adapter replaces it when Truss meets the needs below; nothing
+   in the page changes.
+6. **Truss is a Go module inside the `ddx` binary,** with a private PostgreSQL:
+   no child process, no TCP, no external DSN, nothing for the user to do.
+   Signing, Linux compatibility, size, and licence notices are proven first
+   (SD-026 slice 0). Windows has none and keeps ddx's own sync.
+7. **A separate loopback listener at a fixed address,** so browser storage has one
+   origin; sign-in by a header token held in memory (SD-026 §Listener).
+8. **ddx deletes nothing on failure.** Any Truss error means "unavailable" and
+   ddx's own store serves. The one directory ddx gives Truss is under
+   `$XDG_STATE_HOME/ddx/doc-index/`, never in `ddxroot.Path` (which prefers an
+   in-repo `.ddx/`) or a checkout.
 
 ## What DDx needs from the Truss module
 
 Requirements on Truss, to be agreed with its maintainers.
 
-1. A Go package that opens on a directory, replaces one project's nodes and edges,
-   returns a node's incoming or outgoing edges, and closes (CONTRACT-016 on the
-   Go host). Edges may cross projects, and projects are replaced in any order.
-2. Neighbour reads that work on the catalog used. CONTRACT-016 limits them to
-   association edges, and 0.0.58 refused every one in the trial.
-3. Speed: a Stemma-sized project (300 nodes, 1,603 edges) replaced within 10 s
-   (today's load is 35 to 40 s) and a neighbour read within 1 ms.
+1. A Go package that opens on a directory, replaces one project's records, returns
+   the changes after a position or says to reset, and closes. Records may refer
+   across projects, and projects are replaced in any order.
+2. A change feed (CONTRACT-006) with an explicit epoch and retention-gap answer.
+3. Speed: a Stemma-sized project (300 nodes, 1,603 edges) replaced within 2 s
+   (the trial load took 35 to 40 s) and changes answered within 0.5 s.
 4. The PostgreSQL lifecycle: atomic unpacking per digest; one owning process per
    cluster, a second refused; the server ends when its owner ends, even if
    killed; a new directory, rebuilt from the next replace, when the PostgreSQL
@@ -83,16 +83,16 @@ Requirements on Truss, to be agreed with its maintainers.
    under a pure-Go runtime. Release targets are cross-built for Linux and Windows
    and built on macOS runners for macOS (`release.yml`).
 6. An exported API and a stable version pin.
+7. Later, if ddx is to drop its own page apply code: a distributable browser
+   client that holds relationships.
 
 ## Why We Chose This
 
-### What Truss adds over an in-memory Go graph
+### What Truss adds
 
-For a few hundred documents, nothing the first version needs: memory answers
-every question in milliseconds. Truss is included because the owner requires it.
-What it can add later is edge history with actor and time, queries as data, and a
-common substrate with the rest of the family. Meanwhile the memory answers check
-its answers.
+For a few hundred documents, ddx's own sync does the job. Truss is included
+because the owner requires it. It adds a durable change feed with positions that
+survive a restart, edge history, and a common substrate with the family.
 
 ### Over a pinned Python child
 
@@ -118,27 +118,30 @@ All deferred. Each adds failure modes the first version does not need.
 
 **Cost**
 
-- The `ddx` binary grows by the PostgreSQL server tree (37 MB unpacked in the
-  Python wheel; compressed size measured in slice 0). Every user pays it.
-- DDx gains Truss and its dependencies. Truss is experimental and tested on Linux
+- The `ddx` binary grows by PGlite (about 5.4 MB gzipped) and, with Truss, by the
+  PostgreSQL server tree (37 MB unpacked in the Python wheel; compressed size
+  measured in slice 0). Every user pays it.
+- The full text of private documents sits unencrypted in the browser profile
+  (SD-026 §Safety).
+- The graph is held in the files, the store, and the browser.
+- DDx gains PGlite and, later, Truss. Truss is experimental and tested on Linux
   and macOS.
-- The graph is held twice, in memory and in PostgreSQL, and each refresh rewrites
-  the Truss copy.
 
-**Good:** one key space across projects; the CLI and the browser's answers do not
-depend on Truss; no user setup.
+**Good:** the browser works with the server stopped; no per-view server calls;
+one key space across projects; the CLI is unchanged; no user setup.
 
-**Drift signals:** a CLI command that reads the index; a second traversal or
-graph model; persistence or recovery code in `docbrowser`; Truss files inside a
-repository; a DDx build step that needs Rust.
+**Drift signals:** a CLI command that reads the index; a graph query in Go; a
+page read that calls the server; a write route on the listener; Truss files
+inside a repository; a DDx build step that needs Rust.
 
 ## Assumptions
 
-- Truss delivers the needs above. Until it does, the browser answers from memory.
+- Truss delivers the needs above. Until it does, ddx's own store syncs the page.
+- PGlite on IndexedDB meets the targets of SD-026 §Size and Speed.
 
 ## Validation
 
 **Result:** partly tested. Truss 0.0.58 through its Python host accepted the real
-nodes and edges, including links across projects, refused every neighbour read,
-and loaded Stemma in 35 to 40 s (SD-026 §Trial). The Go module, embedding, and
-packaging are untested.
+nodes and edges and loaded Stemma in 35 to 40 s (SD-026 §Trial). PGlite 0.6.3
+under Node loaded both projects in 0.12 s (§Size and Speed). The Go module,
+packaging, sync, and PGlite in a browser are untested.

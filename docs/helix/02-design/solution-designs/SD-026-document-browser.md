@@ -11,60 +11,67 @@ ddx:
 ---
 # Solution Design: Document Browser
 
-**Status:** Proposed, revised 2026-12-12. Slices 1 and 2 are ready to build
-(§Build Jobs). Truss enters only at slice 6.
+**Status:** Proposed, revised 2026-12-12. Jobs A and B (§Build Jobs) are ready;
+job C follows them. Truss enters only at slice 7.
 
 ## Scope
 
 Feature scope: FEAT-030 (this record is SD-026-document-browser). A local,
-read-only browser for one person's checkouts, with links between the loaded
-projects. Questions and real examples are in FEAT-030; the Truss decision, what
-DDx needs from Truss, and the rejected options are in ADR-030. The design is one
-Go listener, one Go reader, and one Go interface to the graph store.
+read-only, local-first browser for one person's checkouts, with links between the
+loaded projects. The page keeps a full copy of them in PGlite (PostgreSQL in
+WebAssembly, in browser storage) and reads only that copy. The local `ddx`
+process syncs it. Questions and real examples are in FEAT-030; the Truss
+decision and rejected options are in ADR-030.
 
 ## Requirements Mapping
 
 | Requirement | Designed in | Slice |
 |---|---|---|
-| FR-19 browse, typed links | §Reader, §Listener | 1, 2, 3 |
-| FR-19 links across projects | §Projects and Cross-Project Links | 2, 3 |
-| FR-19 requirement links | §Domain Model | 4 |
-| FR-20 stale, changes, search | §Stale, Changes, Search | 5 |
-| FR-21 index is derived and optional | §Snapshots, §Truss | 3, 6 |
-| FR-22 exposure | §Listener, §Safety | 1 |
+| FR-19 browse, typed links | §Local Copy, §Reader | 1, 2, 3 |
+| FR-19 links across projects | §Projects and Cross-Project Links | 2, 4 |
+| FR-19 requirement links | §Domain Model | 5 |
+| FR-20 stale, changes, search | §Local Copy, §Stale, Changes, Search | 3, 6 |
+| FR-21 derived, offline, fresh or not | §Sync, §Local Copy | 3, 4, 7 |
+| FR-22 exposure | §Listener, §Safety | 1, 3 |
 | FR-23 broken, duplicate, unloaded-project links | §Projects and Cross-Project Links | 2, 3 |
 
 ## Solution Approaches
 
-1. **Go reader and graph in memory, Truss embedded behind one interface
-   (chosen).** Go parses, serves, guards, and holds the graph. Every answer works
-   from memory. Truss, when ready, serves the same neighbour reads.
-2. **Go only.** Fits the corpus size best. Not the whole answer because the owner
-   chose Truss.
+1. **Local-first copy in the page, synced by the Go process (chosen).** Go
+   parses, resolves, and publishes records. The page stores them in PGlite and
+   answers every question from them, with the server running or not.
+2. **Pages that call the server per view.** Rejected by the owner.
 3. **Python child, Python HTTP server, direct SQL, extending `ddx server`.**
    Rejected in ADR-030.
 
 ## System Decomposition
 
 ```
-browser ──HTTP──▶ docbrowser listener (Go, 127.0.0.1, allowlisted mux)
-                      │ reads one immutable set snapshot
-                      ├─ documents, bodies, issues (from docbrowser/scan)
-                      └─ graphstore.Store: Memory  |  Truss adapter ──▶ Truss module (owns PostgreSQL)
+ddx doc browse (Go, 127.0.0.1)                     browser, same origin
+  docbrowser/scan ─▶ graphstore.Store ─▶ POST /api/sync ─▶ apply ─▶ PGlite ◀─ queries ◀─ pages
+                     Memory | Truss adapter          service worker serves the app offline
 ```
 
-- `cli/internal/docbrowser`: listener, sign-in, snapshot, pages' JSON. It does
-  not touch `internal/server`, GraphQL, or the existing routes.
+- `cli/internal/docbrowser`: listener, sign-in, refresh, sync.
 - `cli/internal/docbrowser/scan`: document roots, reading, link resolution.
-- `cli/internal/docbrowser/graphstore`: the graph types, the `Store` interface,
-  `Memory`, the one traversal, and the contract tests. The Truss adapter lives
-  beside them.
-- `cli/cmd/doc_browse.go`: `ddx doc browse [--project name=path ...]`. It
-  overrides the `doc` command's pre-run so it registers with no `ddx server`.
+- `cli/internal/docbrowser/graphstore`: record types, the `Store` interface,
+  `Memory`, contract tests, later the Truss adapter.
+- `cli/cmd/doc_browse.go`: `ddx doc browse [--project name=path ...] [--port n]`.
+  It overrides the `doc` command's pre-run so it registers with no `ddx server`.
 - Frontend: a second Vite entry, `cli/internal/server/frontend/browser/`, without
   SvelteKit (whose inline bootstrap script and GraphQL root layout the CSP and
   listener refuse). It may import `D3Graph`. The editor, `documentWrite`, and
   integrity repair are not used.
+- `cli/internal/server/frontend/src/lib/browse/`: sanitizer, PGlite schema, apply,
+  and **every query**.
+
+**One graph model, one set of queries.** The model is §Domain Model: Go declares
+the record types in `graphstore`, and the page's schema holds the same records.
+Questions (lists, links both ways, closure, citations, search, issues) are SQL in
+`browse/db/queries.ts` and nowhere else. Go keeps no graph queries: it holds scan
+results and the records to sync. Its one graph walk is during a scan, to resolve
+a requirement citation through a document's upstream. `ddx doc` keeps using
+`docgraph`.
 
 ## Reader
 
@@ -169,31 +176,9 @@ approves, and this work does not edit either repository.
 The `hexagonal-architecture` concern, the React guideline, and the voice profile
 that Stemma also names have no `ddx:` header, so nothing can reference them.
 
-## Snapshots
-
-A refresh is manual (a button and `POST /api/refresh`); there is no watcher.
-
-- **One at a time.** A refresh requested while one runs gets 409.
-- **Scan validation.** The scanner notes each project's `HEAD` and every file's
-  size and modification time, and checks them after reading. A difference means
-  the checkout moved: scan once more, then fail.
-- **Publication.** Every project is scanned and every reference resolved into one
-  immutable set snapshot (id; per project the commit, dirty flag, documents,
-  links, issues; and a `graphstore.Memory` over the graph). One pointer swap
-  publishes it. A failed refresh keeps the previous one.
-- **Readers.** A request takes the pointer once and uses that snapshot to the
-  end. Nothing in it is changed or deleted; it is freed when the last reader
-  drops it. Every response states the id and each project's commit.
-- **Truss copy.** After publication, in the background, ddx marks the Truss store
-  as holding no set, waits for reads in progress, calls `ReplaceProject` for each
-  project, then marks it as holding set S. A request uses Truss only when it
-  holds the request's set id; otherwise it uses `Memory`.
-
-`open` only selects a project to view; it scans nothing.
-
 ## Domain Model
 
-One graph, the same in memory and in Truss.
+One model, the same in the store and in the page.
 
 | Node | Id |
 |---|---|
@@ -207,8 +192,9 @@ One graph, the same in memory and in Truss.
 | Defines | Document → Requirement | none |
 | Cites | Document → Requirement | `lines` (up to three short excerpts) |
 
-A project's snapshot is its nodes and the edges that start at them. Headings and
-issues are served from the set snapshot, not stored in the graph.
+A project's records are its nodes, the edges that start at them, its issues, and
+its referenced images. A document node carries path, title, frontmatter, body,
+and stale state, so the page needs nothing else.
 
 Rules:
 
@@ -230,60 +216,121 @@ Measured on the pinned corpora with a throwaway script:
 | HELIX | 66 (+6 unresolved targets) | 45 | 92 | 45 | 10 | 117 | 147 | 32 |
 | Stemma | 190 | 110 | 660 | 110 | 833 | 300 | 1,603 | 0 |
 
-## Store Interface
+## Sync
 
-ddx has one graph representation and one traversal. `Memory` (the fake) and the
-Truss adapter implement the same two operations.
+A refresh is manual (a button, `POST /api/refresh`); there is no watcher.
+
+- **One refresh at a time**; a second gets 409.
+- **Scan validation.** The scanner notes each project's `HEAD` and every file's
+  size and modification time, and checks them after reading. A difference: scan
+  once more, then fail.
+- **Publication.** Every project is scanned and every reference resolved, then
+  every project is replaced in the store under one write lock. A failed scan
+  publishes nothing. Sync reads under the read lock, so one answer is one set.
+- **Request.** `POST /api/sync` with the page's format number and, per project,
+  its position. The answer lists every loaded project with name, commit, dirty
+  flag, scan time, new position, and either the changes after the old position or
+  a full copy marked `reset`.
+- **Full copy** when there is no position (first sync), the position is unknown
+  (a restarted server has a new epoch), the store no longer retains what follows
+  it (a gap), or the format number differs, which also drops the page's database.
+- **Apply.** One PGlite transaction for the whole answer: reset projects are
+  emptied, upserts and deletes applied, projects absent from the answer removed,
+  positions stored. An interrupted apply changes nothing. A Web Lock lets one tab
+  sync at a time.
+- **When.** After sign-in, after Refresh, and every 30 s while the page is
+  visible. No answer means "offline"; the page keeps its copy.
 
 ```go
 package graphstore
 
-type NodeID string
-type Node struct { ID NodeID; Kind string; Props map[string]string }
-type Edge struct { Kind string; From, To NodeID; Props map[string]string }
-type Snapshot struct { Nodes []Node; Edges []Edge } // edges start at these nodes
-
-type Direction int
-const (Out Direction = iota; In)
+type Key struct { Kind, ID string }       // "node", "edge", "issue", "asset"
+type Record struct { Key Key; Value json.RawMessage }
+type Position struct { Epoch string; Seq uint64 }
+type Changes struct { To Position; Reset bool; Upserts []Record; Deletes []Key }
 
 type Store interface {
-    // ReplaceProject makes project's nodes and edges equal to s. Projects may
-    // be replaced in any order; edges may end in another project.
-    ReplaceProject(ctx context.Context, project string, s Snapshot) error
-    // Neighbors returns every edge leaving (Out) or entering (In) id.
-    Neighbors(ctx context.Context, id NodeID, d Direction) ([]Edge, error)
+    // ReplaceProject makes project's records equal to records.
+    ReplaceProject(ctx context.Context, project string, records []Record) error
+    // Changes returns what happened after a position, or a full copy with Reset.
+    Changes(ctx context.Context, project string, after Position) (Changes, error)
 }
 ```
 
-Closure and citation lists are one function over `Neighbors`, bounded at 5,000
-nodes. Persistence, batching, paging, cleanup after an interrupted replace, and
-PostgreSQL ownership are behind the adapter, on the Truss side (ADR-030). The
-adapter's constructor and `Close` are not part of the interface.
+There is no neighbour read: the server asks no graph question. Contract tests:
+from the zero position the answer is a reset equal to the last replace; applying
+any later answers to it yields the latest records; an unchanged replace yields
+nothing; a foreign epoch resets.
 
-The contract tests run the same cases on both: replace and read back; replacing
-a project again removes what it no longer has; any replace order gives the same
-neighbours; after every project of a set is replaced, results equal `Memory`'s.
+**First, ddx's own sync.** `Memory` keeps each project's records, a sequence
+number, and deletions since the process started. Its epoch is random per process.
+**When Truss is ready**, the adapter replaces `Memory`: Truss stores the records
+and its change feed supplies positions, changes, and resets. The endpoint, page
+schema, and queries stay; positions are opaque to the page. ddx's apply code may
+later give way to Truss's browser client. Neither is usable today: Truss marks
+its PGlite prototype "not distributable" and it holds no relationships, and
+change-feed CONTRACT-006 is a draft, partly proposals.
 
-## Truss
+**Truss in `ddx`** (slice 7). It runs in the process as a Go module with a
+private PostgreSQL. `ddx` gives it one directory,
+`$XDG_STATE_HOME/ddx/doc-index/<sha256 of the sorted project paths>/`, never
+inside a checkout and never `ddxroot.Path` (which prefers an in-repo `.ddx/`).
+No command except `ddx doc browse` starts or reads it, and `--no-truss` does
+not either. Any open or replace error drops Truss for the session: `Memory`
+serves, the page gets a full copy and shows the reason, and `ddx` deletes
+nothing. A build or platform without the module, Windows included, says so.
 
-- **Where it runs.** In the `ddx` process, as a Go module carrying a private
-  PostgreSQL 18.6 (ADR-030). No child interpreter and no install.
-- **What ddx gives it.** One directory,
-  `$XDG_STATE_HOME/ddx/doc-index/<sha256 of the sorted project paths>/`, never
-  inside a checkout and never `ddxroot.Path` (which prefers an in-repo `.ddx/`).
-  Everything under it, and the unpacked server, is the Truss side's.
-- **The plain command line.** No command except `ddx doc browse` starts or reads
-  the database, and `ddx doc browse --no-truss` does not either.
-- **Failure.** Any open or replace error means "Truss unavailable: reason"; the
-  browser keeps answering from memory. ddx deletes nothing.
-- **Status.** The page header shows one of: `Truss loading`, `Truss <version>
-  ready (snapshot S)`, `Truss unavailable: <reason>`, `Truss not used
-  (--no-truss)`. A build or platform without the module, Windows included,
-  reports `unavailable: not in this build`.
-- **Times DDx needs.** A refreshed page within 2 s (memory, never waits for
-  Truss). `ReplaceProject` for a Stemma-sized project (300 nodes, 1,603 edges)
-  within 10 s. One `Neighbors` read within 1 ms, so a 200-node closure stays
-  under 200 ms.
+## Local Copy
+
+- **What it holds.** For every loaded project: all documents with frontmatter and
+  body, requirements, links, issues, referenced images, and freshness. It is
+  derived, never edited, and can always be copied again.
+- **Schema.** `project`, `node`, `edge`, `issue`, `asset`, and `meta(format)`.
+  PGlite runs in its multi-tab worker on IndexedDB (`idb://ddx-docs`).
+- **Offline.** A service worker caches the app (never `/api`, never document
+  data), so a reload or new tab works with the server stopped.
+- **Freshness.** The header shows, per project, commit, dirty flag, and scan
+  time, plus one of: `synced <time>`, `offline, copy from <time>`, `not signed
+  in, copy from <time>`, `no copy yet`. Also the sync source: `ddx`, `Truss
+  <version>`, or `Truss unavailable: <reason>`.
+- **Needs the server:** refresh, and slice 6's changes-since-revision, history,
+  and diff, which read Git.
+
+**Edits (later).** The page would need an outbox of edits, each with the content
+hash it was made from. The server would need its own authorized write route that
+applies an edit only if the file still has that hash, reports a conflict
+otherwise, and rescans so the result returns through sync. Files stay
+authoritative.
+
+## Size and Speed
+
+Measured with PGlite 0.6.3 under Node 26 on a 24-core laptop, loading both pinned
+corpora (417 nodes, 1,750 edges). A browser on IndexedDB is not yet measured.
+
+| | HELIX | Stemma |
+|---|---:|---:|
+| Document text | 0.68 MB | 2.15 MB |
+| Full copy as JSON (gzip) | 0.72 MB (0.22) | 2.45 MB (0.72) |
+| Referenced images | 2 files, 0.67 MB | none |
+
+First database start 2.1 s; loading both 0.12 s; reopening 0.2 s; search 40 ms;
+`stemma.prd`'s 183 transitive dependents 4 ms. The database is 10 MB and its
+directory 43 MB. PGlite's WebAssembly and data are 16 MB, 5.4 MB gzipped; `ddx`
+embeds and serves them gzipped, so every binary grows by about that.
+
+Targets, both projects, desktop Chromium:
+
+| Action | Target |
+|---|---|
+| First copy, from sign-in to searchable, including first database start | 10 s |
+| Refresh after a few documents changed, button to page | 3 s |
+| Full copy again into an existing database | 5 s |
+| Reopen an existing copy, server running or not | 2 s |
+| Search, document page, closure | 200 ms |
+| Browser storage used | under 100 MB |
+
+For slice 7 to meet them, Truss must replace a Stemma-sized project within 2 s
+and answer changes within 0.5 s; its trial load took 35 to 40 s.
 
 ## Listener
 
@@ -291,66 +338,87 @@ A separate `http.Server` with its own mux and an allowlist of routes. It shares
 no mux with `ddx server`, so its write, dispatch, GraphQL, MCP, and CSRF routes
 are unreachable.
 
-Routes: `GET /` and static assets (no project data), `POST /session`,
-`GET /api/projects`, `GET /api/set`, `POST /api/refresh`,
-`POST /api/projects/{name}/open`, `GET /api/projects/{name}/{documents,
-documents/{id}, links, requirements/{id}, assets/{path}}`, `GET /api/issues`,
-and, in slice 5, `stale`, `changes`, `search`, `history`, `diff`.
+Routes: `GET /` and static assets including the service worker and PGlite (no
+project data), `POST /session`, `POST /api/sync`, `POST /api/refresh`, and, in
+slice 6, `GET /api/projects/{name}/{changes, history, diff}`. No route serves a
+document, link, search, or image to the page.
 
 The project list is `--project name=path` flags or a user config file; the UI
 cannot open an arbitrary path.
 
-**Sign-in.** The command prints `http://127.0.0.1:<port>/#t=<launch token>`. The
-page removes the fragment and sends the token once, as `Authorization: Bearer`,
-to `POST /session`, which returns a session token. The page keeps it in memory
-only and sends it as the same header on every `/api` request. There is no cookie
-and no browser storage: cookies are shared across loopback ports
-([RFC 6265 §8.5](https://www.rfc-editor.org/rfc/rfc6265#section-8.5)). A reload
-signs out; pressing Enter in the terminal prints a new link.
+**Fixed address.** Browser storage belongs to the origin, so the listener is
+always `http://127.0.0.1:47100` unless `--port` says otherwise. A taken port is
+an error, never a silent change. Another port is another, empty copy, and the old
+one stays until cleared.
+
+**Sign-in.** The command prints `<origin>/#t=<launch token>`. The page removes the
+fragment and sends the token once, as `Authorization: Bearer`, to
+`POST /session`, which returns a session token. The page keeps it in memory only
+and sends it as the same header on every `/api` request. There is no cookie:
+cookies are shared across loopback ports
+([RFC 6265 §8.5](https://www.rfc-editor.org/rfc/rfc6265#section-8.5)). Sign-in
+guards sync and refresh, **not the local copy**: a reload stops syncing until a
+new link (Enter in the terminal prints one) and still shows the copy.
 
 ## Safety
 
+The full text of private documents, from every loaded project, sits in the
+browser profile.
+
 | Threat | Control |
 |---|---|
-| Network reach | Bind `127.0.0.1` only; no flag accepts another address; no tsnet code path |
-| Another site or local service | Exact `Host` including the port; `POST` needs `Origin` equal to the listener; no CORS headers; `Cache-Control: no-store` on API answers; the header token above |
-| Hostile markdown or HTML | `sanitizeDocument()` (DOMPurify; scripts, handlers, `style`, `form`, `input`, `iframe`, `object`, `embed`, `link`, `meta`, `base`, SVG removed; links limited to documents, `#`, and `http(s)` with `noopener noreferrer`; remote images replaced by their alt text) plus CSP `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `nosniff`, `no-referrer`. Frontmatter is escaped text |
-| Reading outside the roots | Resolve the project and each root with `EvalSymlinks`; do not follow symlinked directories; skip and list a file whose resolved path leaves its root; `.git/` and `.ddx/` documents are never read; assets are only png, jpeg, gif, or webp files inside the project that a document references, recorded at scan time, fetched with the header and shown as `blob:` URLs; no library fallback |
-| Git argument injection (slice 5) | A revision is resolved with `git rev-parse --verify --end-of-options <input>^{commit}` to a 40-hex id first; `ddx doc diff` pass-through is not used |
-| Oversize or malformed files | Over 2 MiB: listed, not rendered; parse errors become issues |
+| Network reach | Bind `127.0.0.1` only; no flag changes the address; no tsnet code path |
+| Another site or local service asking the listener | Exact `Host` including the port; `POST` needs `Origin` equal to the listener; no CORS headers; `Cache-Control: no-store` on API answers; the header token |
+| Another site reading the copy | Browser same-origin rule: scheme, address, and port |
+| Hostile markdown or HTML, now in an origin that holds everything | `sanitizeDocument()` (DOMPurify; scripts, handlers, `style`, `form`, `input`, `iframe`, `object`, `embed`, `link`, `meta`, `base`, SVG removed; links limited to documents, `#`, and `http(s)` with `noopener noreferrer`; remote images replaced by their alt text) plus CSP `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; manifest-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `nosniff`, `no-referrer`. Frontmatter is escaped text |
+| Reading outside the roots | Resolve the project and each root with `EvalSymlinks`; do not follow symlinked directories; skip and list a file whose resolved path leaves its root; `.git/` and `.ddx/` documents are never read; images are only png, jpeg, gif, or webp files inside the project that a document references; no library fallback |
+| Git argument injection (slice 6) | A revision is resolved with `git rev-parse --verify --end-of-options <input>^{commit}` to a 40-hex id first; `ddx doc diff` pass-through is not used |
+| Oversize or malformed files | Over 2 MiB: listed, text not copied; parse errors become issues |
 | Executable documents | `ddx.execution` is shown as text and never run |
 
-Residual: a process of the same user can read the files anyway.
+- **Clearing.** "Clear local copy" deletes the database and the cached app and
+  unregisters the service worker, server running or not. The browser's site data
+  settings for the address do the same. Neither securely erases the disk.
+- **Removed project.** The next sync removes its copy. Until then, or until
+  cleared, it stays readable. Starting with a shorter project list removes the
+  others' copies.
+- **Residual.** Anyone with this browser profile can read the copy without
+  signing in, as can browser extensions with access to the address. A different
+  program later serving this port is the same origin and can read it if the
+  browser visits it. Encrypting with a key from the server would close both and
+  end offline reading (Open Choices).
 
 ## Stale, Changes, Search
 
-- **Stale**: stamped and matching, stamped and behind, unstamped. `ddx doc stale`
-  calls unstamped documents stale (185 of Stemma's 190); the browser does not.
-  An upstream in another project is "not checked".
-- **Changes**: the user picks a revision for one project. That revision's tree is
-  parsed (its declared roots, else the current ones) and compared by document id
-  with the scanned working tree, so uncommitted, deleted, and moved documents
-  are included. Other projects are compared with nothing: their baseline is
-  their scanned state. Unchanged dependents, in any loaded project, are listed.
-- **History and diff**: one document in its own project, resolved commit ids
-  only.
-- **Search**: case-insensitive substring over every loaded project; each result
-  names its project, document, and heading.
+- **Stale**: stamped and matching, stamped and behind, unstamped, computed at
+  scan and copied. `ddx doc stale` calls unstamped documents stale (185 of
+  Stemma's 190); the browser does not. An upstream in another project is "not
+  checked".
+- **Changes** (server): the user picks a revision for one project. That revision's
+  tree is parsed (its declared roots, else the current ones) and compared by
+  document id with the scanned working tree, so uncommitted, deleted, and moved
+  documents are included. Other projects are taken as scanned. The page lists the
+  unchanged dependents from its copy.
+- **History and diff** (server): one document in its own project, resolved commit
+  ids only.
+- **Search** (page): case-insensitive substring over every copied project; each
+  result names its project, document, and heading.
 
 ## Slices
 
 Ordered, except that 0, 1, and 2 can run at once. Each ends with its TP-022
-tests green. No tracker items yet. Only slice 6 needs Truss.
+tests green. No tracker items yet. Only slice 7 needs Truss.
 
 | Slice | Content | Tests |
 |---|---|---|
 | 0 | Packaging proof. Nothing that carries PostgreSQL starts before it passes | report |
-| 1 | Listener, sign-in, safe rendering (§Build Jobs A) | T-SEC-ROUTES, T-SEC-EDGE, T-SAN |
-| 2 | Roots, references, unresolved report (§Build Jobs B) | T-ROOTS, T-SCAN, T-XPROJ, T-CLI |
-| 3 | `ddx doc browse`: `graphstore` with `Memory`, set snapshot and refresh over `scan`, links, dependents, issues and Truss status on the pages; `ddx doc deps` and `dependents` list typed links | T-STORE, T-SNAP, T-SET, T-UI-1, T-UI-2 |
-| 4 | Requirement definitions and citations, requirement pages, closure | T-SCAN, T-UI-1 |
-| 5 | Stale, changes, history, diff, search | T-GIT, T-SEARCH |
-| 6 | Truss adapter; needs slice 0 and the Truss module (ADR-030) | T-STORE, T-TRUSS-REAL |
+| 1 | Listener, sign-in, safe rendering (job A) | T-SEC-ROUTES, T-SEC-EDGE, T-SAN |
+| 2 | Roots, references, unresolved report (job B) | T-ROOTS, T-SCAN, T-XPROJ, T-CLI |
+| 3 | First full copy of one project into PGlite; search and links from it; offline; clear (job C) | T-STORE, T-SYNC, T-COPY, T-SEARCH, T-UI-1, T-UI-2 |
+| 4 | All projects: cross-project links, changes after a position, resets, removed projects, several tabs | T-STORE, T-SYNC, T-SET |
+| 5 | Requirement definitions and citations, closure; `ddx doc deps` and `dependents` list typed links | T-SCAN, T-COPY |
+| 6 | Stale, changes, history, diff | T-GIT, T-COPY |
+| 7 | Truss as the store; needs slice 0 and the Truss module (ADR-030) | T-STORE, T-TRUSS-REAL |
 
 ### Slice 0: Packaging proof
 
@@ -363,60 +431,48 @@ no Truss. It is built by the release matrix and answers, in a short report:
 2. Linux: does it run on the oldest supported distribution (proposed: Ubuntu
    22.04) and a current one; what happens on musl and on a `noexec` directory?
 3. How many compressed bytes does the tree add to a release binary?
-4. Which licence notices must ship (PostgreSQL and every bundled library)?
+4. Which licence notices must ship (PostgreSQL, PGlite, and every bundled
+   library)?
 5. Does first start work with no network?
 
-A failed check goes to the owner before slice 6.
+A failed check goes to the owner before slice 7.
 
 ## Build Jobs
 
-A and B share no file. Both: Go tests beside the code, `cd cli && go test
-./internal/docbrowser/... ./internal/docgraph/... ./cmd/...` green, `lefthook run
-pre-commit` passes. Neither touches `cli/internal/server/*.go`, GraphQL, the
-existing frontend routes or `app.html`, `go.mod`, the HELIX or Stemma
-repositories, or `.ddx/beads.jsonl`.
+A and B share no file and can start now. C starts when both are merged. Each: Go
+tests beside the code, `cd cli && go test ./internal/docbrowser/...
+./internal/docgraph/... ./cmd/...` green, `lefthook run pre-commit` passes. None
+touches `cli/internal/server/*.go`, GraphQL, the existing frontend routes or
+`app.html`, `go.mod`, the HELIX or Stemma repositories, or `.ddx/beads.jsonl`.
 
 ### A: Listener, sign-in, safe rendering
 
 Files (new unless said):
 
-- `cli/internal/docbrowser/source.go`: the data the listener serves. Job A tests
-  use a map-backed one; slice 3 implements it over `scan`.
-
-  ```go
-  type Project struct { Name, Commit string; Dirty bool }
-  type DocRef struct { ID, Title, Path string }
-  type Doc struct { DocRef; Frontmatter, Body string }
-  type Source interface {
-      Projects() []Project
-      Documents(project string) ([]DocRef, bool)
-      Document(project, id string) (Doc, bool)
-      Asset(project, path string) ([]byte, bool)
-  }
-  ```
 - `cli/internal/docbrowser/{server.go,auth.go,web.go}` and `web/dist/.gitkeep`.
 - `cli/internal/server/frontend/browser/{index.html,main.ts,vite.config.ts}`:
-  plain TypeScript; project list, document list, one rendered document.
+  plain TypeScript; signs in and renders a sanitized markdown sample.
 - `cli/internal/server/frontend/src/lib/browse/{sanitize.ts,sanitize.test.ts}`.
 - Edit: `package.json` (a `build:browser` script into
-  `cli/internal/docbrowser/web/dist`), `cli/Makefile` (`frontend-build` runs it),
-  `.gitignore` as needed.
+  `cli/internal/docbrowser/web/dist`, gzipping files over 100 KB),
+  `cli/Makefile` (`frontend-build` runs it), `.gitignore` as needed.
 
-Behaviour: §Listener and §Safety for the routes `/`, static assets, `/session`,
-`/api/projects`, `documents`, `documents/{id}`, `assets/{path}`. The package
-exposes a constructor taking a `Source`, listens on `127.0.0.1:0`, and returns
-launch links. No CLI command (slice 3).
+Behaviour: §Listener and §Safety for `/`, static assets (a `.gz` file is served
+with `Content-Encoding: gzip`), and `/session`, at the fixed address. The package
+exposes a constructor with a port option, a way to add `/api` handlers that are
+reachable only with a session token, the right `Host`, and, for `POST`, the right
+`Origin`, and a way to mint launch links. No CLI command and no project data.
 
 Acceptance:
 
 1. `TestSecRoutes`: `PUT /api/documents/x`, `PUT /api/docs/x`,
    `POST /api/exec/run/x`, `POST /api/agent/run`, `/graphql`, `/mcp` are 404.
-2. `TestSecEdge`: loopback bind; wrong `Host` or port refused; `POST` without
-   the right `Origin` refused; `/api` without the header is 401; the launch token
-   works once; no response sets a cookie or a CORS header; CSP and `nosniff`
-   present.
-3. `TestSecAssets`: only what `Source.Asset` returns is served; `..` and absolute
-   paths are 404.
+2. `TestSecEdge`, with a test handler added under `/api`: loopback bind on the
+   configured port; a taken port is an error; wrong `Host` or port refused; `POST`
+   without the right `Origin` refused; no header token is 401; the launch token
+   works once; no response sets a cookie or a CORS header; the CSP of §Safety and
+   `nosniff` present.
+3. `TestStatic`: no path escapes `web/dist`; a gzipped file has the header.
 4. `sanitize.test.ts`: the T-SAN payloads are inert and ordinary markdown
    survives.
 5. `bun run build:browser` output contains no inline script.
@@ -441,13 +497,14 @@ Files (new unless said):
   `(external)` in `deps`.
 
 Behaviour: `scan.Load(ctx, []scan.Config{Name, Path})` applies §Document roots,
-§Reader, §Resolution, scan validation (§Snapshots), and the confinement row of
-§Safety. It returns, per project, name, commit, dirty flag, documents (id, key
-with duplicate suffix, path, title, frontmatter, body, links with origin, kind,
-target and state), recorded assets, and issues; and the unresolved list with
-suggestions. `ddx doc unresolved --project [name=]path ...` (default: the current
-project) prints one line per unresolved reference: document, reference, reason,
-and any "did you mean `p:id` (title)?". It exits 0.
+§Reader, §Resolution, scan validation (§Sync), and the confinement row of
+§Safety. It returns, per project, name, commit, dirty flag, scan time, documents
+(id, key with duplicate suffix, path, title, frontmatter, body, links with
+origin, kind, target project, key, and state), referenced images with their
+bytes, and issues; and the unresolved list with suggestions.
+`ddx doc unresolved --project [name=]path ...` (default: the current project)
+prints one line per unresolved reference: document, reference, reason, and any
+"did you mean `p:id` (title)?". It exits 0.
 
 Acceptance:
 
@@ -459,8 +516,7 @@ Acceptance:
    missing id listed; symlinks, `.git/`, `.ddx/`, oversize, and malformed files
    per §Safety; a file changed during the scan causes one rescan, then an error.
 4. `TestXProj`: resolved, not loaded, not found, ambiguous, own-project
-   qualified, a bare id defined only elsewhere (unresolved, with suggestion),
-   cross-project dependents.
+   qualified, a bare id defined only elsewhere (unresolved, with suggestion).
 5. `TestDocUnresolved`: the command's output on the fixture pair.
 6. `TestDocDepsExternal`: `ddx doc deps` prints `(external)`; `ddx doc stale`
    does not list the document for that reference.
@@ -471,31 +527,69 @@ Acceptance:
 Also must not touch: any file job A lists, `cli/internal/docbrowser/*.go`, the
 frontend.
 
+### C: First full copy of one project
+
+Needs A and B. Files (new unless said):
+
+- `cli/internal/docbrowser/graphstore/{store.go,memory.go,store_test.go}`.
+- `cli/internal/docbrowser/{records.go,sync.go}`: `scan` result to records;
+  `POST /api/sync` and `POST /api/refresh`.
+- `cli/cmd/doc_browse.go`; edit `doc.go` only to add it.
+- `frontend/src/lib/browse/db/{schema.ts,apply.ts,queries.ts}` and their tests
+  (Vitest, PGlite in Node).
+- `frontend/browser/{worker.ts,sw.ts,playwright.config.ts}`, a Playwright spec
+  `frontend/e2e/doc-browser.spec.ts`; edit `browser/main.ts`, `package.json`
+  (exact `@electric-sql/pglite` version) and `bun.lock`.
+
+Behaviour: `ddx doc browse --project name=path` takes exactly one project, scans,
+and prints a sign-in link; Enter prints another. The page copies it (§Sync; this
+job answers any position other than the current one with a full copy), then lists
+documents, opens one with frontmatter, images, links both ways, and issues, and
+searches, all from PGlite. A link to another project reads "project `x` is not
+loaded". §Local Copy (offline, freshness) and clearing (§Safety) apply.
+
+Acceptance:
+
+1. `TestStore`: the contract cases of §Sync that apply to a full copy.
+2. `TestSync`: sync and refresh need the token; a reset equals the scan; a
+   current position returns no records; a failed rescan keeps the old records.
+3. `apply.test.ts`, `queries.test.ts`: apply replaces a project atomically and a
+   failing apply leaves the old copy; links both ways and search equal an
+   independent text scan of the fixture.
+4. `doc-browser.spec.ts`: first copy; a hostile document is inert; no request is
+   made while opening documents and searching; with the server stopped, a reload
+   still reads and searches and says offline; "Clear local copy" leaves no
+   database, cache, or service worker.
+5. Report first-copy, reopen, refresh, and search times in Chromium on HELIX and
+   on Stemma against §Size and Speed.
+
+Also must not touch: `docbrowser/scan`, `docgraph`, `server.go` and `auth.go`
+except to fix a defect, the sanitizer's rules.
+
 ## Trial
 
-The data model was tried through Truss 0.0.58's Python host on the pinned
-corpora. It accepted all nodes and edges, including edges across projects, and
-refused every neighbour read. Loading Stemma took 35 to 40 seconds. The Truss
-team has both. It did not test the Go module or packaging.
+A data model was tried through Truss 0.0.58's Python host on the pinned corpora.
+It accepted all nodes and edges, including edges across projects, and refused
+every neighbour read. Loading Stemma took 35 to 40 seconds. The Truss team has
+both. The design no longer needs neighbour reads; slice 7 needs the change feed
+and the times in §Size and Speed. The Go module, embedding, and packaging are
+untested.
 
-Slices 0 to 5 depend on neither answer. Slice 6 needs neighbour reads that work
-and the times in §Truss. Truss CONTRACT-016 limits neighbourhood reads to
-association edges, so the catalog is chosen with Truss, inside the adapter.
-
-Expected answers for T-TRUSS-REAL and any rerun: Stemma 300 nodes, 1,603 edges;
-`stemma.prd` has 79 direct and 183 transitive dependents; `SD-009` has an
-upstream closure of 45; `FR-61` is cited by 21 documents; HELIX has 117 nodes,
-147 edges, 8 missing dependencies, and `helix.prd` has 33 direct and 42
-transitive dependents.
+Expected counts for any rerun: Stemma 300 nodes, 1,603 edges; `stemma.prd` has
+79 direct and 183 transitive dependents; `SD-009` has an upstream closure of 45;
+`FR-61` is cited by 21 documents; HELIX has 117 nodes, 147 edges, 8 missing
+dependencies, and `helix.prd` has 33 direct and 42 transitive dependents.
 
 ## Risks
 
 | Risk | Mitigation |
 |---|---|
-| Truss does not arrive, needs cgo, or misses the times | Every answer works from memory; slice 6 waits |
+| Truss change feed or browser client does not arrive, needs cgo, or misses the times | ddx's own sync behind the same interface; slice 7 waits |
 | The embedded server fails signing, compatibility, size, or licences | Slice 0, before anything depends on it |
+| PGlite on IndexedDB is much slower than measured in Node | Job C reports browser times |
+| The browser evicts the copy | Ask for persistent storage and show the answer; copy again |
+| Private text left in the browser | §Safety: clear, removal on sync, stated residual |
 | Real documents have no cross-project references | Fixture pair; unresolved report; candidate list for the owner |
-| Project names differ between computers | Default from the repository name; the page shows the name it used |
 
 ## Traceability
 
@@ -505,7 +599,10 @@ decision record is ADR-030.
 ## Open Choices for the Owner
 
 1. **Candidate references.** Approve any of the five in §Candidate references.
-2. **cgo.** Recommended: require a build without cgo from Truss (ADR-030); if it
+2. **Unencrypted copy.** Recommended: accept the residual in §Safety, which
+   offline reading requires.
+3. **cgo.** Recommended: require a build without cgo from Truss (ADR-030); if it
    cannot, ship the browser in a separate build.
-3. **Size.** If slice 0 finds more than 20 MB compressed, choose between paying
-   it and a digest-checked download on first use.
+4. **Size.** PGlite adds about 5.4 MB. If slice 0 finds the server tree over
+   20 MB compressed, choose between paying it and a digest-checked download on
+   first use.

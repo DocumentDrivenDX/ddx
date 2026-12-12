@@ -24,14 +24,14 @@ decision: [ADR-030](../../02-design/adr/ADR-030-truss-document-graph-index.md).
 
 ## Overview
 
-A local, read-only browser for the governed documents of a few checkouts, for
-one person, with links between the checkouts. It answers what a document depends on,
-what depends on it, what
-cites a requirement, what is stale, what changed, and where a phrase appears. It
-targets projects whose documents carry a `ddx:` header, such as HELIX and Stemma
-projects. Git is the source of truth. Truss, embedded in the `ddx` binary with its own
-private PostgreSQL, holds a copy of the graph; the user installs nothing. Every
-answer also works from memory, and the browser says when it runs without Truss.
+A local, read-only, local-first browser for the governed documents of a few
+checkouts, for one person, with links between the checkouts. It answers what a
+document depends on, what depends on it, what cites a requirement, what is stale,
+what changed, and where a phrase appears. It targets projects whose documents
+carry a `ddx:` header, such as HELIX and Stemma projects. Git is the source of
+truth. The page keeps a full copy of the projects in PGlite, in browser storage,
+and reads from it, also when the server is stopped. The local `ddx` process syncs
+that copy, from Truss once Truss can; the user installs nothing.
 
 ## Ideal Future State
 
@@ -126,29 +126,32 @@ to the document that defines it.
    shown as issues, never dropped or guessed. A reference to a project that is
    not loaded is shown as "project `x` is not loaded"; to a loaded project that
    lacks the id, as "not found in `x`".
-9. **Refresh and snapshot (FR-21).** The index must be derived from the checkout.
-   A manual refresh must produce one complete snapshot; every response states
-   its snapshot id and commit; no response mixes two snapshots. A failed refresh
-   must keep the previous snapshot.
-10. **Truss status (FR-21).** The page must always show whether Truss is ready,
-    loading, unavailable (with the reason), or off, and every answer
-    must still work when it is not ready. The user installs nothing: the
-    database is private to DDx, on a Unix socket. No CLI command may start or
-    read the index; `ddx doc` output must be the same with or without it. DDx
-    must not delete index files and must not keep them in a repository.
-11. **Exposure (FR-22).** The listener must bind loopback only, have no Tailscale
-    path, serve only an allowlist of read routes, require a one-use launch token
-    exchanged for a token held in page memory and sent as a header (no cookie),
-    check `Host` and `Origin`, treat every document as
-    untrusted (sanitized, CSP, no remote loads), and read only inside the opened
-    project's roots (and images its documents reference inside the project) after
-    resolving symlinks.
+9. **Local copy and sync (FR-21).** The page must keep a full copy of every
+   loaded project in browser storage and answer browsing, links, citations,
+   stale, and search from it, including with the server stopped. The server
+   sends a full copy first, then changes, and a full copy again after a gap, a
+   reset, or a format change. A sync must never leave the copy partly updated.
+   A project no longer listed is removed from the copy. Changes since a
+   revision, history, diff, and refresh need the server.
+10. **Freshness and source (FR-21).** The page must always show, per project, the
+    commit, whether it was uncommitted, and when it was scanned; whether the
+    copy is synced, offline, or not signed in; and whether Truss is serving or
+    why not. The user installs nothing. No CLI command may start or read the
+    index; `ddx doc` output must be the same with or without it. DDx must not
+    keep index files in a repository.
+11. **Exposure (FR-22).** The listener must bind loopback only at a fixed address,
+    have no Tailscale path, serve only an allowlist of routes, require a one-use
+    launch token exchanged for a token held in page memory and sent as a header
+    (no cookie), check `Host` and `Origin`, treat every document as untrusted
+    (sanitized, CSP, no remote loads), and read only inside the project's roots
+    (and images its documents reference inside the project) after resolving
+    symlinks. A person must be able to clear the local copy, and the product
+    must say that it is readable from the browser profile without signing in.
 
-Non-functional: a refresh of Stemma-sized corpora (about 200 documents, 2 MB)
-shows in the page within 2 seconds and never waits for Truss; the Truss copy of
-such a project is replaced within 10 seconds, in the background; a page in under
-200 ms. Truss needs Linux or macOS; Windows runs
-without it.
+Non-functional, for HELIX and Stemma together (about 260 documents, 3 MB): first
+copy searchable within 10 seconds; a refresh in the page within 3 seconds; an
+existing copy open within 2 seconds; a page or search within 200 ms. The Truss
+store needs Linux or macOS; Windows uses ddx's own sync.
 
 ## User Stories
 
@@ -185,7 +188,10 @@ as inert text; no write route exists; a symlink out of the root is not read.
 - A document over 2 MiB is listed and not rendered.
 - Uncommitted edits are shown, flagged as uncommitted.
 - Truss cannot start or load (another process owns the database, incompatible
-  version, running as root): reported as unavailable; files are left alone.
+  version, running as root): reported as unavailable; ddx syncs without it and
+  files are left alone.
+- The port is taken: `ddx doc browse` stops and says so.
+- The browser evicts or lacks storage: the page says so and copies again.
 - A project fails to scan, or changes twice while being scanned: the refresh
   fails and the previous snapshot stays.
 - A project declares no document root: it does not load, and the message names
@@ -196,24 +202,25 @@ as inert text; no write route exists; a symlink out of the root is not read.
 ## Success Metrics
 
 Learning indicators: a maintainer answers Q1 to Q7 on Stemma and HELIX from the browser;
-the Truss answers and the memory answers agree.
+a copy synced from Truss equals one synced from ddx.
 
 ## Constraints and Assumptions
 
 - Git is authoritative; the index holds nothing the files do not.
 - Truss is experimental and supports PostgreSQL 18.6. Its graph interface runs
-  in its Python host today; the owner requires a Go module with no user install,
-  and DDx answers from memory until it exists (ADR-030). The owner decided that
+  in its Python host today, its PGlite prototype is not distributable, and its
+  change feed is partly proposed; DDx syncs with its own store until the Truss
+  Go module meets ADR-030. The owner requires no user install. The owner decided that
   links between projects are in the first version.
 
 ## Dependencies
 
 FEAT-007 (parser, stale rule), FEAT-012 (history), the Truss Go module
-(optional at run time; ADR-030).
+(optional at run time; ADR-030), PGlite.
 
 ## Out of Scope
 
-Editing, stamping, or any write; beads, runs, workers, and node pages; live
+Editing, stamping, or any write to a project (edits that sync back come later); beads, runs, workers, and node pages; live
 updating; qualified body links and requirement citations across projects;
 external PostgreSQL; remote or multi-user access;
 per-commit history backfill; ranked or semantic search; user-written graph
