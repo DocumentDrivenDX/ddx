@@ -1,0 +1,249 @@
+package scan
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
+	internalgit "github.com/DocumentDrivenDX/ddx/internal/git"
+	"github.com/stretchr/testify/require"
+)
+
+func TestRoots(t *testing.T) {
+	// A Git hook can export the calling repository's paths even when the
+	// requested scan is for an unrelated directory.
+	outer := testCorpora(t)[0].Path
+	t.Setenv("GIT_DIR", filepath.Join(outer, ".git"))
+	t.Setenv("GIT_WORK_TREE", outer)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(outer, ".git", "index"))
+
+	for _, tc := range []struct {
+		name  string
+		helix string
+		graph string
+		want  []string
+	}{
+		{name: "graphs", graph: "roots: [one]\n", want: []string{"one"}},
+		{name: "flows", helix: "flows: [{root: two/}]\n", want: []string{"two"}},
+		{name: "legacy", helix: "methodologies: [{root: two}]\n", want: []string{"two"}},
+		{name: "union", graph: "roots: [one, two]\n", helix: "flows: [{root: two}]\n", want: []string{"one", "two"}},
+		{name: "neither"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, root := range []string{"one", "two"} {
+				writeFixture(t, dir, root+"/file.md", "---\nddx: {id: "+root+"}\n---\n")
+			}
+			if tc.helix != "" {
+				writeFixture(t, dir, helixConfig, tc.helix)
+			}
+			if tc.graph != "" {
+				writeFixture(t, dir, ddxroot.JoinRelative("graphs", "docs.yml"), tc.graph)
+			}
+			set, err := Load(t.Context(), []Config{{Name: "a", Path: dir}})
+			if tc.want == nil {
+				require.ErrorContains(t, err, ".helix.yml")
+				require.ErrorContains(t, err, ".ddx/graphs/*.yml")
+				return
+			}
+			require.NoError(t, err)
+			var ids []string
+			for _, doc := range set.Projects[0].Documents {
+				ids = append(ids, doc.ID)
+			}
+			require.Equal(t, tc.want, ids)
+			require.Empty(t, set.Projects[0].Commit)
+			require.False(t, set.Projects[0].Dirty)
+		})
+	}
+
+	t.Run("outside", func(t *testing.T) {
+		base := t.TempDir()
+		dir := filepath.Join(base, "repo")
+		writeFixture(t, base, "outside/file.md", "---\nddx: {id: outside}\n---\n")
+		writeFixture(t, dir, helixConfig, "flows: [{root: '../outside'}]\n")
+		set, err := Load(t.Context(), []Config{{Name: "a", Path: dir}})
+		require.NoError(t, err)
+		require.Empty(t, set.Projects[0].Documents)
+		require.Equal(t, "outside_project", set.Projects[0].Issues[0].Kind)
+	})
+
+	dir := t.TempDir()
+	_, err := Load(t.Context(), []Config{{Name: "node", Path: dir}})
+	require.ErrorContains(t, err, "invalid project name")
+	_, err = Load(t.Context(), []Config{{Name: "a", Path: dir}, {Name: "a", Path: dir}})
+	require.ErrorContains(t, err, "duplicate project name")
+}
+
+func TestScan(t *testing.T) {
+	configs := testCorpora(t)
+	a := configs[0].Path
+	writeFixture(t, a, "docs/large.md", "---\nddx: {id: large, depends_on: [a.prd]}\n---\n# Large\n"+strings.Repeat("a", maxCopyBytes))
+	writeFixture(t, a, "docs/self.md", "---\nddx: {id: self, depends_on: [self, 'a:self']}\n---\n[[self]]\n")
+	writeFixture(t, a, "docs/images.md", "---\nddx: {id: images, depends_on: [sd-1]}\n---\n![outside](img/outside.png) ![outside](../../outside.png) ![external](https://example.com/image.png)\n")
+	writeFixture(t, a, "docs/.changes/private.md", "---\nddx: {id: hidden}\n---\n")
+	writeFixture(t, a, "docs/worktrees/private.md", "---\nddx: {id: scratch}\n---\n")
+	writeFixture(t, a, ddxroot.JoinRelative("private.md"), "---\nddx: {id: private}\n---\n")
+	outside := t.TempDir()
+	writeFixture(t, outside, "outside.png", "outside")
+	linkFixture(t, filepath.Join(a, "notes", "out.md"), filepath.Join(a, "docs", "outside.md"))
+	linkFixture(t, filepath.Join(a, "notes"), filepath.Join(a, "docs", "aliases"))
+	linkFixture(t, filepath.Join(a, ddxroot.JoinRelative("private.md")), filepath.Join(a, "docs", "private.md"))
+	linkFixture(t, filepath.Join(outside, "outside.png"), filepath.Join(a, "docs", "img", "outside.png"))
+
+	set, err := Load(t.Context(), []Config{configs[1], configs[0]})
+	require.NoError(t, err)
+	require.Len(t, set.Projects, 2)
+	projectA, projectB := set.Projects[0], set.Projects[1]
+	require.Equal(t, "a", projectA.Name)
+	require.Equal(t, "b", projectB.Name)
+	require.Len(t, projectA.Commit, 40)
+	require.True(t, projectA.Dirty)
+	require.False(t, projectB.Dirty)
+
+	byPath := func(project Project) map[string]Document {
+		docs := make(map[string]Document)
+		for _, doc := range project.Documents {
+			docs[doc.Path] = doc
+		}
+		return docs
+	}
+	docs := byPath(projectA)
+	require.Len(t, docs, 6)
+	require.Empty(t, docs["docs/self.md"].Links)
+	require.True(t, docs["docs/large.md"].Oversize)
+	require.Empty(t, docs["docs/large.md"].Body)
+	require.Empty(t, docs["docs/large.md"].Frontmatter)
+	require.Equal(t, "resolved", docs["docs/large.md"].Links[0].State)
+	require.Len(t, projectA.Images, 1)
+	require.Equal(t, "docs/img/p.png", projectA.Images[0].Path)
+
+	var kinds []string
+	for _, issue := range projectA.Issues {
+		kinds = append(kinds, issue.Kind)
+	}
+	require.ElementsMatch(t, []string{"parse_error", "outside_root", "outside_root", "oversize"}, kinds)
+
+	registry := byPath(projectB)
+	require.Len(t, registry, 4)
+	require.Equal(t, `["b","DUP"]`, registry["docs/dup1.md"].Key)
+	require.Regexp(t, `^\["b","DUP~[0-9a-f]{8}"\]$`, registry["docs/dup2.md"].Key)
+	require.Len(t, projectB.Issues, 1)
+	require.Equal(t, "duplicate_id", projectB.Issues[0].Kind)
+	require.Contains(t, docs["docs/broken.md"].Links, Link{
+		Origin: "depends_on", Raw: "b:DUP", Project: "b", ID: "DUP", Key: registry["docs/dup1.md"].Key, State: "ambiguous",
+	})
+	require.Contains(t, docs["docs/broken.md"].Links, Link{
+		Origin: "depends_on", Raw: "a:a.prd", Project: "a", ID: "a.prd", Key: `["a","a.prd"]`, State: "resolved",
+	})
+	feature := docs["docs/feat.md"]
+	require.Len(t, feature.Links, 7)
+	require.Contains(t, feature.Links, Link{
+		Origin: "inputs", Raw: "refs:b:FEAT-1", Project: "b", ID: "FEAT-1", Key: `["b","FEAT-1"]`, State: "resolved",
+	})
+	require.Contains(t, feature.Links, Link{
+		Origin: "inputs", Raw: "node:a.prd", Project: "a", ID: "a.prd", Key: `["a","a.prd"]`, State: "resolved",
+	})
+	require.Contains(t, feature.Links, Link{
+		Origin: "links", Kind: "informed_by", Raw: "b:SD-1", Project: "b", ID: "SD-1", Key: `["b","SD-1"]`, State: "resolved",
+	})
+
+	require.Equal(t, []Unresolved{
+		{Project: "a", Path: "docs/broken.md", DocID: "BROKEN", Reference: "FEAT-9", Reason: "not found"},
+		{Project: "a", Path: "docs/broken.md", DocID: "BROKEN", Reference: "SD-1", Reason: "not found", Suggestions: []Suggestion{{Ref: "b:SD-1", Title: "B Design"}}},
+		{Project: "a", Path: "docs/broken.md", DocID: "BROKEN", Reference: "b:DUP", Reason: `defined more than once in "b"`},
+		{Project: "a", Path: "docs/broken.md", DocID: "BROKEN", Reference: "b:NOPE", Reason: `not found in "b"`},
+		{Project: "a", Path: "docs/broken.md", DocID: "BROKEN", Reference: "c:X", Reason: `project "c" is not loaded`},
+		{Project: "a", Path: "docs/feat.md", DocID: "FEAT-1", Reference: "No Such Page", Reason: "not found"},
+		{Project: "a", Path: "docs/images.md", DocID: "images", Reference: "sd-1", Reason: "not found", Suggestions: []Suggestion{{Ref: "b:SD-1", Title: "B Design"}}},
+	}, set.Unresolved)
+}
+
+func TestScanRecheck(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*testing.T, string)
+	}{
+		{"added document", func(t *testing.T, dir string) {
+			writeFixture(t, dir, "docs/new.md", "---\nddx: {id: added}\n---\n")
+		}},
+		{"removed document", func(t *testing.T, dir string) {
+			require.NoError(t, os.Remove(filepath.Join(dir, "docs", "prd.md")))
+		}},
+		{"edited document", func(t *testing.T, dir string) {
+			writeFixture(t, dir, "docs/prd.md", "---\nddx: {id: a.prd}\n---\n# Changed\n")
+		}},
+		{"changed config", func(t *testing.T, dir string) {
+			writeFixture(t, dir, helixConfig, "flows: [{root: docs}] # changed\n")
+		}},
+		{"changed image", func(t *testing.T, dir string) {
+			writeFixture(t, dir, "docs/img/p.png", "changed image bytes")
+		}},
+		{"removed image", func(t *testing.T, dir string) {
+			require.NoError(t, os.Remove(filepath.Join(dir, "docs", "img", "p.png")))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configs := testCorpora(t)
+			writeFixture(t, configs[0].Path, "docs/dirty.txt", "keep git dirty in both passes")
+			var calls int
+			set, err := load(t.Context(), configs, func() {
+				calls++
+				if calls == 1 {
+					tc.change(t, configs[0].Path)
+				}
+			})
+			require.NoError(t, err)
+			require.NotNil(t, set)
+			require.Equal(t, 2, calls)
+		})
+	}
+
+	configs := testCorpora(t)
+	var calls int
+	result, err := load(context.Background(), configs, func() {
+		calls++
+		writeFixture(t, configs[0].Path, "docs/prd.md",
+			"---\nddx: {id: a.prd}\n---\n"+strings.Repeat("changed", calls))
+	})
+	require.Nil(t, result)
+	require.EqualError(t, err, "checkout changed during scan")
+	require.Equal(t, 2, calls)
+}
+
+func testCorpora(t *testing.T) []Config {
+	t.Helper()
+	dir := t.TempDir()
+	var configs []Config
+	for _, name := range []string{"a", "b"} {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.CopyFS(path, os.DirFS("testdata/corpus-"+name)))
+		for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"commit", "-qm", "fixture"}} {
+			cmd := internalgit.Command(t.Context(), path, append([]string{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.com"}, args...)...)
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, "%s", out)
+		}
+		configs = append(configs, Config{Name: name, Path: path})
+	}
+	return configs
+}
+
+func writeFixture(t *testing.T, dir, rel, contents string) {
+	t.Helper()
+	path := filepath.Join(dir, filepath.FromSlash(rel))
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(contents), 0o644))
+}
+
+func linkFixture(t *testing.T, source, target string) {
+	t.Helper()
+	err := os.Symlink(source, target)
+	if err != nil && runtime.GOOS == "windows" {
+		t.Skipf("creating symlinks on Windows: %v", err)
+	}
+	require.NoError(t, err)
+}
