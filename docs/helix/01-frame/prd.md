@@ -51,8 +51,8 @@ PRD stays at the user- and capability-level.
   per CONTRACT-003 and records the public terminal outcome. Fizeau owns
   invocation, routing, process trees, usage, cancellation, and continuation.
 - FEAT-007 defines the artifact graph and staleness model through `ddx doc`.
-  Network read endpoints are deferred with FEAT-002, except those the document
-  browser needs.
+  Network read endpoints are deferred with FEAT-002; the document browser
+  (FEAT-030) has its own listener.
 - FEAT-030 defines the read-only document browser for a few local projects. Its
   graph index (Truss) is derived from the git checkout, is optional, and is
   never read by a CLI command.
