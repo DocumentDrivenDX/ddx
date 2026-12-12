@@ -128,16 +128,17 @@ to the document that defines it.
    lacks the id, as "not found in `x`".
 9. **Local copy and sync (FR-21).** The page must keep a full copy of every
    loaded project in browser storage and answer browsing, links, citations,
-   stale, and search from it, including with the server stopped. The server
-   sends a full copy first, then changes, and a full copy again after a gap, a
-   reset, or a format change. A sync must never leave the copy partly updated.
+   stale, and search from it, including with the server stopped. The first
+   version copies all projects as one generation each time; change-by-change
+   sync comes later. A sync must never leave the copy partly updated, and on any
+   failure or version mismatch the last readable copy stays.
    A project no longer listed is removed from the copy. Changes since a
    revision, history, diff, and refresh need the server.
 10. **Freshness and source (FR-21).** The page must always show, per project, the
     commit, whether it was uncommitted, and when it was scanned; whether the
     copy is synced, offline, or not signed in; and whether Truss is serving or
-    why not. The user installs nothing. No CLI command may start or read the
-    index; `ddx doc` output must be the same with or without it. DDx must not
+    why not. The user installs nothing. No command except `ddx doc browse` may start
+    or read the index; `ddx doc` output must be the same with or without it. DDx must not
     keep index files in a repository.
 11. **Exposure (FR-22).** The listener must bind loopback only at a fixed address,
     have no Tailscale path, serve only an allowlist of routes, require a one-use
@@ -191,6 +192,7 @@ as inert text; no write route exists; a symlink out of the root is not read.
   version, running as root): reported as unavailable; ddx syncs without it and
   files are left alone.
 - The port is taken: `ddx doc browse` stops and says so.
+- The first version works in one tab at a time; another tab says so.
 - The browser evicts or lacks storage: the page says so and copies again.
 - A project fails to scan, or changes twice while being scanned: the refresh
   fails and the previous snapshot stays.

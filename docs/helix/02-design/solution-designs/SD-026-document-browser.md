@@ -62,13 +62,13 @@ ddx doc browse (Go, 127.0.0.1)                     browser, same origin
   SvelteKit (whose inline bootstrap script and GraphQL root layout the CSP and
   listener refuse). It may import `D3Graph`. The editor, `documentWrite`, and
   integrity repair are not used.
-- `cli/internal/server/frontend/src/lib/browse/`: sanitizer, PGlite schema, apply,
-  and **every query**.
+- `cli/internal/server/frontend/src/browse/`: sanitizer, PGlite schema, apply,
+  and **every query**. (Not `src/lib/`: the root `.gitignore` ignores `lib/`.)
 
 **One graph model, one set of queries.** The model is §Domain Model: Go declares
 the record types in `graphstore`, and the page's schema holds the same records.
 Questions (lists, links both ways, closure, citations, search, issues) are SQL in
-`browse/db/queries.ts` and nowhere else. Go keeps no graph queries: it holds scan
+`src/browse/db/queries.ts` and nowhere else. Go keeps no graph queries: it holds scan
 results and the records to sync. Its one graph walk is during a scan, to resolve
 a requirement citation through a document's upstream. `ddx doc` keeps using
 `docgraph`.
@@ -129,7 +129,7 @@ corpora have nothing to resolve.
   (without `.git`), else the directory name. Authors should use the repository
   name (`helix`, `stemma`) so a reference means the same on every computer.
 - **Reference.** `<project>:<id>`, for example `helix:FEAT-006`, in `depends_on`,
-  `inputs`, and `ddx.links[].id`. No id in the corpora contains `:`. Body links,
+  `ddx.links[].id`, and `inputs` selectors (`node:helix:FEAT-006`). No id in the corpora contains `:`. Body links,
   wikilinks, and requirement citations are not qualified in the first version.
   An unqualified id is looked up in its own project only. A qualified reference
   naming the document's own project resolves as unqualified.
@@ -218,81 +218,77 @@ Measured on the pinned corpora with a throwaway script:
 
 ## Sync
 
-A refresh is manual (a button, `POST /api/refresh`); there is no watcher.
+A refresh is manual (a button, `POST /api/refresh`); there is no watcher. One
+runs at a time; a second gets 409.
 
-- **One refresh at a time**; a second gets 409.
-- **Scan validation.** The scanner notes each project's `HEAD` and every file's
-  size and modification time, and checks them after reading. A difference: scan
-  once more, then fail.
-- **Publication.** Every project is scanned and every reference resolved, then
-  every project is replaced in the store under one write lock. A failed scan
-  publishes nothing. Sync reads under the read lock, so one answer is one set.
-- **Request.** `POST /api/sync` with the page's format number and, per project,
-  its position. The answer lists every loaded project with name, commit, dirty
-  flag, scan time, new position, and either the changes after the old position or
-  a full copy marked `reset`.
-- **Full copy** when there is no position (first sync), the position is unknown
-  (a restarted server has a new epoch), the store no longer retains what follows
-  it (a gap), or the format number differs, which also drops the page's database.
-- **Apply.** One PGlite transaction for the whole answer: reset projects are
-  emptied, upserts and deletes applied, projects absent from the answer removed,
-  positions stored. An interrupted apply changes nothing. A Web Lock lets one tab
-  sync at a time.
+- **Generation.** A refresh scans every project (the scan checks itself, job B),
+  then calls `Replace` once with all of them. That publishes project list,
+  records, and metadata as one generation, or changes nothing. A failed scan or
+  replace keeps the last generation.
+- **Request.** `POST /api/sync` with `{format, position}`. `format` is one integer
+  for both the wire and the page's schema; if it differs from the server's, the
+  answer is 409 `{format}` and no data. Otherwise the answer has the current
+  position and either nothing more (the position is current) or the whole
+  generation marked `reset`. Slice 4 adds changes after a position.
+- **Apply.** The page parses the whole answer and checks the record counts, then
+  replaces schema, records, and position in one PGlite transaction. A truncated
+  answer or a failed statement leaves the old copy. Each view reads in one PGlite
+  transaction, so it never spans two generations.
 - **When.** After sign-in, after Refresh, and every 30 s while the page is
-  visible. No answer means "offline"; the page keeps its copy.
+  visible.
 
 ```go
 package graphstore
 
 type Key struct { Kind, ID string }       // "node", "edge", "issue", "asset"
 type Record struct { Key Key; Value json.RawMessage }
-type Position struct { Epoch string; Seq uint64 }
-type Changes struct { To Position; Reset bool; Upserts []Record; Deletes []Key }
+type Project struct { Name, Commit string; Dirty bool; ScannedAt time.Time; Records []Record }
+type Position string                      // opaque to the page
+type Changes struct { Position Position; Reset bool; Projects []Project; Deletes []Key }
 
 type Store interface {
-    // ReplaceProject makes project's records equal to records.
-    ReplaceProject(ctx context.Context, project string, records []Record) error
-    // Changes returns what happened after a position, or a full copy with Reset.
-    Changes(ctx context.Context, project string, after Position) (Changes, error)
+    // Replace publishes all projects as one generation, or changes nothing.
+    Replace(ctx context.Context, projects []Project) error
+    // Changes returns what follows after: nothing if it is current, else
+    // (until slice 4) the whole generation with Reset.
+    Changes(ctx context.Context, after Position) (Changes, error)
 }
 ```
 
-There is no neighbour read: the server asks no graph question. Contract tests:
-from the zero position the answer is a reset equal to the last replace; applying
-any later answers to it yields the latest records; an unchanged replace yields
-nothing; a foreign epoch resets.
-
-**First, ddx's own sync.** `Memory` keeps each project's records, a sequence
-number, and deletions since the process started. Its epoch is random per process.
-**When Truss is ready**, the adapter replaces `Memory`: Truss stores the records
-and its change feed supplies positions, changes, and resets. The endpoint, page
-schema, and queries stay; positions are opaque to the page. ddx's apply code may
-later give way to Truss's browser client. Neither is usable today: Truss marks
-its PGlite prototype "not distributable" and it holds no relationships, and
-change-feed CONTRACT-006 is a draft, partly proposals.
-
-**Truss in `ddx`** (slice 7). It runs in the process as a Go module with a
-private PostgreSQL. `ddx` gives it one directory,
+**First, ddx's own store.** `Memory` holds the current generation; a position is a
+random per-process value plus a counter. **When Truss is ready**, its adapter
+replaces `Memory`: it publishes a whole generation or keeps the previous one, and
+its change feed supplies positions. The endpoint, page schema, and queries stay.
+If Truss fails, `ddx` puts its last scan into a new `Memory`, so the page takes a
+full copy, shows the reason, and nothing is deleted. Truss runs as ADR-030
+decision 6 says, in the one directory `ddx` gives it,
 `$XDG_STATE_HOME/ddx/doc-index/<sha256 of the sorted project paths>/`, never
-inside a checkout and never `ddxroot.Path` (which prefers an in-repo `.ddx/`).
-No command except `ddx doc browse` starts or reads it, and `--no-truss` does
-not either. Any open or replace error drops Truss for the session: `Memory`
-serves, the page gets a full copy and shows the reason, and `ddx` deletes
-nothing. A build or platform without the module, Windows included, says so.
+inside a checkout or `ddxroot.Path`; `--no-truss` keeps `Memory` and starts
+no database. Neither the Truss browser client nor its
+change feed is usable today: the PGlite prototype is "not distributable" and holds
+no relationships, and CONTRACT-006 is a draft, partly proposals.
 
 ## Local Copy
 
 - **What it holds.** For every loaded project: all documents with frontmatter and
   body, requirements, links, issues, referenced images, and freshness. It is
   derived, never edited, and can always be copied again.
-- **Schema.** `project`, `node`, `edge`, `issue`, `asset`, and `meta(format)`.
-  PGlite runs in its multi-tab worker on IndexedDB (`idb://ddx-docs`).
-- **Offline.** A service worker caches the app (never `/api`, never document
-  data), so a reload or new tab works with the server stopped.
+- **Schema.** `meta(format, position)`, `project`, `node`, `edge`, `issue`, and
+  `asset`, in `idb://ddx-docs`.
+- **One tab.** A tab takes the Web Lock `ddx-copy` when it loads and holds it
+  until closed. A tab without it says "open in another tab" and opens nothing.
+  Sync, replacement, and clear therefore never overlap. Several tabs come in
+  slice 4, taking the same lock around each of those operations.
+- **Versions.** A page never changes a copy whose format differs, except by a full
+  sync. A release that changes the schema also migrates the previous one, so the
+  copy stays readable offline.
+- **Offline.** A service worker serves one complete version of the app, so a new
+  tab works with the server stopped (job C).
 - **Freshness.** The header shows, per project, commit, dirty flag, and scan
-  time, plus one of: `synced <time>`, `offline, copy from <time>`, `not signed
-  in, copy from <time>`, `no copy yet`. Also the sync source: `ddx`, `Truss
-  <version>`, or `Truss unavailable: <reason>`.
+  time, plus one of: `synced <time>`, `offline` (no answer), `not signed in`
+  (401), `ddx updated: close all its tabs and open a new link` (409), or `no copy
+  yet`; and the sync source: `ddx`, `Truss <version>`, or `Truss unavailable:
+  <reason>`.
 - **Needs the server:** refresh, and slice 6's changes-since-revision, history,
   and diff, which read Git.
 
@@ -322,14 +318,13 @@ Targets, both projects, desktop Chromium:
 
 | Action | Target |
 |---|---|
-| First copy, from sign-in to searchable, including first database start | 10 s |
-| Refresh after a few documents changed, button to page | 3 s |
-| Full copy again into an existing database | 5 s |
+| First copy, from confirming it to searchable, including first database start | 10 s |
+| Refresh, button to page (copies the whole set) | 3 s |
 | Reopen an existing copy, server running or not | 2 s |
 | Search, document page, closure | 200 ms |
 | Browser storage used | under 100 MB |
 
-For slice 7 to meet them, Truss must replace a Stemma-sized project within 2 s
+For slice 7 to meet them, Truss must replace both projects within 2 s
 and answer changes within 0.5 s; its trial load took 35 to 40 s.
 
 ## Listener
@@ -370,16 +365,22 @@ browser profile.
 | Network reach | Bind `127.0.0.1` only; no flag changes the address; no tsnet code path |
 | Another site or local service asking the listener | Exact `Host` including the port; `POST` needs `Origin` equal to the listener; no CORS headers; `Cache-Control: no-store` on API answers; the header token |
 | Another site reading the copy | Browser same-origin rule: scheme, address, and port |
-| Hostile markdown or HTML, now in an origin that holds everything | `sanitizeDocument()` (DOMPurify; scripts, handlers, `style`, `form`, `input`, `iframe`, `object`, `embed`, `link`, `meta`, `base`, SVG removed; links limited to documents, `#`, and `http(s)` with `noopener noreferrer`; remote images replaced by their alt text) plus CSP `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; manifest-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `nosniff`, `no-referrer`. Frontmatter is escaped text |
+| Hostile markdown or HTML, now in an origin that holds everything | `sanitizeDocument()` (DOMPurify; scripts, handlers, `style`, `form`, `input`, `iframe`, `object`, `embed`, `link`, `meta`, `base`, SVG removed; links limited to documents, `#`, and `http(s)` with `noopener noreferrer`; remote images replaced by their alt text) plus CSP `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; manifest-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `nosniff`, `Referrer-Policy: same-origin` (`no-referrer` would send `Origin: null` on the page's own `POST`s). Frontmatter is escaped text |
 | Reading outside the roots | Resolve the project and each root with `EvalSymlinks`; do not follow symlinked directories; skip and list a file whose resolved path leaves its root; `.git/` and `.ddx/` documents are never read; images are only png, jpeg, gif, or webp files inside the project that a document references; no library fallback |
 | Git argument injection (slice 6) | A revision is resolved with `git rev-parse --verify --end-of-options <input>^{commit}` to a 40-hex id first; `ddx doc diff` pass-through is not used |
 | Oversize or malformed files | Over 2 MiB: listed, text not copied; parse errors become issues |
 | Executable documents | `ddx.execution` is shown as text and never run |
 
-- **Clearing.** "Clear local copy" deletes the database and the cached app and
-  unregisters the service worker, server running or not. The browser's site data
-  settings for the address do the same. Neither securely erases the disk.
-- **Removed project.** The next sync removes its copy. Until then, or until
+- **Before the first copy** the page says that it will store the full text of
+  these projects in this browser, readable without signing in, also by a later
+  program using this port, and asks.
+- **Clearing.** "Clear local copy" aborts a sync in flight, forgets the token,
+  closes and deletes the database, deletes the cached app, and unregisters the
+  service worker, server running or not. Nothing is copied again until a new link
+  is opened and confirmed. It clears this origin only: a copy made on another
+  port is cleared in the browser's site data settings. No method erases the disk
+  securely.
+- **Removed project.** The next sync removes its copy; until then, or until
   cleared, it stays readable. Starting with a shorter project list removes the
   others' copies.
 - **Residual.** Anyone with this browser profile can read the copy without
@@ -397,8 +398,9 @@ browser profile.
 - **Changes** (server): the user picks a revision for one project. That revision's
   tree is parsed (its declared roots, else the current ones) and compared by
   document id with the scanned working tree, so uncommitted, deleted, and moved
-  documents are included. Other projects are taken as scanned. The page lists the
-  unchanged dependents from its copy.
+  documents are included. Other projects are taken as scanned. The page sends its
+  position; if it is not current the answer is 409 and the page syncs first, so
+  changed ids and the unchanged dependents it lists come from one generation.
 - **History and diff** (server): one document in its own project, resolved commit
   ids only.
 - **Search** (page): case-insensitive substring over every copied project; each
@@ -415,7 +417,7 @@ tests green. No tracker items yet. Only slice 7 needs Truss.
 | 1 | Listener, sign-in, safe rendering (job A) | T-SEC-ROUTES, T-SEC-EDGE, T-SAN |
 | 2 | Roots, references, unresolved report (job B) | T-ROOTS, T-SCAN, T-XPROJ, T-CLI |
 | 3 | First full copy of one project into PGlite; search and links from it; offline; clear (job C) | T-STORE, T-SYNC, T-COPY, T-SEARCH, T-UI-1, T-UI-2 |
-| 4 | All projects: cross-project links, changes after a position, resets, removed projects, several tabs | T-STORE, T-SYNC, T-SET |
+| 4 | All projects: cross-project links, removed projects, changes after a position, several tabs | T-STORE, T-SYNC, T-SET |
 | 5 | Requirement definitions and citations, closure; `ddx doc deps` and `dependents` list typed links | T-SCAN, T-COPY |
 | 6 | Stale, changes, history, diff | T-GIT, T-COPY |
 | 7 | Truss as the store; needs slice 0 and the Truss module (ADR-030) | T-STORE, T-TRUSS-REAL |
@@ -434,6 +436,8 @@ no Truss. It is built by the release matrix and answers, in a short report:
 4. Which licence notices must ship (PostgreSQL, PGlite, and every bundled
    library)?
 5. Does first start work with no network?
+6. Does killing the parent process (`SIGKILL`) also end the server, on each
+   system?
 
 A failed check goes to the owner before slice 7.
 
@@ -441,41 +445,115 @@ A failed check goes to the owner before slice 7.
 
 A and B share no file and can start now. C starts when both are merged. Each: Go
 tests beside the code, `cd cli && go test ./internal/docbrowser/...
-./internal/docgraph/... ./cmd/...` green, `lefthook run pre-commit` passes. None
-touches `cli/internal/server/*.go`, GraphQL, the existing frontend routes or
-`app.html`, `go.mod`, the HELIX or Stemma repositories, or `.ddx/beads.jsonl`.
+./internal/docgraph/... ./cmd/...` green, `lefthook run pre-commit` passes.
+Before committing, `git status` must show every new file (the root `.gitignore`
+ignores `lib/`, `dist/`, and `*.gz`). None touches GraphQL, the existing frontend
+routes or `app.html`, `.github/`, `go.mod`, the HELIX or Stemma repositories, or
+`.ddx/beads.jsonl`.
 
 ### A: Listener, sign-in, safe rendering
 
-Files (new unless said):
+Files (new unless said). Frontend paths are under `cli/internal/server/frontend/`.
 
-- `cli/internal/docbrowser/{server.go,auth.go,web.go}` and `web/dist/.gitkeep`.
-- `cli/internal/server/frontend/browser/{index.html,main.ts,vite.config.ts}`:
-  plain TypeScript; signs in and renders a sanitized markdown sample.
-- `cli/internal/server/frontend/src/lib/browse/{sanitize.ts,sanitize.test.ts}`.
-- Edit: `package.json` (a `build:browser` script into
-  `cli/internal/docbrowser/web/dist`, gzipping files over 100 KB),
-  `cli/Makefile` (`frontend-build` runs it), `.gitignore` as needed.
+- `cli/internal/server/browser_bundle.go`, the only file A adds or changes there
+  besides one test:
+  `func BrowserBundle() (fs.FS, error) { return fs.Sub(frontendFiles, "frontend/build/browser") }`.
+  The existing `//go:embed all:frontend/build` already compiles on a clean
+  checkout; add no other embed.
+- `cli/internal/docbrowser/{server.go,auth.go,static.go,server_test.go}`. It does
+  not import `internal/server`; the app arrives as an `fs.FS`.
 
-Behaviour: §Listener and §Safety for `/`, static assets (a `.gz` file is served
-with `Content-Encoding: gzip`), and `/session`, at the fixed address. The package
-exposes a constructor with a port option, a way to add `/api` handlers that are
-reachable only with a session token, the right `Host`, and, for `POST`, the right
-`Origin`, and a way to mint launch links. No CLI command and no project data.
+  ```go
+  const DefaultPort = 47100
+  type Options struct { Port int; App fs.FS }        // Port 0: any free port (tests)
+  func Listen(o Options) (*Server, error)            // 127.0.0.1; a taken port is an error
+  func (s *Server) HandleAPI(pattern string, h http.Handler) // e.g. "POST /api/sync"; only under /api/
+  func (s *Server) LaunchURL() string                // a new one-use token each call
+  func (s *Server) Handler() http.Handler
+  func (s *Server) Serve(ctx context.Context) error
+  ```
+- `browser/vite.config.ts` (no SvelteKit plugin; `root` is `browser/`, `base` `/`,
+  `build.outDir` `../build/browser`, `emptyOutDir` true,
+  `build.modulePreload.polyfill` false), `browser/index.html`, and
+  `browser/main.ts`: plain TypeScript that signs in and renders a fixed markdown
+  sample with `renderDocument`.
+- `browser/build.mjs`: runs that Vite build; replaces every `.js`, `.css`,
+  `.wasm`, or `.data` file over 100 KB with `<name>.gz`; fails if
+  `build/browser/index.html` is missing.
+- `src/browse/sanitize.ts` and `sanitize.test.ts`.
+- Edit `package.json`: `"build": "vite build && bun run browser/build.mjs"`, so
+  the Makefile, release, heavy, and verify scripts build both unchanged (order
+  matters: the first build empties `build/`). Add exact `"dompurify": "3.4.13"`
+  (dependency) and `"jsdom": "29.0.2"` (dev); commit `bun.lock`. Use the existing
+  `marked`. Do not import `isomorphic-dompurify` here.
+- Edit `cli/Makefile`: add `internal/server/frontend/browser` to the
+  `FRONTEND_SRC` search; after its existing checks, `frontend-verify` also fails
+  with "browser bundle is missing or incomplete" unless
+  `$(FRONTEND_VERIFY_DIR)/browser/index.html` is non-empty and each `/assets/`
+  file it names exists, as is or as `.gz`. Release runs this before `go build`.
+- Edit `cli/internal/server/release_workflow_test.go`: give the `complete`
+  fixture a browser bundle and add a case without one.
+
+Listener behaviour:
+
+- Every request: exact `Host` `127.0.0.1:<port>` else 403. Every response: the
+  CSP of §Safety, `nosniff`, `Referrer-Policy: same-origin`. Unknown route: 404.
+- `POST /session` and `POST /api/*`: `Origin` `http://127.0.0.1:<port>` else 403.
+- `POST /session` with `Authorization: Bearer <launch token>` returns
+  `{"token":"..."}` once; `/api/*` needs that token the same way, else 401. Tokens
+  are 32 random bytes, compared in constant time. `Cache-Control: no-store`.
+- Static, `GET` and `HEAD`: `/` is `index.html`; the name must pass
+  `fs.ValidPath`; a name ending `.gz` is 404; serve `name`, else `name.gz` with
+  `Content-Encoding: gzip` (whatever `Accept-Encoding` says), else 404.
+  `Content-Type` comes from the name without `.gz`, from a fixed table: `.html`
+  `text/html; charset=utf-8`, `.js` `text/javascript`, `.css` `text/css`, `.wasm`
+  `application/wasm`, `.json` `application/json`, `.woff2` `font/woff2`, anything
+  else `application/octet-stream`. `Cache-Control: no-cache`. If `App` has no
+  `index.html`, `/` is 503 "browser app not built".
+
+Rendering:
+
+```ts
+export type Resolve = {
+  document(relPath: string): string | null; // in-app route
+  image(relPath: string): string | null;    // blob: URL made from copied bytes
+};
+export function renderDocument(window: Window, markdown: string, resolve: Resolve): DocumentFragment;
+```
+
+`marked`, then DOMPurify (created from `window`) with `RETURN_DOM_FRAGMENT`,
+`ALLOWED_TAGS` `h1 h2 h3 h4 h5 h6 p a ul ol li blockquote pre code em strong
+del hr br table thead tbody tr th td img sup sub`, `ALLOWED_ATTR` `href src alt title`, no
+`data-` or ARIA attributes. Then one pass over the returned fragment, which is the
+last word on URLs. A URL is *relative* if, trimmed, it has no control character
+or backslash, no `scheme:`, and does not start with `/` or `#`.
+
+- `a`: `http:` or `https:` stays, with `target="_blank"` and
+  `rel="noopener noreferrer"`; a relative path ending `.md` (fragment ignored)
+  takes `resolve.document`'s value; every other `href` is removed.
+- `img`: a relative `src` takes `resolve.image`'s value; if that is null, or the
+  `src` is anything else, the image becomes a text node with its `alt`. A URL the
+  document wrote is never requested.
+
+Callers insert the fragment with `replaceChildren`. Frontmatter, titles, and
+search snippets are set with `textContent` (highlights with
+`createElement('mark')`). Nothing under `browser/` or `src/browse/` uses
+`innerHTML` or `insertAdjacentHTML`.
 
 Acceptance:
 
 1. `TestSecRoutes`: `PUT /api/documents/x`, `PUT /api/docs/x`,
-   `POST /api/exec/run/x`, `POST /api/agent/run`, `/graphql`, `/mcp` are 404.
-2. `TestSecEdge`, with a test handler added under `/api`: loopback bind on the
-   configured port; a taken port is an error; wrong `Host` or port refused; `POST`
-   without the right `Origin` refused; no header token is 401; the launch token
-   works once; no response sets a cookie or a CORS header; the CSP of §Safety and
-   `nosniff` present.
-3. `TestStatic`: no path escapes `web/dist`; a gzipped file has the header.
-4. `sanitize.test.ts`: the T-SAN payloads are inert and ordinary markdown
-   survives.
-5. `bun run build:browser` output contains no inline script.
+   `POST /api/exec/run/x`, `POST /api/agent/run`, `/graphql`, `/mcp` are 404 (with
+   a good `Host`, `Origin`, and token).
+2. `TestSecEdge`, with a test handler on `/api`: the rules above; a taken port
+   fails; the launch token works once; no response sets a cookie or CORS header.
+3. `TestStatic`, on an `fstest.MapFS`: traversal and `*.gz` are 404; a `.wasm.gz`
+   is served at `.wasm` with both headers; no app gives 503.
+4. `sanitize.test.ts` (Node, window from `jsdom`): the T-SAN payloads, including
+   same-origin image and link paths such as `/api/x` and `//host`, are inert;
+   ordinary markdown, relative links, and resolved images survive.
+5. `bun run build` leaves `build/browser/index.html` with no inline script, and
+   `make frontend-verify` passes.
 
 Also must not touch: `cli/internal/docbrowser/scan`, `cli/internal/docgraph`,
 `cli/cmd`.
@@ -484,83 +562,175 @@ Also must not touch: `cli/internal/docbrowser/scan`, `cli/internal/docgraph`,
 
 Files (new unless said):
 
-- `cli/internal/docgraph/reference.go`: parse `<project>:<id>`
-  (`^[a-z0-9][a-z0-9-]*:[^:\s]+$`; anything else is a bare id) and derive a
-  project name (§Identity).
-- Edit `docgraph/frontmatter.go`, `docgraph.go`: `Document.Links` (`id`, `kind`
-  from `ddx.links`), kept out of `DependsOn` so staleness is unchanged; a
-  reference to another project raises no `missing_dep` and no stale reason; one
-  to the own project becomes the bare id.
-- `cli/internal/docbrowser/scan/{roots.go,scan.go,resolve.go}` and
-  `testdata/corpus-a`, `corpus-b` (TP-022 §Test Data).
+- `cli/internal/docgraph/{parse.go,reference.go}`; edit `docgraph.go` so
+  `ParseDocument` reads the file and returns `ParseContent(...).Document`.
+
+  ```go
+  type Ref struct { Origin, Kind, Raw, Target string } // Origin: depends_on|inputs|links|body
+  type Parsed struct { Document *Document; Frontmatter, Body string; Refs []Ref }
+  func ParseContent(path string, content []byte) (*Parsed, error) // same errors as ParseDocument
+  func SplitReference(s string) (project, id string)              // project "" when bare
+  func ProjectName(dir string) (string, error)                    // §Identity
+  func ResolveWikilink(text string, has func(string) bool) string // exact, else slug, else ""
+  ```
+- `cli/internal/docbrowser/scan/{roots.go,scan.go,resolve.go,scan_test.go}` and
+  `testdata/corpus-a`, `testdata/corpus-b`.
 - `cli/cmd/doc_unresolved.go`; edit `cli/cmd/doc.go` only to add it and to print
   `(external)` in `deps`.
 
-Behaviour: `scan.Load(ctx, []scan.Config{Name, Path})` applies §Document roots,
-§Reader, §Resolution, scan validation (§Sync), and the confinement row of
-§Safety. It returns, per project, name, commit, dirty flag, scan time, documents
-(id, key with duplicate suffix, path, title, frontmatter, body, links with
-origin, kind, target project, key, and state), referenced images with their
-bytes, and issues; and the unresolved list with suggestions.
+References. `Refs` are in the order `depends_on`, `inputs`, `ddx.links`, body, as
+written; empty targets and repeats of (origin, kind, target) are dropped. Read
+`links` leniently from the raw YAML (entries with a string `id`; `kind` may be
+empty), so an odd shape never fails a document. `inputs` are selectors (FEAT-007):
+for `node:X` and `refs:X` the target is `X`; `code_refs:` and `paths:` entries are
+not references; a bare entry is its own target. Body targets are wikilink texts.
+`Frontmatter` and `Body` are the file's text, unchanged.
+
+`SplitReference` matches `^([a-z0-9][a-z0-9-]*):([^:\s]+)$`, except that `node`,
+`refs`, `code_refs`, and `paths` are never projects (nor valid project names).
+`ProjectName`: the base of the `origin` URL without `.git`, else of the
+directory; lowercased, other characters becoming `-`.
+
+CLI projection, in `buildGraph` only; files are never rewritten:
+
+- A `depends_on` entry or `review.deps` key that names the own project becomes the
+  bare id.
+- One that names another project stays in `DependsOn`, raises no `missing_dep`
+  and no stale reason, and `ddx doc deps` prints it with `(external)`.
+- `inputs` are unchanged and `ddx.links` is not added to the CLI graph.
+
+Scanner:
+
+```go
+type Config struct { Name, Path string }
+type Set struct { Projects []Project; Unresolved []Unresolved }
+type Project struct { Name, Path, Commit string; Dirty bool; ScannedAt time.Time
+    Documents []Document; Images []Image; Issues []Issue }
+type Document struct { Key, ID, Path, Title, Status, Frontmatter, Body, ContentHash string
+    Review docgraph.ReviewMetadata; Oversize bool; Links []Link }
+type Link struct { Origin, Kind, Raw, Project, ID, Key, State string } // resolved|missing|unloaded|ambiguous
+type Image struct { Path string; Bytes []byte }
+type Issue struct { Kind, Path, ID, Message string }
+type Unresolved struct { Project, Path, DocID, Reference, Reason string; Suggestions []Suggestion }
+type Suggestion struct { Ref, Title string }
+func Load(ctx context.Context, projects []Config) (*Set, error)
+```
+
+- Files: every `.md` under the roots (§Reader), once each, skipping hidden and
+  tool directories as `findMarkdownFiles` does; symlinks and size per §Safety.
+  Paths are project-relative with `/`; all slices are sorted.
+- Keys and resolution: §Domain Model and §Resolution. An ambiguous link has the
+  first path's key. A reference to the document's own id is dropped. Reasons,
+  exactly: `project "x" is not loaded`, `not found in "x"`, `not found`, `defined
+  more than once in "x"`. Suggestions: every other loaded project defining the id,
+  ignoring case.
+- A document over 2 MiB keeps its links, has `Oversize` and an empty `Body`.
+- Images: markdown image destinations that are relative, end in png, jpg, jpeg,
+  gif, or webp, resolve inside the project (not `.git/` or `.ddx/`), and are at
+  most 2 MiB. `Path` is the cleaned project-relative path.
+- Git: `rev-parse HEAD` and `status --porcelain -- <roots>`; outside a repository
+  `Commit` is empty and `Dirty` false.
+- **End-of-scan check.** While loading, record per project HEAD, the roots, a
+  sha256 of each root-declaring config file, of each `.md` file read, and of each
+  image (or "absent"). After every project is loaded and resolved, gather the same
+  from disk again, listing the roots anew, for all projects. Any difference (a
+  file added, removed, or changed, config, roots, HEAD): load everything once
+  more, then fail with "checkout changed during scan". Tests reach this through an
+  unexported hook run before the second gathering.
+
 `ddx doc unresolved --project [name=]path ...` (default: the current project)
-prints one line per unresolved reference: document, reference, reason, and any
-"did you mean `p:id` (title)?". It exits 0.
+prints, sorted, `<project>: <path>: <reference>: <reason>` with
+`; did you mean b:SD-1 ("Title")?` when there is a suggestion, or `No unresolved
+references.` It exits 0.
+
+Fixtures (tests copy them to a temporary directory, `git init`, and commit, with
+projects `a` and `b` in directories of those names):
+
+- `corpus-a`: `.helix.yml` with flow root `docs/`; `docs/prd.md` (`a.prd`);
+  `docs/feat.md` (`FEAT-1`: `depends_on` `a.prd`, `b:FEAT-1`; `inputs`
+  `node:a.prd`, `refs:b:FEAT-1`, `paths:x`; `ddx.links` `b:SD-1` kind `informed_by`; body
+  `[[a.prd]]`, `[[No Such Page]]`, an image `img/p.png`, present); `docs/broken.md`
+  (`BROKEN`: `depends_on` `FEAT-9`, `b:NOPE`, `c:X`, `b:DUP`, `SD-1`, `a:a.prd`);
+  `docs/bad.md` (unparsable YAML); `docs/plain.md` (no header); `notes/out.md`
+  (header, outside the root).
+- `corpus-b`: `.ddx/graphs/docs.yml` with `roots: [docs]`; `docs/feat.md`
+  (`FEAT-1`), `docs/sd.md` (`SD-1`), `docs/dup1.md` and `docs/dup2.md` (`DUP`).
+
+Expected: `FEAT-9` not found; `b:NOPE` not found in `b`; `c:X` not loaded;
+`b:DUP` ambiguous; `SD-1` not found, suggesting `b:SD-1`; `a:a.prd`, `[[a.prd]]`,
+`node:a.prd`, `b:FEAT-1`, `refs:b:FEAT-1`, `b:SD-1` resolved; `[[No Such Page]]` not found;
+`paths:x` absent; `bad.md` an issue; `plain.md` and `out.md` absent.
 
 Acceptance:
 
-1. `TestReference`, `TestProjectName`: forms and name sources; duplicate or
-   invalid names refused.
-2. `TestRoots`: `.ddx/graphs` roots, `.helix.yml` flows, both, neither (error), a
-   root outside the project; a file outside the roots is never read.
-3. `TestScan`: the four link origins; duplicates kept; unresolved wikilink and
-   missing id listed; symlinks, `.git/`, `.ddx/`, oversize, and malformed files
-   per §Safety; a file changed during the scan causes one rescan, then an error.
-4. `TestXProj`: resolved, not loaded, not found, ambiguous, own-project
-   qualified, a bare id defined only elsewhere (unresolved, with suggestion).
-5. `TestDocUnresolved`: the command's output on the fixture pair.
-6. `TestDocDepsExternal`: `ddx doc deps` prints `(external)`; `ddx doc stale`
-   does not list the document for that reference.
-7. By hand on the pinned checkouts: zero resolved cross-project links, and
-   HELIX's eight dangling links listed. Report the output; commit nothing from
-   those repositories.
+1. `TestParseContent`, `TestSplitReference`, `TestProjectName`: the rules above;
+   `ParseDocument` results are unchanged.
+2. `TestRoots`: `.ddx/graphs`, `.helix.yml`, both, neither (error naming both
+   files), a root outside the project; duplicate or invalid names refused.
+3. `TestScan`: the fixtures; symlink, oversize, and outside-image cases made at
+   test time.
+4. `TestScanRecheck`: a file added, removed, edited, a config change, and an image
+   change between the passes each cause one reload; twice is an error.
+5. `TestDocUnresolved` and `TestDocDepsExternal`, including own-project
+   `review.deps` keys and `ddx doc stale`.
+6. By hand on the pinned checkouts: zero resolved cross-project links and HELIX's
+   eight dangling links listed. Report the output; commit nothing from those
+   repositories.
 
 Also must not touch: any file job A lists, `cli/internal/docbrowser/*.go`, the
 frontend.
 
 ### C: First full copy of one project
 
-Needs A and B. Files (new unless said):
+Needs A and B. A short check of this text comes before it is built. Files (new
+unless said):
 
 - `cli/internal/docbrowser/graphstore/{store.go,memory.go,store_test.go}`.
-- `cli/internal/docbrowser/{records.go,sync.go}`: `scan` result to records;
-  `POST /api/sync` and `POST /api/refresh`.
+- `cli/internal/docbrowser/{records.go,sync.go,sync_test.go}`: `scan.Set` to
+  records; `POST /api/sync` and `POST /api/refresh`.
 - `cli/cmd/doc_browse.go`; edit `doc.go` only to add it.
-- `frontend/src/lib/browse/db/{schema.ts,apply.ts,queries.ts}` and their tests
-  (Vitest, PGlite in Node).
-- `frontend/browser/{worker.ts,sw.ts,playwright.config.ts}`, a Playwright spec
-  `frontend/e2e/doc-browser.spec.ts`; edit `browser/main.ts`, `package.json`
-  (exact `@electric-sql/pglite` version) and `bun.lock`.
+- Frontend: `src/browse/db/{schema.ts,apply.ts,queries.ts}` and tests (Vitest,
+  PGlite in Node); `browser/{sw.ts,playwright.config.ts,e2e/doc-browser.spec.ts}`
+  (not `e2e/`, which the existing Playwright run picks up); edit `browser/main.ts`,
+  `browser/build.mjs`, `package.json` (exact `@electric-sql/pglite`), `bun.lock`.
 
 Behaviour: `ddx doc browse --project name=path` takes exactly one project, scans,
-and prints a sign-in link; Enter prints another. The page copies it (§Sync; this
-job answers any position other than the current one with a full copy), then lists
-documents, opens one with frontmatter, images, links both ways, and issues, and
-searches, all from PGlite. A link to another project reads "project `x` is not
-loaded". §Local Copy (offline, freshness) and clearing (§Safety) apply.
+and prints a sign-in link; Enter prints another. After the confirmation of
+§Safety the page copies it (§Sync), then lists documents, opens one with
+frontmatter, images, links both ways, and issues, and searches, all from PGlite.
+A link to another project reads "project `x` is not loaded". §Local Copy and
+clearing apply.
+
+Offline install and upgrade:
+
+- The worker is `/sw.js`, scope `/`. The build writes into it the list of built
+  files and a version hashed from their contents.
+- Install puts the whole list into cache `app-<version>` with `addAll`; any
+  failure fails the install and the previous version keeps serving. No
+  `skipWaiting`: a new version takes over once all tabs are closed. Activation
+  deletes other `app-*` caches.
+- Navigations and listed files are answered from the active version's cache, with
+  the stored headers (CSP included). `/api` and `/session` are never intercepted.
+- The page says "ready offline" only after the worker is ready and a copy is
+  applied.
 
 Acceptance:
 
-1. `TestStore`: the contract cases of §Sync that apply to a full copy.
-2. `TestSync`: sync and refresh need the token; a reset equals the scan; a
-   current position returns no records; a failed rescan keeps the old records.
-3. `apply.test.ts`, `queries.test.ts`: apply replaces a project atomically and a
-   failing apply leaves the old copy; links both ways and search equal an
-   independent text scan of the fixture.
-4. `doc-browser.spec.ts`: first copy; a hostile document is inert; no request is
-   made while opening documents and searching; with the server stopped, a reload
-   still reads and searches and says offline; "Clear local copy" leaves no
-   database, cache, or service worker.
-5. Report first-copy, reopen, refresh, and search times in Chromium on HELIX and
+1. `TestStore`, `TestSync`: token needed; another `format`, higher or lower, gets
+   409 and no records; a current position gets none; a reset equals the scan; a
+   scan failing in a second project keeps the previous generation.
+2. `apply.test.ts`, `queries.test.ts`: a truncated or failing apply leaves the old
+   copy; a view read during an apply sees one generation; a copy of another format
+   is untouched until a full apply; links and search equal an independent scan of
+   the fixture.
+3. `doc-browser.spec.ts`: nothing is stored before confirmation; hostile document
+   inert; no request while reading; with the server stopped, a new tab reads,
+   searches, shows an image, and says offline; with it running, a reload says not
+   signed in; a second tab says it is open elsewhere; an upgrade with one asset
+   failing keeps the old app working; "Clear local copy", offline, with a second
+   tab open and with a delayed sync response, leaves no database, cache, or
+   worker.
+4. Report first-copy, reopen, refresh, and search times in Chromium on HELIX and
    on Stemma against §Size and Speed.
 
 Also must not touch: `docbrowser/scan`, `docgraph`, `server.go` and `auth.go`

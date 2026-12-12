@@ -56,7 +56,7 @@ PRD stays at the user- and capability-level.
 - FEAT-030 defines the read-only document browser for a few local projects and
   the links between them. Its graph index (Truss, embedded in the binary with a
   private PostgreSQL) is derived from the git checkout, is optional, needs no
-  user install, and is never read by a CLI command.
+  user install, and is read by no command except `ddx doc browse`.
 - FEAT-010 defines `ddx run`, `ddx try`, and `ddx work`. Concurrent workers
   are safe when bead claims and cross-process locks hold. Fizeau's terminal
   outcome is an input. DDx decides bead-attempt success from repository
@@ -486,7 +486,7 @@ artifact owns them. Deferred features have no `FR-n`.
 
 - **FR-19** — A developer can open a read-only browser on one local project and, for any governed document, see it rendered with what it depends on, what depends on it, and the requirements it defines or cites (sections come later), including documents in other loaded projects that link to it. Owned by FEAT-030.
 - **FR-20** — The developer can ask which documents are stale, what changed in a document, and which documents contain a phrase. Owned by FEAT-030.
-- **FR-21** — The browser keeps a full local copy, derived from the git checkout and synced by the local `ddx` process, that stays readable with the server stopped. The page always says how fresh the copy is and whether Truss is serving it. No CLI command needs the index, and every `ddx doc` result is the same with or without it. Owned by FEAT-030.
+- **FR-21** — The browser keeps a full local copy, derived from the git checkout and synced by the local `ddx` process, that stays readable with the server stopped. The page always says how fresh the copy is and whether Truss is serving it. No command but `ddx doc browse` needs the index, and every `ddx doc` result is the same with or without it. Owned by FEAT-030.
 - **FR-22** — The browser binds to loopback only, serves an allowlist of routes, treats every document as untrusted content, reads only inside the opened project, writes nothing to it, and lets the person clear the local copy. Owned by FEAT-030.
 - **FR-23** — Broken links, duplicate document ids, and unresolved references are shown as such, never hidden or guessed. A reference to another project is shown as not loaded when that project is not loaded, and as not found when it lacks the id. Owned by FEAT-030.
 

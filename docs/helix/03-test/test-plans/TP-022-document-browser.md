@@ -55,20 +55,20 @@ added. The packaging proof (SD-026 slice 0) is a report, not a test here.
 |---|---|---|---|
 | T-SEC-ROUTES | Legacy write, dispatch, GraphQL, MCP, and CSRF routes of `ddx server` return 404 on the browser listener | Go `httptest` | 1 |
 | T-SEC-EDGE | Loopback on the fixed port, a taken port is an error; wrong `Host` or port refused; `POST` with a missing or foreign `Origin` refused; no CORS headers; no response sets a cookie; `/api` without the header token is 401; the launch token works once; CSP and `nosniff` present | Go `httptest` | 1 |
-| T-SAN | `sanitizeDocument()` against script, handlers, `javascript:` and `data:` links, remote `img`, `iframe`, `object`, `embed`, `form`, `style`, SVG, `base`, `meta refresh`, case and encoding variants; benign markdown survives | Vitest | 1 |
+| T-SAN | `renderDocument` against script, handlers, `javascript:` and `data:` links, remote and same-origin `img`, `//host`, `iframe`, `object`, `embed`, `form`, `style`, SVG, `base`, `meta refresh`, case and encoding variants; benign markdown survives | Vitest | 1 |
 | T-ROOTS | Roots from `.ddx/graphs`, from `.helix.yml`, from both; none is an error; an outside root is an issue; a file outside the roots is never read | Go | 2 |
-| T-SCAN | Link origins; duplicate files all kept; unresolved wikilink and missing id listed; symlinks, `..`, `.git/`, `.ddx/`, oversize, malformed, and no-header files; a change during the scan causes one rescan, then an error. Slice 5 adds requirement definitions (heading and list only), same id in two documents, upstream-first citation | Go | 2, 5 |
+| T-SCAN | Parser and scanner per SD-026 job B: link origins and selectors; duplicates all kept; unresolved listed; symlinks, `.git/`, `.ddx/`, oversize, malformed, and no-header files; the end-of-scan check catches added, removed, and edited files, config, and images. Slice 5 adds requirement definitions (heading and list only), same id in two documents, upstream-first citation | Go | 2, 5 |
 | T-XPROJ | On the two-project fixture: resolved; not loaded; not found; ambiguous; own-project qualified; a bare id defined only in the other project is unresolved and suggested as `b:X` with its title; a resolved link names its target project and key. On the pinned HELIX and Stemma checkouts, by hand: zero resolved cross-project links; `FEAT-002` and `SD-001` stay unlinked | Go | 2 |
 | T-CLI | A reference to another project is `(external)` in `deps`, causes no missing-dependency or stale reason, and `ddx doc unresolved` lists it when it does not resolve; `ddx doc` output is otherwise unchanged; only `doc browse` starts a database | Go | 2 |
-| T-STORE | On `Memory`, later on the adapter: zero position gives a reset equal to the last replace; applied changes yield the latest records, deletions included; unchanged replace yields nothing; foreign epoch or gap resets | Go | 3, 4, 7 |
-| T-SYNC | Sync and refresh need the token; a sync during publication sees one whole set; a second refresh gets 409; a failed scan publishes nothing; restart, gap, and format change send a full copy; a removed project is removed from the copy; two tabs do not corrupt it | Go and Playwright | 3, 4 |
-| T-COPY | PGlite apply is atomic, also when interrupted; schema holds every record kind; links both ways, closure (cycles included), citations (slice 5), issues, and stale states (slice 6) equal an independent scan of the fixture | Vitest, PGlite in Node | 3, 5, 6 |
+| T-STORE | On `Memory`, later on the adapter: a failed replace changes nothing; zero or old position gives the whole generation; current gives nothing; slice 4 adds: applied changes equal the latest generation | Go | 3, 4, 7 |
+| T-SYNC | Token needed; format skew in both directions gives 409 and keeps the copy; a scan failing in the second project keeps the previous generation; publication during a view shows one generation; a changes request with an old position gets 409 (slice 6); slice 4: removed project, several tabs | Go, Vitest | 3, 4, 6 |
+| T-COPY | Apply is atomic, also when truncated or interrupted; links both ways, closure (cycles included), citations (slice 5), issues, and stale states (slice 6) equal an independent scan of the fixture | Vitest, PGlite in Node | 3, 5, 6 |
 | T-SET | Project names from the flag, origin, directory; duplicate or invalid refused; one refresh scans every project; cross-project links and dependents resolve in the copy | Go, Vitest | 4 |
 | T-GIT | A revision is resolved to a 40-hex commit or refused (`--output=x` is refused); changes include a modified, uncommitted, deleted, and moved document from that tree; history and diff of one document use resolved ids | Go, temp repos | 6 |
 | T-SEARCH | Case-insensitive substring over the copy; each result names project, document, heading; works offline | Vitest, Playwright | 3, 4 |
 | T-TRUSS-REAL | With the module: unpack, start on a Unix socket with no TCP port, stop at exit and when ddx is killed; a second owner, an incompatible directory, and running as root end as "unavailable", ddx syncs from its own store, and nothing is removed; T-STORE passes unchanged; the SD-026 times on Stemma | Go, tag `truss` | 7 |
-| T-UI-1 | From the copy: document page with links and origins, unresolved references with suggestions, freshness states; no request while reading; with the server stopped a reload still reads and searches | Playwright | 3 |
-| T-UI-2 | A hostile document renders inert (no dialog, no CSP violation, no remote request); "Clear local copy" leaves no database, cache, or service worker; no edit, save, stamp, or repair control | Playwright | 3 |
+| T-UI-1 | Confirmation before the first copy; links, origins, unresolved references, and freshness states from the copy; no request while reading; with the server stopped a new tab reads, searches, and shows images; an interrupted app upgrade keeps the old app | Playwright | 3 |
+| T-UI-2 | A hostile document renders inert; a second tab says it is open elsewhere; "Clear local copy", offline, with that tab open and a delayed sync response, leaves no database, cache, or worker; no edit, save, stamp, or repair control | Playwright | 3 |
 
 ## Secondary Paths
 
@@ -102,8 +102,8 @@ While working, run only what covers the slice:
 ```bash
 cd cli && go test ./internal/docbrowser/...
 cd cli && go test ./internal/docgraph/... ./cmd/...
-cd cli/internal/server/frontend && bun run test:unit -- --run src/lib/browse
-cd cli/internal/server/frontend && bunx playwright test -c browser/playwright.config.ts
+cd cli/internal/server/frontend && bun run test:unit -- --run src/browse
+cd cli/internal/server/frontend && bunx playwright test -c browser/playwright.config.ts   # by hand; adding it to CI needs the owner
 # slice 7, needs the Truss module:
 cd cli && go test -tags truss ./internal/docbrowser/... -run 'TrussReal|TestStore'
 ```

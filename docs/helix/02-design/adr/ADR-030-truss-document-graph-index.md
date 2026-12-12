@@ -39,40 +39,41 @@ Truss today (0.0.58, read 2026-12-12):
 
 ## Decision
 
-1. **Derived index.** The index holds nothing the files do not. No CLI command
-   reads or starts it. Git stays the source of truth. This is the one allowed
-   exception to "not a database" (vision); it covers the browser copy.
+1. **Derived index.** The index holds nothing the files do not. No command except
+   `ddx doc browse` reads or starts it. Git stays the source of truth. This is the
+   one allowed exception to "not a database" (vision); it covers the browser
+   copy.
 2. **The page reads its own copy.** PGlite in browser storage holds every loaded
-   project; all questions are queries over it, with the server running or not.
-   The first version is read-only (SD-026 §Local Copy).
+   project; browsing, links, citations, stale, and search are queries over it,
+   with the server running or not. Refresh, changes since a revision, history,
+   and diff need the server. The first version is read-only.
 3. **The server's job is sync.** Go parses, resolves links across projects, and
-   publishes each project to a store. The page takes a full copy, then changes
-   after a position, and a full copy again after a gap, reset, or format change.
-4. **One interface, two operations:** replace a project's records, and read
-   changes after a position (SD-026 §Sync). The server needs no neighbour read.
+   publishes all projects as one generation. The page takes the whole generation;
+   changes after a position come later (slice 4).
+4. **One interface, two operations:** replace the generation, and read what
+   follows a position (SD-026 §Sync). The server needs no neighbour read.
 5. **ddx's own store first, Truss when ready.** An in-memory implementation ships
    first. The Truss adapter replaces it when Truss meets the needs below; nothing
    in the page changes.
-6. **Truss is a Go module inside the `ddx` binary,** with a private PostgreSQL:
-   no child process, no TCP, no external DSN, nothing for the user to do.
-   Signing, Linux compatibility, size, and licence notices are proven first
-   (SD-026 slice 0). Windows has none and keeps ddx's own sync.
+6. **Truss is a library inside `ddx`.** It starts and stops its private
+   PostgreSQL as a subprocess, on a Unix socket, with no TCP and no external DSN;
+   the user never installs or runs anything. Signing, Linux compatibility, size,
+   licence notices, and cleanup when `ddx` is killed are proven first (SD-026
+   slice 0). Windows has none and keeps ddx's own store.
 7. **A separate loopback listener at a fixed address,** so browser storage has one
    origin; sign-in by a header token held in memory (SD-026 §Listener).
 8. **ddx deletes nothing on failure.** Any Truss error means "unavailable" and
-   ddx's own store serves. The one directory ddx gives Truss is under
-   `$XDG_STATE_HOME/ddx/doc-index/`, never in `ddxroot.Path` (which prefers an
-   in-repo `.ddx/`) or a checkout.
+   ddx's own store serves.
 
 ## What DDx needs from the Truss module
 
 Requirements on Truss, to be agreed with its maintainers.
 
-1. A Go package that opens on a directory, replaces one project's records, returns
-   the changes after a position or says to reset, and closes. Records may refer
-   across projects, and projects are replaced in any order.
+1. A Go package that opens on a directory, replaces all projects' records as one
+   generation or not at all, returns the changes after a position or says to
+   reset, and closes. Records may refer across projects.
 2. A change feed (CONTRACT-006) with an explicit epoch and retention-gap answer.
-3. Speed: a Stemma-sized project (300 nodes, 1,603 edges) replaced within 2 s
+3. Speed: HELIX and Stemma together (417 nodes, 1,750 edges) replaced within 2 s
    (the trial load took 35 to 40 s) and changes answered within 0.5 s.
 4. The PostgreSQL lifecycle: atomic unpacking per digest; one owning process per
    cluster, a second refused; the server ends when its owner ends, even if
