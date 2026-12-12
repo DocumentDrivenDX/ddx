@@ -60,6 +60,7 @@ Examples:
 	cmd.AddCommand(f.newDocProseCommand())
 	cmd.AddCommand(f.newDocAuditCommand())
 	cmd.AddCommand(f.newDocUnresolvedCommand())
+	cmd.AddCommand(f.newDocBrowseCommand())
 
 	return cmd
 }

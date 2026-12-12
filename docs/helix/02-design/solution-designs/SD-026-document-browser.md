@@ -360,6 +360,12 @@ current, so every answer with data is complete; later slices may send changes.
 
 ## Local Copy
 
+Slice 3 currently keeps the copy only in the open tab, pending the storage
+decision. `openDocumentDatabase` in `src/browse/db/schema.ts` opens PGlite in
+memory. The page asks before downloading documents, keeps that copy readable
+if ddx stops, and loses it when the tab closes or reloads. IndexedDB, the
+service worker, and the stored-data clear action wait for that decision.
+
 - **What it holds.** For every loaded project: all documents with frontmatter and
   body, requirements, links, issues, referenced images, and freshness. It is
   derived, never edited, and can always be copied again.
@@ -828,7 +834,7 @@ unless said):
   (not `e2e/`, which the existing Playwright run picks up); edit `browser/main.ts`,
   `browser/build.mjs`, `package.json` (exact `@electric-sql/pglite`), `bun.lock`.
 
-Behaviour: `ddx doc browse --project name=path` takes exactly one project, scans,
+Behaviour: `ddx doc browse --project name=path` takes one or more projects, scans,
 and prints a sign-in link; Enter prints another. After the confirmation of
 §Safety the page copies it (§Sync), then lists documents, opens one with
 frontmatter, images, links both ways, and issues, and searches, all from PGlite.

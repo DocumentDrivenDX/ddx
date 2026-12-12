@@ -22,9 +22,10 @@ function isRelative(url: string): boolean {
 export async function renderDocument(
 	window: Window,
 	markdown: string,
-	resolve: Resolve
+	resolve: Resolve,
+	parse = parseMarkdown
 ): Promise<DocumentFragment> {
-	const html = await parseMarkdown(markdown);
+	const html = await parse(markdown);
 	if (html === null) return plainText(window, markdown);
 
 	const purifier = createDOMPurify(window as Window & WindowLike);
@@ -66,30 +67,46 @@ export async function renderDocument(
 	return fragment;
 }
 
-function parseMarkdown(markdown: string): Promise<string | null> {
-	return new Promise((resolve) => {
-		let worker: Worker;
+export function createMarkdownParser(keepAlive = true) {
+	let worker: Worker | undefined;
+	const start = () => {
 		try {
 			worker = new Worker(new URL('./markdown.worker.ts', import.meta.url), { type: 'module' });
 		} catch {
-			resolve(null);
-			return;
+			worker = undefined;
 		}
-		const finish = (html: string | null) => {
-			clearTimeout(timer);
-			worker.terminate();
-			resolve(html);
-		};
-		const timer = setTimeout(() => finish(null), markdownTimeoutMs);
-		worker.onmessage = ({ data }) => finish(typeof data === 'string' ? data : null);
-		worker.onerror = () => finish(null);
-		try {
-			worker.postMessage(markdown);
-		} catch {
-			finish(null);
-		}
-	});
+	};
+	if (keepAlive) start();
+	let queue: Promise<string | null> = Promise.resolve(null);
+	return (markdown: string) =>
+		(queue = queue.then(
+			() =>
+				new Promise((resolve) => {
+					if (!worker) start();
+					const active = worker;
+					if (!active) return resolve(null);
+					const finish = (html: string | null, restart = false) => {
+						clearTimeout(timer);
+						active.onmessage = active.onerror = null;
+						if (restart || !keepAlive) {
+							active.terminate();
+							worker = undefined;
+						}
+						resolve(html);
+					};
+					const timer = setTimeout(() => finish(null, true), markdownTimeoutMs);
+					active.onmessage = ({ data }) => finish(typeof data === 'string' ? data : null);
+					active.onerror = () => finish(null, true);
+					try {
+						active.postMessage(markdown);
+					} catch {
+						finish(null, true);
+					}
+				})
+		));
 }
+
+const parseMarkdown = createMarkdownParser(false);
 
 function plainText(window: Window, markdown: string): DocumentFragment {
 	const fragment = window.document.createDocumentFragment();
