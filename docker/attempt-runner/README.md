@@ -26,10 +26,10 @@ Then point DDx at the image:
 ./cli/build/ddx config set executions.docker.cpus 4
 ```
 
-For early trials, run with `--no-merge`:
+For early trials, validate the image with a disposable project and bead. A successful attempt can land:
 
 ```bash
-./cli/build/ddx try <bead-id> --attempt-backend docker-clone --no-merge
+./cli/build/ddx try <bead-id> --attempt-backend docker-clone
 ```
 
 Projects can add a cached setup layer at `.ddx/attempt-runner.Dockerfile`:

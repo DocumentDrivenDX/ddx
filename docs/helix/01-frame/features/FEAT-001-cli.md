@@ -68,7 +68,7 @@ The `ddx` CLI is the local operator surface for the active product: workspace se
      does not query a model/power catalog or choose the concrete route.
 20c. `ddx run --effort <level>` — pass non-routing reasoning/effort intent to Fizeau
 20c-1. `ddx run --harness <name> --provider <name> --model <name>` — optional passthrough constraints sent unchanged to Fizeau; DDx does not validate, resolve, fallback, branch on, or widen them
-20d. `ddx try <bead> [--from <rev>] [--no-merge]` — layer-2: bead attempt in isolated worktree with merge-or-preserve semantics
+20d. `ddx try <bead> [--from <rev>]` — layer-2: bead attempt in isolated worktree with merge-or-preserve semantics (preserve is outcome-driven; non-landed results stay under `refs/ddx/iterations/`)
 20e. `ddx work` — layer-3: drain the bead execution queue (mechanical drain; supervisory decisions stay in plugins/HELIX)
 21. ~~`--quorum=majority --harnesses=a,b`~~ — **removed**. Multi-agent consensus moves to the `compare-prompts` skill (FEAT-011); no `--quorum` flag in core.
 

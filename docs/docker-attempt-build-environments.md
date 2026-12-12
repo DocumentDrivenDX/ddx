@@ -157,10 +157,10 @@ Before using a project image to drain a queue:
 
 3. Confirm the Docker build context is small. If Docker sends the whole repo,
    tighten `.ddx/attempt-runner.Dockerfile.dockerignore`.
-4. Run one preserved attempt first:
+4. Run one attempt in a disposable project first. A successful attempt can land:
 
    ```bash
-   ddx try <bead-id> --attempt-backend docker-clone --no-merge
+   ddx try <bead-id> --attempt-backend docker-clone
    ```
 
 5. Check `docker stats` while it runs. Memory, CPU, PIDs, and `/tmp` should be

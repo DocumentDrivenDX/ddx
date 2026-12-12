@@ -73,9 +73,6 @@ ddx work --watch --idle-interval 15s
 # Debug a specific bead
 ddx try <bead-id>
 
-# Preserve the result instead of merging it back
-ddx try <bead-id> --no-merge
-
 # Run one direct prompt
 ddx run --min-power 10 --prompt task.md
 ```

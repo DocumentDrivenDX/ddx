@@ -1,0 +1,2 @@
+{"actor":"ddx bead doctor","body":"dependencies→removed dangling ddx-b669bb9f (1 edge(s))\ndependencies→removed dangling ddx-c670ef0a (1 edge(s))\ndependencies→removed dangling ddx-c8f79963 (1 edge(s))","created_at":"2026-06-08T04:25:18.441797095Z","kind":"repair","source":"ddx bead doctor --fix","summary":"doctor repair applied: 3 change(s)"}
+{"actor":"","body":"","created_at":"2026-12-12T08:28:24.817053587Z","kind":"reopen","source":"","summary":"The study has not been run and no decision to drop it was recorded."}
