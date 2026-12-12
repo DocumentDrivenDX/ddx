@@ -144,7 +144,7 @@ corpora have nothing to resolve.
 | Project loaded, defines the id once | Link to that document, with the target project, commit, and dirty flag |
 | Project is not in the project list | Unresolved: "project `x` is not loaded" |
 | Project loaded, no document defines the id | Unresolved: "not found in `x`" |
-| Project loaded, id defined in several files | `ambiguous`; all paths listed |
+| Project loaded, id defined in several files | `ambiguous`: an issue listing all paths, no link |
 | Bare id its own project does not define | Unresolved: "not found" |
 
 **Seeing what did not resolve.** The first version shows every unresolved
@@ -186,15 +186,16 @@ snapshot or generation.
 
 | Node type | Key id | Fields |
 |---|---|---|
-| `document` | `<ddx.id>` | `path`, `title`, `stale` |
+| `document` | `<ddx.id>` | `path`, `title`, `stale` (slice 6) |
 | `requirement` | `<ddx.id>#<FR-n>` | `label` |
 
-A link's two ends are always in the set: a reference to a document that is
-missing or not loaded makes no link and no node. It is listed as unresolved.
+A link's two ends are always in the set, and unique: a reference to a document
+that is missing, not loaded, or defined more than once makes no link and no
+node. It is an issue only.
 
 | Link type | From → To | Fields |
 |---|---|---|
-| `depends_on` | document → document, in any loaded project | `origin`, `kind`, `ambiguous` |
+| `depends_on` | document → document, in any loaded project | `origin`, `kind` |
 | `defines` | document → requirement | none |
 | `cites` | document → requirement | `lines` (up to three short excerpts) |
 
@@ -203,15 +204,14 @@ and kind. In Truss all three are association edges, and the page follows them in
 its own copy.
 
 **ddx-only data** is not in the graph: per project name, commit, dirty flag, and
-scan time; per document frontmatter and body; issues, unresolved references and
-their suggestions included (id: a hash of kind, path, and target); referenced
-images (id: path). One node or link is at most 1 MiB, so text never goes in one.
+scan time; per document frontmatter and body; issues, unresolved references
+included (the reason and any suggestion in the message); referenced images. One node or link is at most 1 MiB, so text never goes in one.
 
 Rules:
 
 - **Document ids.** For a duplicate `ddx.id`, the first path in sorted order
   keeps it and the others get `~<8 hex of sha1(path)>`; each is an issue with
-  both paths. Links to a duplicated id are `ambiguous`.
+  both paths. A reference to a duplicated id is such an issue, not a link.
 - **Requirement definitions.** `FR-n` at the start of a heading or list item
   (bold allowed). A table row is a reference. A requirement id defined in two
   documents stays two requirements (Stemma has eight).
@@ -233,33 +233,61 @@ Job B's run on the checkout gives the count to subtract.
 ## Sync
 
 A refresh is manual (a button, `POST /api/refresh`); there is no watcher. One
-runs at a time; a second gets 409.
+runs at a time.
 
-- **Generation.** A refresh scans every project (the scan checks itself, job B),
-  then, under one write lock, calls `Replace` once with all of them and swaps in
-  the ddx-only data. A failed scan or replace keeps both.
-- **Request.** `POST /api/sync` with `{format, position}`. `format` is one integer
-  for both the wire and the page's schema; if it differs from the server's, the
-  answer is 409 `{format}` and no data. The answer has the new position and,
-  unless the position is current, `nodes`, `links`, `deletes`, the ddx-only data,
-  and `reset`. Until slice 4 it is always the whole generation with `reset`.
-- **Position.** One opaque string, never parsed or compared by the page. `ddx`
-  builds it from the store's position and its own generation.
-- **Apply.** The page parses the whole answer and checks the record counts, then
-  in one PGlite transaction starts over if `reset`, upserts and deletes by type and
-  key, in any order, and saves the position. A truncated answer or a failed
-  statement leaves the old copy. Each view reads in one PGlite transaction.
-- **Start over** is one function that empties every data table. It runs only
-  inside an apply, so the old copy is readable until the new one commits.
+- **Refresh.** It scans every project in the user's list (the scan checks itself,
+  job B). A listed project that is missing, unreadable, or fails stops the whole
+  update. Then, under one write lock, it calls `Replace` with all of them and
+  swaps in the ddx-only data. A failure keeps the previous graph and data.
+- **Generation.** ddx's own number, raised by every published refresh and by a
+  switch to another store, so it moves
+  when text, issues, or the project list change even if the graph's position does
+  not.
+- **Position.** `<run id>.<generation>.<store position>`, opaque to the page. A
+  position of the current run and generation is current.
+- **Request.** `POST /api/sync`, `{"format":1,"position":""}`. A current position
+  is answered `{"position":"..."}` alone. Otherwise:
+
+```json
+{"position": "9f3a.2.c41", "source": "ddx", "reset": true,
+ "nodes": [
+  {"type": "document", "key": ["a","a.prd"], "fields": {"path": "docs/prd.md", "title": "PRD"}},
+  {"type": "document", "key": ["a","FEAT-1"], "fields": {"path": "docs/feat.md", "title": "Login"}}],
+ "links": [
+  {"type": "depends_on", "key": ["a","5c1e09ab"],
+   "source": {"type": "document", "key": ["a","FEAT-1"]},
+   "target": {"type": "document", "key": ["a","a.prd"]},
+   "fields": {"origin": "depends_on", "kind": ""}}],
+ "projects": [{"name": "a", "revision": "1f0c2d9", "dirty": false, "scanned_at": "2026-12-12T06:00:00Z"}],
+ "content": [{"key": ["a","FEAT-1"], "frontmatter": "ddx:\n  id: FEAT-1\n", "body": "# Login\n"}],
+ "issues": [{"project": "a", "path": "docs/feat.md", "kind": "unresolved", "message": "c:X: project \"c\" is not loaded"}],
+ "assets": [{"project": "a", "path": "docs/img/p.png", "data": "iVBORw0KGgo="}]}
+```
+
+  All these arrays are present, empty or not. Slice 4 adds
+  `"deletes": [{"type","key"}]` to answers with `reset` false.
+- **Errors** carry `{"error": code}`. For example another `format`, higher or
+  lower, is 409 `{"error":"format","format":2}`; 503 is `not_ready`.
+  `POST /api/refresh` answers 204, 409 `busy`, or 500 `scan` with a `message`.
+  401 and 403 are the listener's (job A).
+- **Lock.** A sync holds one read lock across the generation check, every store
+  read and retry, and the copy of the ddx-only data. It answers 503 until this
+  run has published its first generation, whatever the store already holds.
+- **Apply.** The page parses the whole body, then in one PGlite transaction: if
+  `reset`, empties `node` and `link`; upserts `nodes` and `links` and removes
+  `deletes` by type and key; replaces `project`, `content`, `issue`, and `asset`
+  whole; writes `sync`. A position-only answer writes only `sync.synced_at`. A
+  broken body or a failed statement leaves the old copy. Each view reads in one
+  transaction.
 - **When.** After sign-in, after Refresh, and every 30 s while the page is
   visible.
 
 ```go
 package graphstore
 
-type Ref struct { Type string; Key [2]string }               // {project, id}
-type Node struct { Ref; Fields json.RawMessage; Version string }  // empty until Truss
-type Link struct { Ref; Source, Target Ref; Fields json.RawMessage; Version string }
+type Ref struct { Type string; Key [2]string }   // {project, id}
+type Node struct { Ref; Fields json.RawMessage }
+type Link struct { Ref; Source, Target Ref; Fields json.RawMessage }
 type Project struct { Name string; Nodes []Node; Links []Link }   // links that start in it
 type Position string
 type Change struct { Node *Node; Link *Link; DeletedNode, DeletedLink *Ref } // one is set
@@ -273,43 +301,45 @@ type Store interface {
     // whose end is not in the set fails the call.
     Replace(ctx context.Context, projects []Project) error
     // Changes calls each, in no set order and once per type and key, for what
-    // follows after; "" asks for everything, a current position for nothing.
-    // The position is good only if err is nil; otherwise discard what each got.
+    // follows after; "" asks for everything, a current position for nothing. A
+    // position from before a restart, or an invalidated one, is ErrStartOver;
+    // another old one may give changes or ErrStartOver. The position returned is
+    // good only if err is nil; otherwise discard what each got.
     Changes(ctx context.Context, after Position, each func(Change) error) (Position, error)
 }
 ```
 
-The endpoint collects a whole answer before it writes any of it. On
-`ErrStartOver` it discards, asks with `""`, and sets `reset` (also set when the
-page sent no position). `ErrNotReady` is 503 `{"error":"not_ready"}`: the page
-keeps its copy, never an empty graph, and asks again.
+The endpoint passes the store's part of the page's position if it is of this run,
+else `""`. It collects a whole answer before it writes any of it. On
+`ErrStartOver` it discards, asks with `""`, and sets `reset` (also set when it
+asked with `""`). `ErrNotReady` is 503: the page keeps its copy, never an empty
+graph, and asks again.
 
-**First, ddx's own store.** `Memory` holds the current generation; a position is a
-random per-process value plus a counter. It answers `ErrNotReady` before the
-first `Replace` and, until slice 4, `ErrStartOver` for any position that is not
-current.
+**First, ddx's own store.** `Memory` holds the current generation; its position
+is a random value plus a counter. It answers `ErrNotReady` before the first
+`Replace`. In slice 3 it answers `ErrStartOver` for every position that is not
+current, so every answer with data is complete; later slices may send changes.
 
 **Then Truss** (CONTRACT-015, reviewed, on Truss branch `easel/truss-go-embed` at
 `592be1d2`; not built). The adapter implements `Store`.
 
 - `Replace`: one `truss.Scope` per project, one `Graph.Replace` in one
   `local.Store.Write`, so one commit is one generation. Truss refuses a stored
-  project that is not listed; ddx calls only after every project was read, so it
-  names those in `Remove` and calls again in a new `Write`. It never sends an
-  empty set. One call carries at most 16 MiB; more is an error.
+  project that is not listed and names it. `Remove` is the stored names minus the
+  names in the user's current list, never minus what a scan returned, and is used
+  only after every listed project was scanned; ddx then calls again in a new
+  `Write`. It never sends an empty set. One call carries at most 16 MiB; more is
+  an error.
+- **Keys.** A node's `["project","id"]` is two `String` values. A link's single
+  key value is the `String` `project/hash`, split at the first `/` on the way back
+  (a project name has none), for changed and deleted links alike.
 - `Changes`: `Graph.Changes` in a `local.Store.Read`; a `StartOverError` is
   `ErrStartOver`. Each server start gives new positions, so the page takes one
-  full copy. It answers `ErrNotReady` until this process's first `Replace` has
-  committed, so an earlier run's graph is never sent with this run's text.
-- The position also carries ddx's own generation: text can change when the graph
-  does not.
+  full copy. The endpoint's fence also covers a server joined while running.
 - ddx commits the catalog bundle. One from another Truss release fails before the
   database is touched.
-- **Lock.** Truss lets processes join one store, but each `ddx` holds its own
-  text, issues, and project list, so a second writer would leave the first's
-  text beside another graph. One `ddx` uses a workspace's store at a time (a file
-  lock). A taken port already stops most second runs; the lock covers another
-  `--port`, and that run uses `Memory`.
+- **One ddx per workspace.** A workspace keeps its port, so a second run stops at
+  the taken port before it opens the store. No lock file is needed.
 - If Truss fails, `ddx` puts its last scan into a new `Memory`, so the page takes
   a full copy and shows the reason; nothing is deleted.
 - The store is in the workspace directory (§Listener). `--no-truss` keeps
@@ -320,25 +350,38 @@ current.
 - **What it holds.** For every loaded project: all documents with frontmatter and
   body, requirements, links, issues, referenced images, and freshness. It is
   derived, never edited, and can always be copied again.
-- **Schema.** Truss's plain-table copy, `node(type, key jsonb, fields jsonb,
-  version text)`, `link(type, key jsonb, source_type, source_key jsonb, target_type,
-  target_key jsonb, fields jsonb, version text)`, and `sync(position)` with one row, no
-  foreign keys; and ddx's own `meta(format)`, `project`, `content` (frontmatter
-  and body, keyed like its node), `issue`, and `asset`. In `idb://ddx-docs`.
+- **Schema.** In `idb://ddx-docs`:
+
+```sql
+node(type text, key jsonb, fields jsonb, primary key (type, key))
+link(type text, key jsonb, source_type text, source_key jsonb,
+     target_type text, target_key jsonb, fields jsonb, primary key (type, key))
+  -- indexed on (source_type, source_key) and (target_type, target_key)
+sync(format integer, position text, source text, synced_at timestamptz)  -- one row
+project(name text primary key, revision text, dirty boolean, scanned_at timestamptz)
+content(key jsonb primary key, frontmatter text, body text)  -- a document's node key
+issue(project text, path text, kind text, message text)
+asset(project text, path text, data bytea, primary key (project, path))
+```
+
 - **One tab.** A tab takes the Web Lock `ddx-copy` when it loads and holds it
   until closed. A tab without it says "open in another tab" and opens nothing.
   Sync, replacement, and clear therefore never overlap. Several tabs come in
   slice 4, taking the same lock around each of those operations.
-- **Versions.** A page never changes a copy whose format differs, except by a full
-  sync. A release that changes the schema also migrates the previous one, so the
-  copy stays readable offline.
+- **Versions.** A page never changes a copy whose `sync.format` differs, except
+  by a full answer, which recreates the tables in its transaction. The first
+  release that changes the format adds the migration that keeps the old copy
+  readable offline.
 - **Offline.** A service worker serves one complete version of the app, so a new
   tab works with the server stopped (job C).
 - **Freshness.** The header shows, per project, commit, dirty flag, and scan
-  time, plus one of: `synced <time>`, `offline` (no answer), `ddx not ready` (503), `not signed in`
-  (401), `ddx updated: close all its tabs and open a new link` (409), or `no copy
-  yet`; and the sync source: `ddx`, `Truss <version>`, or `Truss unavailable:
-  <reason>`.
+  time, `sync.source` (`ddx`; slice 7: `truss <version>` or `ddx (truss
+  unavailable: <reason>)`), and one of:
+  - `not signed in, updates paused`: the page has no session (none yet, or a
+    401). It says nothing about whether `ddx` runs, and makes no request.
+  - `offline`: a request the page made got no answer.
+  - `synced <time>`, `ddx not ready` (503), `ddx updated: close all its tabs and
+    open a new link` (409 `format`), or `no copy yet`.
 - **Needs the server:** refresh, and slice 6's changes-since-revision, history,
   and diff, which read Git.
 
@@ -396,15 +439,17 @@ cannot open an arbitrary path.
 
 **Workspace** (slice 4). Its id is its name, `--workspace <name>`, `default` if
 none, with the characters of a project name; it does not depend on the project
-list. `$XDG_STATE_HOME/ddx/doc-browser/<name>/` keeps the saved port and Truss's
-store (`truss/`), outside every checkout. A port given with `--port` is saved
-there and used by later runs. A workspace other than `default` needs `--port` the
-first time, so two never take turns replacing one browser copy.
+list. `$XDG_STATE_HOME/ddx/doc-browser/<name>/` keeps its port and Truss's store
+(`truss/`), outside every checkout.
 
 **Fixed address.** Browser storage belongs to the origin, so the listener is
-always `http://127.0.0.1:47100`, or the workspace's saved port. A taken port is
-an error, never a silent change. Another port is another, empty copy, and the old
-one stays until cleared.
+always `http://127.0.0.1:47100` unless `--port` says otherwise. A taken port is
+an error, never a silent change. From slice 4 a port belongs to its workspace,
+running or not: it is saved on the first run (exclusive create) and 47100 is
+`default`'s. A workspace other than `default` needs `--port` then. Another
+workspace's port is refused. A different `--port` for a workspace with a saved
+one is refused: "the stored browser copy is tied to <address>". There is no
+migration.
 
 **Sign-in.** The command prints `<origin>/#t=<launch token>`. The page removes the
 fragment and sends the token once, as `Authorization: Bearer`, to
@@ -745,13 +790,12 @@ unless said):
   types, errors, and `Store` of §Sync, and `Memory`. Nothing in C imports or
   waits for Truss.
 - `cli/internal/docbrowser/{records.go,sync.go,sync_test.go}`: `scan.Set` to
-  nodes, links, and ddx-only data (§Domain Model), leaving out links to missing
-  or unloaded documents and keeping them as issues; `POST /api/sync` (§Sync,
+  nodes, links, and ddx-only data (§Domain Model), turning missing, unloaded,
+  and ambiguous references into issues, not links; `POST /api/sync` (§Sync,
   through `Store` only) and `POST /api/refresh`.
 - `cli/cmd/doc_browse.go`; edit `doc.go` only to add it.
-- Frontend: `src/browse/db/{schema.ts,apply.ts,queries.ts}` (§Local Copy tables,
-  indexes on `(source_type, source_key)` and `(target_type, target_key)`, the one
-  start-over function) and tests (Vitest, PGlite in Node); `browser/{sw.ts,playwright.config.ts,e2e/doc-browser.spec.ts}`
+- Frontend: `src/browse/db/{schema.ts,apply.ts,queries.ts}` (§Local Copy tables;
+  apply handles complete answers only, deletes and changes come in slice 4) and tests (Vitest, PGlite in Node); `browser/{sw.ts,playwright.config.ts,e2e/doc-browser.spec.ts}`
   (not `e2e/`, which the existing Playwright run picks up); edit `browser/main.ts`,
   `browser/build.mjs`, `package.json` (exact `@electric-sql/pglite`), `bun.lock`.
 
@@ -780,20 +824,25 @@ Acceptance:
 
 1. `TestStore`, `TestSync`: two scans of an unchanged checkout give identical
    keys and record bytes; no key holds a generation; every link's ends are in the
-   set, and each reference left out is an issue; token needed; another `format`,
-   higher or lower, gets 409 and no records; a current position gets none; a
-   reset equals the scan; a scan failing in a second project keeps the previous
-   generation. With a fake `Store`: `ErrNotReady` is 503 with no records;
+   set, and each reference left out is an issue; a full answer has the shape of
+   §Sync; token needed; another `format`, higher or lower, gets 409 and no
+   records; a current position is answered alone; after a refresh that changed
+   only text, the old position gets the new text; a failed scan keeps the
+   previous generation and position. With a fake `Store`: a sync before the first
+   publish is 503 though the store holds data; `ErrNotReady` is 503;
    `ErrStartOver` answers once, with `reset`, nothing from the first try; an error
-   after some items sends none of them.
-2. `apply.test.ts`, `queries.test.ts`: a truncated or failing apply leaves the old
+   after some items sends none of them; a new run does not pass it an old run's
+   position.
+2. `apply.test.ts`, `queries.test.ts`: the §Sync example fills the §Local Copy
+   tables; a truncated or failing apply leaves the old
    copy; a view read during an apply sees one generation; a copy of another format
    is untouched until a full apply; links and search equal an independent scan of
    the fixture.
 3. `doc-browser.spec.ts`: nothing is stored before confirmation; hostile document
    inert; no request while reading; with the server stopped, a new tab reads,
-   searches, shows an image, and says offline; with it running, a reload says not
-   signed in; a second tab says it is open elsewhere; an upgrade with one asset
+   searches, shows an image, and says `not signed in, updates paused`; a
+   signed-in tab says `offline` after its next request fails; with it running, a
+   reload says not signed in; a second tab says it is open elsewhere; an upgrade with one asset
    failing keeps the old app working; "Clear local copy", offline, with a second
    tab open and with a delayed sync response, leaves no database, cache, or
    worker.

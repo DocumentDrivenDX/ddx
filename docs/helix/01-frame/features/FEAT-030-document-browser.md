@@ -132,8 +132,10 @@ to the document that defines it.
    version copies all projects as one generation each time; change-by-change
    sync comes later. A sync must never leave the copy partly updated, and on any
    failure or version mismatch the last readable copy stays.
-   A project no longer listed is removed from the copy. A link to a missing or
-   unloaded document is not a link in the copy; it is listed as unresolved.
+   A project the user no longer lists is removed from the copy, only by a
+   refresh that read every listed project; a listed project that is missing or
+   fails stops the whole refresh. A reference to a missing, unloaded, or
+   duplicated id is not a link in the copy; it is listed as an issue.
    Changes since a revision, history, diff, and refresh need the server.
 10. **Freshness and source (FR-21).** The page must always show, per project, the
     commit, whether it was uncommitted, and when it was scanned; whether the

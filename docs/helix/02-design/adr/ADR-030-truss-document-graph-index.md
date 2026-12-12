@@ -50,7 +50,8 @@ PGlite prototype is not distributable. Its Go interface is reviewed but not buil
    publishes all projects as one generation. The page takes the whole generation;
    changes after a position come later (slice 4).
 4. **One interface, two operations:** replace the complete set, and stream what
-   follows a position, or "not ready" or "start over" (SD-026 §Sync). The server
+   follows a position, or "not ready" or "start over" (SD-026 §Sync). A position
+   from before a restart starts over; another old one may get changes. The server
    needs no neighbour read.
 5. **ddx's own store first, Truss when ready.** An in-memory implementation ships
    first. The Truss adapter replaces it when Truss meets the needs below; nothing
