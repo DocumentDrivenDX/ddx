@@ -156,9 +156,20 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		);
 		server = start();
 		const retry = new URL(await server.url);
+		const syncResponse = page.waitForResponse(
+			(response) => new URL(response.url()).pathname === '/api/sync',
+			{ timeout: 0 }
+		);
 		await page.evaluate((hash) => {
 			location.hash = hash;
 		}, retry.hash);
+		const response = await syncResponse;
+		expect(response.ok()).toBe(true);
+		await page.waitForFunction(
+			() => document.querySelector('#status')?.textContent?.startsWith('Synced'),
+			null,
+			{ timeout: 0 }
+		);
 		await expect(page.getByRole('heading', { name: 'Document library' })).toBeVisible();
 		await expect(page.getByRole('status')).toContainText('Synced');
 		await expect(page.getByText('b · docs/nul.md · document contains a NUL byte')).toBeVisible();
@@ -311,7 +322,23 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 			await persisted.evaluate((hash) => {
 				location.hash = hash;
 			}, launch.hash);
+			await persisted.waitForFunction(
+				() => document.querySelector('#status')?.textContent?.startsWith('Signed in.'),
+				null,
+				{ timeout: 0 }
+			);
+			const persistedSync = persisted.waitForResponse(
+				(response) => new URL(response.url()).pathname === '/api/sync',
+				{ timeout: 0 }
+			);
 			await persisted.getByRole('button', { name: 'Load documents' }).click();
+			const response = await persistedSync;
+			expect(response.ok()).toBe(true);
+			await persisted.waitForFunction(
+				() => document.querySelector('#status')?.textContent?.startsWith('Synced'),
+				null,
+				{ timeout: 0 }
+			);
 			await expect(persisted.getByRole('heading', { name: 'Guide' })).toBeVisible();
 			const search = persisted.getByRole('searchbox');
 			await expect(search).toHaveAttribute('autocomplete', 'off');
