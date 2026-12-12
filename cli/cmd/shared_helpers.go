@@ -64,8 +64,10 @@ func (f *CommandFactory) commandBeadStoreRoot(projectFlag, projectRoot string) s
 	return resolveBeadStoreRoot(projectRoot)
 }
 
+// commandStatePath never creates the state folder.
 func commandStatePath(workingDir string, elems ...string) string {
-	return ddxroot.JoinProject(resolveDDxProjectRoot(workingDir), elems...)
+	root := ddxroot.Location(context.Background(), resolveDDxProjectRoot(workingDir))
+	return filepath.Join(append([]string{root}, elems...)...)
 }
 
 type preClaimGitOps interface {

@@ -15,12 +15,17 @@ This command:
 • Creates a .ddx/config.yaml configuration file
 • Adds DDx rules to .gitignore and a DDx block to AGENTS.md
 • Lists the files it changes and leaves the commit to you
-• Copies a file to ${XDG_DATA_HOME}/ddx/backups/ before replacing it
+• Leaves AGENTS.md or CLAUDE.md alone if it is a link, and says so
 
 Examples:
   ddx init                  # Initialize DDx in current project
   ddx init --force          # Reinitialize, keeping existing settings
   ddx init --no-git         # Work outside a git repository
+
+Before ddx replaces or removes a file, it copies the old one to a new folder in
+${XDG_DATA_HOME}/ddx/backups/ (default ~/.local/share/ddx/backups/) and prints
+that folder, also when the command then fails. Only you can read the backups.
+They stay there until you delete them.
 
 ```
 ddx init [flags]

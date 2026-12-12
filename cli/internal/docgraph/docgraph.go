@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1073,9 +1072,8 @@ func (g *Graph) ResolvePathsToIDs(targets []string) ([]string, error) {
 	return dedupeSortedStrings(ids), nil
 }
 
-// Stamp marks the targets as reviewed. It names the backup of the old
-// documents on notice.
-func (g *Graph) Stamp(targets []string, now time.Time, notice io.Writer) ([]string, []string, error) {
+// Stamp marks the targets as reviewed. The caller locks w before it builds g.
+func (g *Graph) Stamp(targets []string, now time.Time, w *safewrite.Writer) ([]string, []string, error) {
 	docIDs, err := g.ResolvePathsToIDs(targets)
 	if err != nil {
 		return nil, nil, err
@@ -1121,15 +1119,6 @@ func (g *Graph) Stamp(targets []string, now time.Time, notice io.Writer) ([]stri
 		files = append(files, safewrite.File{Path: g.absPath(doc.Path), Data: []byte(updated)})
 		reviews[id] = review
 	}
-	w, err := safewrite.New(g.RootDir)
-	if err != nil {
-		return nil, warnings, err
-	}
-	w.Notice = notice
-	if err := w.Lock(); err != nil {
-		return nil, warnings, err
-	}
-	defer w.Close()
 	if err := w.Write(files); err != nil {
 		return nil, warnings, err
 	}

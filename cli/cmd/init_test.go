@@ -233,7 +233,7 @@ func TestGenerateAgentsMD_AppendsWhenMarkersAbsent(t *testing.T) {
 
 func writeAgentsMD(t *testing.T, workingDir string) {
 	t.Helper()
-	files, err := agentsMDFile(workingDir, true)
+	files, err := agentsMDFile(workingDir, true, nil)
 	require.NoError(t, err)
 	for _, f := range files {
 		require.NoError(t, os.WriteFile(f.Path, f.Data, 0o644))

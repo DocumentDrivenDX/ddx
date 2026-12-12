@@ -30,15 +30,7 @@ func (f *CommandFactory) runUpdate(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
 	out := cmd.OutOrStdout()
 
-	state, err := registry.LoadStateFor(global)
-	if err != nil {
-		return err
-	}
-	packages, updated, err := f.fetchUpdates(state, target, global, force)
-	if err != nil {
-		return err
-	}
-	w, err := f.fileWriter(global, packages, out, out)
+	w, err := f.fileWriter(global, out, out)
 	if err != nil {
 		return err
 	}
@@ -48,11 +40,19 @@ func (f *CommandFactory) runUpdate(cmd *cobra.Command, args []string) error {
 		}
 		defer w.Close()
 	}
+	state, err := registry.LoadStateFor(global)
+	if err != nil {
+		return err
+	}
+	packages, updated, err := f.fetchUpdates(state, target, global, force)
+	if err != nil {
+		return err
+	}
 
 	var files []safewrite.File
 	refreshShipped := target == "" && !global
 	if refreshShipped {
-		if files, err = shippedFiles(f.WorkingDir); err != nil {
+		if files, err = shippedFiles(f.WorkingDir, out); err != nil {
 			return err
 		}
 	}
@@ -131,8 +131,8 @@ func (f *CommandFactory) fetchUpdates(state *registry.InstalledState, target str
 
 // shippedFiles lists the embedded `ddx` skill in both skill folders, and
 // AGENTS.md if its DDx block is out of date. Only `ddx init` adds that block.
-func shippedFiles(workingDir string) ([]safewrite.File, error) {
-	files, err := agentsMDFile(workingDir, false)
+func shippedFiles(workingDir string, notice io.Writer) ([]safewrite.File, error) {
+	files, err := agentsMDFile(workingDir, false, notice)
 	if err != nil {
 		return nil, err
 	}

@@ -172,6 +172,10 @@ Desired behavior:
    - Does not update `.ddx/plugins.yaml` version pin/state
    - Never auto-commits, and changes no git index flag or exclude file. The links
      appear in `git status` unless the project ignores them
+   - Changes nothing in the checkout: scripts that the manifest declares executable
+     are no longer marked so there, and the developer must do it
+   - A declared script that cannot be prepared is an error, not a warning
+   - Broken links in the checkout outside the linked skills are ignored
    - Local overlay detection is `os.Lstat(".ddx/plugins/<name>")` returning a
      symlink
 
@@ -188,29 +192,46 @@ Desired behavior:
    - Cleanup must use `os.Lstat` and must not follow symlinked plugin roots into
      a developer checkout
 
-5d. **Safe Writes (`ddx init`, `ddx update`, `ddx plugin install`, `ddx doc stamp`)**
+5d. **Safe Writes (`ddx init`, `ddx update`, `ddx plugin install`, `ddx doc stamp`, `ddx config`)**
    - One writer (`cli/internal/safewrite`) changes every file, with and without
-     `--global`. It never asks git, never stops because of git, and never destroys
-     content. `ddx config` saves settings through it too
-   - Downloads everything first. A failed download or a refused path changes
-     nothing
+     `--global`. It never asks git, never stops because of git, and never commits
+   - It protects against an ordinary user's mistakes, two ddx commands at once, and
+     a kill or full disk at any moment. It does not protect against another program
+     that keeps an old file open and writes to it during the replacement, or a
+     hostile local process that swaps folders during the run
+   - Takes the lock before reading anything the new content depends on. Downloads
+     everything before the first write, so a failed download changes nothing
    - Writes only the files that the package or binary ships. Removes a file only
      when the install record names its exact path and the new package drops it.
-     Other files in the same folders stay, and no folder is deleted
-   - Resolves the project root (or the global folder) once. Below it, refuses a
-     path with a link in it, a folder where a file belongs or the reverse, and a
-     path inside another repository
+     Other files in the same folders stay, and no folder is deleted or replaced
    - Leaves a file alone when its bytes and execute bits are already right
-   - Otherwise moves the old file aside, moves the new one in, copies the old one
-     to the backup, compares the copy, and only then deletes the old one. If a step
-     fails, the original goes back and the command stops
-   - After a kill, the old file is in place or in a `.ddx-aside-*` folder next to
-     it. The next run puts it back or backs it up
-   - Backups go to a new private folder per run,
-     `${XDG_DATA_HOME}/ddx/backups/<time>-<random>/`, and the command prints it.
-     DDx never deletes backups
-   - Locks the project, and the global folder for `--global`, so two runs cannot
-     overlap
+   - Replaces a file or link in this order: copy the old content to the backup
+     under a partial name, sync and compare it, give it its final name; write the
+     new content to a temporary file beside the target and sync it; compare the
+     target with the backup and stop if it changed; rename the temporary file over
+     the target. The target is never missing. A new file is created only if the
+     path is still free
+   - Never moves or deletes a file because its name looks like one of its own. A
+     kill can leave a `.ddx-new-*` file beside the target; it is safe to delete
+   - Keeps the permission bits of a replaced file, except that the execute bits
+     follow the new one. Accepted limits: extended attributes are not kept, a rename
+     that changes only upper and lower case keeps the old spelling when the content
+     is the same, and a line break in a file name also breaks the displayed line
+   - Resolves the project root, or the global and home skill folders, to real paths.
+     Refuses a root or target inside `.git`, a root that a link leads into another
+     checkout, and below the root any link, nested repository, folder where a file
+     belongs, or the reverse
+   - An `AGENTS.md` or `CLAUDE.md` that is itself a link, dangling or not, is not read
+     or changed. The command names it and goes on, and `--check` says the same
+   - Backups go to a new folder per run,
+     `${XDG_DATA_HOME}/ddx/backups/<time>-<random>/` (default
+     `~/.local/share/ddx/backups/`). Only the user can read them, and they stay until
+     the user deletes them. The command prints the folder when the first copy is
+     done, so also when it fails later
+   - Locks are in `~/.local/share/ddx/locks/`, also when `XDG_DATA_HOME` is set, so
+     two runs for one project always share them. A run waits up to 30 seconds
+   - Refuses a backup or lock folder inside `.git` or inside the project being
+     written. A repository at the home folder itself is therefore refused
    - A recorded file that cannot be removed safely stays in place and on record
    - `ddx update` refreshes the DDx block in `AGENTS.md` only when the block exists
      and no single plugin was named. It never adds the block

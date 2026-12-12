@@ -11,8 +11,12 @@ Update review stamps on documents
 
 Update review stamps on documents.
 
-The command prints each file it changed, and the folder that holds a copy of the
-old ones. It does not commit them.
+The command prints each file it changed. It does not commit them.
+
+Before ddx replaces or removes a file, it copies the old one to a new folder in
+${XDG_DATA_HOME}/ddx/backups/ (default ~/.local/share/ddx/backups/) and prints
+that folder, also when the command then fails. Only you can read the backups.
+They stay there until you delete them.
 
 ```
 ddx doc stamp [paths...] [flags]

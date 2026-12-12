@@ -266,7 +266,8 @@ func initFiles(workingDir string, opts InitOptions, cfg *config.Config) ([]safew
 	if opts.NoGit {
 		return files, nil
 	}
-	if promptPath := cfg.GetMetaPrompt(); promptPath != "" && !opts.SkipClaudeInjection {
+	if promptPath := cfg.GetMetaPrompt(); promptPath != "" && !opts.SkipClaudeInjection &&
+		!skipLink(filepath.Join(workingDir, "CLAUDE.md"), opts.Notice) {
 		// The meta-prompt is optional: skip it when the library lacks it.
 		content, err := metaprompt.Render("CLAUDE.md", cfg.Library.Path, workingDir, promptPath)
 		if err == nil {
@@ -275,7 +276,7 @@ func initFiles(workingDir string, opts InitOptions, cfg *config.Config) ([]safew
 			_, _ = fmt.Fprintf(os.Stderr, "Warning: Failed to inject meta-prompt: %v\n", err)
 		}
 	}
-	agents, err := agentsMDFile(workingDir, true)
+	agents, err := agentsMDFile(workingDir, true, opts.Notice)
 	if err != nil {
 		return nil, fmt.Errorf("reading AGENTS.md: %w", err)
 	}
@@ -304,10 +305,17 @@ func initGlobal(out, notice io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("resolving home directory: %w", err)
 	}
-	roots := []string{globalDir}
-	for _, surface := range []string{".claude", ".agents"} {
-		root := filepath.Join(home, surface, "skills")
-		roots = append(roots, root)
+	surfaces := []string{filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".agents", "skills")}
+	w, err := safewrite.New(append([]string{globalDir}, surfaces...)...)
+	if err != nil {
+		return err
+	}
+	w.Out, w.Notice = out, notice
+	if err := w.Lock(); err != nil {
+		return err
+	}
+	defer w.Close()
+	for _, root := range surfaces {
 		dst := filepath.Join(root, "ddx")
 		if info, err := os.Lstat(dst); err != nil || !info.IsDir() {
 			files = append(files, safewrite.File{Path: dst, Link: filepath.Join(pluginDir, "skills", "ddx")})
@@ -324,16 +332,6 @@ func initGlobal(out, notice io.Writer) error {
 		content := "# DDx global machine configuration — written by ddx init --global\nversion: \"1.0\"\n"
 		files = append(files, safewrite.File{Path: configPath, Data: []byte(content)})
 	}
-
-	w, err := safewrite.New(roots...)
-	if err != nil {
-		return err
-	}
-	w.Out, w.Notice = out, notice
-	if err := w.Lock(); err != nil {
-		return err
-	}
-	defer w.Close()
 	return w.Write(files)
 }
 
@@ -560,8 +558,11 @@ any commit already in the trail.
 // agentsMDFile returns AGENTS.md with a current DDx block, or nothing when it
 // is current. Everything outside the markers is preserved. Without a block, it
 // is appended, or the file created, only if add is set.
-func agentsMDFile(workingDir string, add bool) ([]safewrite.File, error) {
+func agentsMDFile(workingDir string, add bool, notice io.Writer) ([]safewrite.File, error) {
 	path := filepath.Join(workingDir, "AGENTS.md")
+	if skipLink(path, notice) {
+		return nil, nil
+	}
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -582,6 +583,19 @@ func agentsMDFile(workingDir string, add bool) ([]safewrite.File, error) {
 		return nil, nil
 	}
 	return []safewrite.File{{Path: path, Data: []byte(updated)}}, nil
+}
+
+// skipLink reports whether path is a link, dangling or not. Guidance files that
+// are links belong to whoever made the link, so ddx leaves them alone.
+func skipLink(path string, notice io.Writer) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		return false
+	}
+	if notice != nil {
+		_, _ = fmt.Fprintf(notice, "Skipped %s: it is a link.\n", path)
+	}
+	return true
 }
 
 // replaceAgentsBlock swaps the block between the DDx markers. It reports false

@@ -12,7 +12,6 @@ import (
 	"text/tabwriter"
 
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
-	internalgit "github.com/DocumentDrivenDX/ddx/internal/git"
 	"github.com/DocumentDrivenDX/ddx/internal/registry"
 	"github.com/DocumentDrivenDX/ddx/internal/safewrite"
 	"github.com/spf13/cobra"
@@ -41,10 +40,15 @@ Examples:
   ddx plugin install helix --local ../helix --force
   ddx plugin install persona/strict-code-reviewer # Install a single persona
 
-Before writing, the command lists the files it will change. It copies every
-file it replaces or removes to a new folder in ${XDG_DATA_HOME}/ddx/backups/
-and prints that folder. It stops if a target is reached through a link. It
-never commits.`,
+With --local, the plugin folder and its skills become links to your checkout.
+The links can show up in git status. Nothing in the checkout is changed, so
+mark scripts executable there yourself. A script that cannot be read is an
+error.
+
+Before writing, the command lists the files it will change. It stops if a
+target is reached through a link. It never commits.
+
+` + backupHelp,
 		Args: cobra.ExactArgs(1),
 		RunE: f.runPluginInstall,
 	}
@@ -65,9 +69,19 @@ func (f *CommandFactory) runPluginInstall(cmd *cobra.Command, args []string) err
 	name := args[0]
 	cmd.SilenceUsage = true
 
+	// Lock before reading what is installed.
+	w, err := f.fileWriter(global, out, cmd.ErrOrStderr())
+	if err != nil {
+		return err
+	}
+	if err := w.Lock(); err != nil {
+		return err
+	}
+	defer w.Close()
+
 	// Handle --local: install from a local directory instead of registry.
 	if localPath, _ := cmd.Flags().GetString("local"); localPath != "" {
-		return f.installLocal(name, localPath, global, out, cmd.ErrOrStderr())
+		return f.installLocal(w, name, localPath, global, out)
 	}
 
 	if registry.IsResourcePath(name) {
@@ -77,7 +91,7 @@ func (f *CommandFactory) runPluginInstall(cmd *cobra.Command, args []string) err
 		if err != nil {
 			return fmt.Errorf("install resource: %w", err)
 		}
-		if err := f.installPackages([]*registry.Prepared{prepared}, false, out, cmd.ErrOrStderr()); err != nil {
+		if err := f.installPackages(w, []*registry.Prepared{prepared}, false); err != nil {
 			return fmt.Errorf("install resource: %w", err)
 		}
 		fmt.Fprintf(out, "Installed %s\n", name)
@@ -127,7 +141,7 @@ func (f *CommandFactory) runPluginInstall(cmd *cobra.Command, args []string) err
 	if err != nil {
 		return fmt.Errorf("install package: %w", err)
 	}
-	if err := f.installPackages([]*registry.Prepared{prepared}, global, out, cmd.ErrOrStderr()); err != nil {
+	if err := f.installPackages(w, []*registry.Prepared{prepared}, global); err != nil {
 		return fmt.Errorf("install package: %w", err)
 	}
 	fmt.Fprintf(out, "Installed %s %s (%d file(s))\n", pkg.Name, pkg.Version, len(prepared.Files))
@@ -135,15 +149,7 @@ func (f *CommandFactory) runPluginInstall(cmd *cobra.Command, args []string) err
 }
 
 // installPackages writes fetched packages and their install record.
-func (f *CommandFactory) installPackages(packages []*registry.Prepared, global bool, out, notice io.Writer) error {
-	w, err := f.fileWriter(global, packages, out, notice)
-	if err != nil {
-		return err
-	}
-	if err := w.Lock(); err != nil {
-		return err
-	}
-	defer w.Close()
+func (f *CommandFactory) installPackages(w *safewrite.Writer, packages []*registry.Prepared, global bool) error {
 	files, err := f.packageFiles(w, packages, global)
 	if err != nil {
 		return err
@@ -153,21 +159,14 @@ func (f *CommandFactory) installPackages(packages []*registry.Prepared, global b
 
 // fileWriter returns the writer for everything that a project or a global
 // command may change.
-func (f *CommandFactory) fileWriter(global bool, packages []*registry.Prepared, out, notice io.Writer) (*safewrite.Writer, error) {
+func (f *CommandFactory) fileWriter(global bool, out, notice io.Writer) (*safewrite.Writer, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("getting home dir: %w", err)
 	}
 	roots := []string{ddxroot.GlobalDir(), filepath.Join(home, ".agents", "skills"), filepath.Join(home, ".claude", "skills")}
 	if !global {
-		roots = []string{f.WorkingDir, ddxroot.JoinHome(home)}
-		state := ddxroot.Location(context.Background(), f.WorkingDir)
-		if state != ddxroot.InTree(f.WorkingDir) {
-			roots = append(roots, state)
-		}
-	}
-	for _, p := range packages {
-		roots = append(roots, p.Roots...)
+		roots = append(projectRoots(f.WorkingDir), ddxroot.JoinHome(home))
 	}
 	w, err := safewrite.New(roots...)
 	if err != nil {
@@ -182,6 +181,11 @@ func (f *CommandFactory) fileWriter(global bool, packages []*registry.Prepared, 
 func (f *CommandFactory) packageFiles(w *safewrite.Writer, packages []*registry.Prepared, global bool) ([]safewrite.File, error) {
 	if len(packages) == 0 {
 		return nil, nil
+	}
+	for _, p := range packages {
+		if err := w.Allow(p.Roots...); err != nil {
+			return nil, err
+		}
 	}
 	state, err := registry.LoadStateFor(global)
 	if err != nil {
@@ -378,7 +382,7 @@ func (f *CommandFactory) runPluginShow(cmd *cobra.Command, args []string) error 
 // the plugin folder and each skill become links to it. Links go into the
 // project, or with global into the machine-wide tree and the home skill
 // folders. The install record keeps the version the project declares.
-func (f *CommandFactory) installLocal(name, localPath string, global bool, out, notice io.Writer) error {
+func (f *CommandFactory) installLocal(w *safewrite.Writer, name, localPath string, global bool, out io.Writer) error {
 	// Resolve to absolute path. Relative paths are resolved against
 	// f.WorkingDir (the project root).
 	var absPath string
@@ -459,7 +463,12 @@ func (f *CommandFactory) installLocal(name, localPath string, global bool, out, 
 		return fmt.Errorf("FEAT-015: Root.Target must be project-relative; got %s in package %s; update the manifest to use a relative path", pkg.Install.Root.Target, pkg.Name)
 	}
 
-	if issues := filterLocalInstallValidationIssues(absPath, registry.ValidatePackageStructure(absPath, pkg)); len(issues) > 0 {
+	// Broken links elsewhere in the checkout do no harm: nothing is copied. A
+	// broken skill link fails below.
+	issues := slices.DeleteFunc(registry.ValidatePackageStructure(absPath, pkg), func(i registry.ValidationIssue) bool {
+		return strings.HasPrefix(i.Message, "broken symlink")
+	})
+	if len(issues) > 0 {
 		return fmt.Errorf("validating package structure: %s", registry.JoinValidationIssues(issues))
 	}
 
@@ -486,14 +495,9 @@ func (f *CommandFactory) installLocal(name, localPath string, global bool, out, 
 		files = append(files, scripts.Files...)
 	}
 
-	w, err := f.fileWriter(global, []*registry.Prepared{scripts}, out, notice)
-	if err != nil {
+	if err := w.Allow(scripts.Roots...); err != nil {
 		return err
 	}
-	if err := w.Lock(); err != nil {
-		return err
-	}
-	defer w.Close()
 	if err := w.Write(files); err != nil {
 		return err
 	}
@@ -665,136 +669,6 @@ func defaultString(value, fallback string) string {
 		return value
 	}
 	return fallback
-}
-
-func filterLocalInstallValidationIssues(root string, issues []registry.ValidationIssue) []registry.ValidationIssue {
-	filtered := issues[:0]
-	roots := localInstallRootAliases(root)
-	ignoreCache := map[string]bool{}
-	for _, issue := range issues {
-		if rel, ok := localInstallIssueRel(roots, issue.Path); ok &&
-			(shouldSkipLocalInstallIssue(rel) || localInstallPathIsGitIgnored(root, rel, ignoreCache)) {
-			continue
-		}
-		filtered = append(filtered, issue)
-	}
-	return filtered
-}
-
-// localInstallPathIsGitIgnored reports whether rel (a slash path relative to
-// the local install source root) is gitignored in the source repository.
-// ddx plugin install --local must not fail validation on broken symlinks that live
-// under gitignored scratch/tmp paths (e.g. doctor/home/.codex/tmp/...) the
-// operator never intended to ship. Returns false when the source is not a git
-// repo or git is unavailable, leaving the well-known-prefix skip list as the
-// fallback.
-func localInstallPathIsGitIgnored(root, rel string, cache map[string]bool) bool {
-	rel = strings.TrimSpace(rel)
-	if rel == "" {
-		return false
-	}
-	if cached, ok := cache[rel]; ok {
-		return cached
-	}
-	// git check-ignore exits 0 when the path is ignored, 1 when it is not, and
-	// 128 when the source is not a git repository — treat anything but 0 as
-	// "not ignored" so non-git sources fall through to the prefix skip list.
-	cmd := internalgit.Command(context.Background(), root, "check-ignore", "-q", "--", filepath.FromSlash(rel))
-	ignored := cmd.Run() == nil
-	cache[rel] = ignored
-	return ignored
-}
-
-func localInstallRootAliases(root string) []string {
-	seen := map[string]bool{}
-	var roots []string
-	add := func(path string) {
-		if strings.TrimSpace(path) == "" {
-			return
-		}
-		abs, err := filepath.Abs(path)
-		if err != nil {
-			abs = path
-		}
-		if !seen[abs] {
-			seen[abs] = true
-			roots = append(roots, abs)
-		}
-		if resolved, err := filepath.EvalSymlinks(abs); err == nil && resolved != "" && !seen[resolved] {
-			seen[resolved] = true
-			roots = append(roots, resolved)
-		}
-	}
-	add(root)
-	return roots
-}
-
-func localInstallIssueRel(roots []string, path string) (string, bool) {
-	for _, candidate := range localInstallPathAliases(path) {
-		for _, root := range roots {
-			rel, err := filepath.Rel(root, candidate)
-			if err != nil || rel == "." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." {
-				continue
-			}
-			return filepath.ToSlash(rel), true
-		}
-	}
-	return "", false
-}
-
-func localInstallPathAliases(path string) []string {
-	seen := map[string]bool{}
-	var aliases []string
-	add := func(candidate string) {
-		if strings.TrimSpace(candidate) == "" {
-			return
-		}
-		abs, err := filepath.Abs(candidate)
-		if err != nil {
-			abs = candidate
-		}
-		if !seen[abs] {
-			seen[abs] = true
-			aliases = append(aliases, abs)
-		}
-	}
-	add(path)
-	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != "" {
-		add(resolved)
-	}
-	dir := filepath.Dir(path)
-	base := filepath.Base(path)
-	if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil && resolvedDir != "" {
-		add(filepath.Join(resolvedDir, base))
-	}
-	return aliases
-}
-
-func shouldSkipLocalInstallIssue(rel string) bool {
-	rel = strings.TrimPrefix(filepath.ToSlash(rel), "./")
-	for _, prefix := range []string{
-		".git/",
-		".ddx/plugins/",
-		".ddx/agent-logs/",
-		".ddx/executions/",
-		".ddx/exec-runs.d/",
-		".ddx/server/",
-		".ddx/tsnet/",
-		".ddx/workers/",
-		".ddx/coordination/",
-		"node_modules/",
-		"tmp/",
-		"website/node_modules/",
-		"website/public/",
-		"website/resources/",
-		"website/test-results/",
-		"website/playwright-report/",
-	} {
-		if strings.HasPrefix(rel, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 // newVerifyCommand creates the "ddx verify" command.

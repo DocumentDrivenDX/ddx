@@ -473,7 +473,11 @@ func TestInstallGlobal_WritesToGlobalTreeAndAgentLinks(t *testing.T) {
 	prepared, err := registry.PreparePackage(pkg, globalDir)
 	require.NoError(t, err)
 	factory := NewCommandFactory(t.TempDir())
-	require.NoError(t, factory.installPackages([]*registry.Prepared{prepared}, true, io.Discard, io.Discard), "global install must succeed")
+	w, err := factory.fileWriter(true, io.Discard, io.Discard)
+	require.NoError(t, err)
+	require.NoError(t, w.Lock())
+	defer w.Close()
+	require.NoError(t, factory.installPackages(w, []*registry.Prepared{prepared}, true), "global install must succeed")
 
 	// Assert: plugin dir exists in global XDG tree.
 	globalPluginDir := filepath.Join(xdgDataHome, "ddx", "global", "plugins", pluginName)

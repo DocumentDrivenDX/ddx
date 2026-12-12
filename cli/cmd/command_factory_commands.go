@@ -4,6 +4,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// backupHelp goes into the help of every command that replaces files.
+const backupHelp = `Before ddx replaces or removes a file, it copies the old one to a new folder in
+${XDG_DATA_HOME}/ddx/backups/ (default ~/.local/share/ddx/backups/) and prints
+that folder, also when the command then fails. Only you can read the backups.
+They stay there until you delete them.`
+
 // newInitCommand creates a fresh init command
 func (f *CommandFactory) newInitCommand() *cobra.Command {
 	cmd := &cobra.Command{
@@ -15,12 +21,14 @@ This command:
 • Creates a .ddx/config.yaml configuration file
 • Adds DDx rules to .gitignore and a DDx block to AGENTS.md
 • Lists the files it changes and leaves the commit to you
-• Copies a file to ${XDG_DATA_HOME}/ddx/backups/ before replacing it
+• Leaves AGENTS.md or CLAUDE.md alone if it is a link, and says so
 
 Examples:
   ddx init                  # Initialize DDx in current project
   ddx init --force          # Reinitialize, keeping existing settings
-  ddx init --no-git         # Work outside a git repository`,
+  ddx init --no-git         # Work outside a git repository
+
+` + backupHelp,
 		Args: cobra.NoArgs,
 		RunE: f.runInit,
 	}
@@ -115,10 +123,11 @@ Targets:
   all        - Update shipped skills, an existing DDx block in AGENTS.md,
                and installed plugins (default)
 
-Before writing, the command lists the files it will change. It copies every
-file it replaces or removes to a new folder in ${XDG_DATA_HOME}/ddx/backups/
-and prints that folder. It stops if a target is reached through a link. It
+Before writing, the command lists the files it will change. It stops if a
+target is reached through a link, but skips an AGENTS.md that is a link. It
 never commits.
+
+` + backupHelp + `
 
 Examples:
   ddx update           # Refresh shipped skills and update installed packages
@@ -180,7 +189,9 @@ Examples:
   ddx config set key value      # Set specific value
   ddx config get key            # Get specific value
   ddx config edit               # Edit config in $EDITOR
-  cat .ddx/config.yaml          # View current config`,
+  cat .ddx/config.yaml          # View current config
+
+` + backupHelp,
 		RunE: f.runConfig,
 	}
 

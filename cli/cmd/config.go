@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -154,19 +155,24 @@ func configGet(workingDir string, key string, global bool) (string, error) {
 
 // configSet sets a configuration value
 func (f *CommandFactory) configSet(key, value string, global bool) error {
-	workingDir := f.WorkingDir
 	setting, err := parseSetting(key, value)
 	if err != nil {
 		return err
 	}
-	data, err := readSettings(configGetPath(workingDir, global))
+	w, err := f.lockSettings(global)
+	if err != nil {
+		return err
+	}
+	defer w.Close()
+	path := configGetPath(f.WorkingDir, global)
+	data, err := readSettings(path)
 	if err != nil {
 		return err
 	}
 	if data, err = config.EditSettings(data, setting); err != nil {
 		return err
 	}
-	return f.saveSettings(configGetPath(workingDir, global), data)
+	return saveSettings(w, path, data)
 }
 
 // readSettings returns the text of a settings file, or the defaults if there is
@@ -230,6 +236,11 @@ func configValidate(workingDir string) error {
 
 // configReset resets configuration to defaults
 func (f *CommandFactory) configReset(global bool) error {
+	w, err := f.lockSettings(global)
+	if err != nil {
+		return err
+	}
+	defer w.Close()
 	path := configGetPath(f.WorkingDir, global)
 	data, err := readSettings(path)
 	if err != nil {
@@ -238,7 +249,7 @@ func (f *CommandFactory) configReset(global bool) error {
 	if data, err = config.ResetSettings(data); err != nil {
 		return err
 	}
-	return f.saveSettings(path, data)
+	return saveSettings(w, path, data)
 }
 
 // configListFiles returns a list of configuration file locations
@@ -293,19 +304,43 @@ func configGetPath(workingDir string, global bool) string {
 	return ".ddx/config.yaml"
 }
 
+// lockSettings returns a locked writer for the project's or the user's settings.
+// Take it before reading the settings that will be changed.
+func (f *CommandFactory) lockSettings(global bool) (*safewrite.Writer, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("getting home dir: %w", err)
+	}
+	roots := []string{ddxroot.JoinHome(home)}
+	if !global {
+		project := resolveDDxProjectRoot(f.WorkingDir)
+		roots = projectRoots(project)
+		if project != f.WorkingDir { // profiles are written there
+			roots = append(roots, f.WorkingDir)
+		}
+	}
+	w, err := safewrite.New(roots...)
+	if err != nil {
+		return nil, err
+	}
+	w.Notice = os.Stderr
+	return w, w.Lock()
+}
+
+// projectRoots returns a checkout and, if it is elsewhere, its state folder.
+func projectRoots(project string) []string {
+	roots := []string{project}
+	if state := ddxroot.Location(context.Background(), project); state != ddxroot.InTree(project) {
+		roots = append(roots, state)
+	}
+	return roots
+}
+
 // saveSettings replaces a settings file, if the new text loads.
-func (f *CommandFactory) saveSettings(path string, data []byte) error {
+func saveSettings(w *safewrite.Writer, path string, data []byte) error {
 	if _, err := config.ParseSettings(path, data); err != nil {
 		return fmt.Errorf("the new settings are not valid, nothing was changed: %w", err)
 	}
-	w, err := f.fileWriter(false, nil, nil, os.Stderr)
-	if err != nil {
-		return err
-	}
-	if err := w.Lock(); err != nil {
-		return err
-	}
-	defer w.Close()
 	return w.Write([]safewrite.File{{Path: path, Data: data}})
 }
 
@@ -527,6 +562,11 @@ func (f *CommandFactory) createProfile(cmd *cobra.Command, profileName string) e
 	}
 
 	profilePath := fmt.Sprintf(".ddx.%s.yml", profileName)
+	w, err := f.lockSettings(false)
+	if err != nil {
+		return err
+	}
+	defer w.Close()
 
 	// Check if profile already exists
 	if _, err := os.Stat(profilePath); err == nil {
@@ -538,7 +578,7 @@ func (f *CommandFactory) createProfile(cmd *cobra.Command, profileName string) e
 	if err != nil {
 		return err
 	}
-	if err := f.saveSettings(profilePath, data); err != nil {
+	if err := saveSettings(w, profilePath, data); err != nil {
 		return fmt.Errorf("failed to write profile configuration: %w", err)
 	}
 
@@ -647,6 +687,11 @@ func activateProfile(cmd *cobra.Command, profileName string) error {
 func (f *CommandFactory) copyProfile(cmd *cobra.Command, sourceProfile, destProfile string) error {
 	sourcePath := fmt.Sprintf(".ddx.%s.yml", sourceProfile)
 	destPath := fmt.Sprintf(".ddx.%s.yml", destProfile)
+	w, err := f.lockSettings(false)
+	if err != nil {
+		return err
+	}
+	defer w.Close()
 
 	// Check if source profile exists
 	if _, err := os.Stat(sourcePath); os.IsNotExist(err) {
@@ -662,7 +707,7 @@ func (f *CommandFactory) copyProfile(cmd *cobra.Command, sourceProfile, destProf
 	if err != nil {
 		return fmt.Errorf("failed to load source profile: %w", err)
 	}
-	if err := f.saveSettings(destPath, data); err != nil {
+	if err := saveSettings(w, destPath, data); err != nil {
 		return fmt.Errorf("failed to write destination profile: %w", err)
 	}
 

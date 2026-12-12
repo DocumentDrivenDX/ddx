@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
@@ -122,7 +125,7 @@ func TestUpdate_BacksUpWhatItReplacesWhateverGitSays(t *testing.T) {
 		output, err := te.RunCommand("update")
 		require.NoError(t, err, output)
 		assert.Contains(t, output, "replace  "+filepath.FromSlash(shippedSkill))
-		assert.Contains(t, output, "Backed up 1 file(s) to "+ddxroot.DataDir("backups"))
+		assert.Contains(t, output, "Old files are backed up in "+ddxroot.DataDir("backups"))
 		want = append(want, state)
 		assert.ElementsMatch(t, want, backupsOf(t, skill))
 	}
@@ -194,7 +197,6 @@ func TestUpdate_FailedDownloadChangesNothing(t *testing.T) {
 // points to must stay as it was.
 func TestCommands_NeverFollowLinks(t *testing.T) {
 	const doc = "---\nddx:\n  id: helix.prd\n---\n# PRD\n"
-	block := "# Mine\n\n" + agentsMarkerStart + "\nold\n" + agentsMarkerEnd + "\n"
 	tests := []struct {
 		name, link string
 		file       string // below the linked folder; empty when the link is to a file
@@ -202,8 +204,6 @@ func TestCommands_NeverFollowLinks(t *testing.T) {
 		args       []string
 	}{
 		{"init .gitignore", ".gitignore", "", "mine\n", []string{"init", "--force"}},
-		{"init AGENTS.md", "AGENTS.md", "", "# Mine\n", []string{"init", "--force"}},
-		{"update AGENTS.md", "AGENTS.md", "", block, []string{"update"}},
 		{"stamp", "docs/prd.md", "", doc, []string{"doc", "stamp", "docs/prd.md"}},
 		{"update skills", ".agents", "skills/ddx-stale/SKILL.md", "mine\n", []string{"update"}},
 		{"update plugin", ".ddx/plugins/helix", "guide.md", "mine\n", []string{"update", "helix"}},
@@ -262,27 +262,144 @@ func TestCommands_NeverFollowLinks(t *testing.T) {
 	})
 }
 
-// TestUpdate_WhileAnotherRunFinishes pauses one update after its download. A
-// second one finishes and the user edits its result.
-func TestUpdate_WhileAnotherRunFinishes(t *testing.T) {
+// TestLinkedGuidanceFilesAreSkipped covers links to a file and to nothing.
+func TestLinkedGuidanceFilesAreSkipped(t *testing.T) {
+	block := "# Mine\n\n" + agentsMarkerStart + "\nold\n" + agentsMarkerEnd + "\n"
+	for _, dangling := range []bool{false, true} {
+		for _, args := range [][]string{{"update", "--check"}, {"update"}, {"init", "--force"}} {
+			name := strings.Join(args, " ")
+			if dangling {
+				name += " dangling"
+			}
+			t.Run(name, func(t *testing.T) {
+				isolateHome(t)
+				te := NewTestEnvironment(t)
+				writeString(t, filepath.Join(te.Dir, ddxroot.DirName, "config.yaml"), "version: \"1.0\"\nlibrary:\n  path: lib\n  repository: {url: https://example.com/l, branch: main}\nsystem:\n  meta_prompt: p.md\n")
+				writeString(t, filepath.Join(te.Dir, "lib", "prompts", "p.md"), "prompt\n")
+				skipped := []string{"AGENTS.md"}
+				if args[0] == "init" {
+					skipped = append(skipped, "CLAUDE.md")
+				}
+				for _, file := range skipped {
+					target := filepath.Join(t.TempDir(), "outside.md")
+					if !dangling {
+						writeString(t, target, block)
+					}
+					require.NoError(t, os.Symlink(target, filepath.Join(te.Dir, file)))
+					defer func() {
+						if dangling {
+							assert.NoFileExists(t, target)
+						} else {
+							assert.Equal(t, block, readString(t, target))
+						}
+						got, err := os.Readlink(filepath.Join(te.Dir, file))
+						require.NoError(t, err)
+						assert.Equal(t, target, got)
+					}()
+				}
+				output, err := te.RunCommand(args...)
+				require.NoError(t, err, output)
+				for _, file := range skipped {
+					assert.Contains(t, output, "Skipped "+filepath.Join(te.Dir, file)+": it is a link.")
+				}
+				if len(args) == 1 {
+					assert.FileExists(t, filepath.Join(te.Dir, shippedSkill), "the rest goes on")
+				}
+			})
+		}
+	}
+}
+
+// TestUpdate_WaitsForAnotherRun starts a second update while the first one
+// downloads. The second must read the record only after the first is done.
+func TestUpdate_WaitsForAnotherRun(t *testing.T) {
 	isolateHome(t)
 	te := NewTestEnvironment(t)
 	writeRegistryInstalled(t, []registry.InstalledEntry{{Name: "helix", Version: "0.1.0"}})
-	guide := filepath.Join(te.Dir, ddxroot.DirName, "plugins", "helix", "guide.md")
-	factory := servedFactory(t, te.Dir, map[string]string{"guide.md": "first run\n"})
-	fetch := factory.updatePreparePackage
+	plugin := filepath.Join(te.Dir, ddxroot.DirName, "plugins", "helix")
+	factory := servedFactory(t, te.Dir, map[string]string{"guide.md": "first run\n", "extra.md": "x\n"})
+	second := servedFactory(t, te.Dir, map[string]string{"guide.md": "second run\n"})
+	fetch, done := factory.updatePreparePackage, make(chan error, 1)
 	factory.updatePreparePackage = func(pkg *registry.Package, root string) (*registry.Prepared, error) {
-		p, err := fetch(pkg, root)
-		output, runErr := runServed(t, te.Dir, map[string]string{"guide.md": "second run\n", "extra.md": "x\n"}, "update")
-		require.NoError(t, runErr, output)
-		writeString(t, guide, "edit\n")
-		return p, err
+		go func() {
+			_, err := executeCommand(second.NewRootCommand(), "update", "--force")
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			t.Errorf("the second run did not wait: %v", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		return fetch(pkg, root)
 	}
 	output, err := executeCommand(factory.NewRootCommand(), "update")
 	require.NoError(t, err, output)
-	assert.Equal(t, "first run\n", readString(t, guide))
-	assert.Equal(t, []string{"edit\n"}, backupsOf(t, guide))
-	assert.NoFileExists(t, filepath.Join(filepath.Dir(guide), "extra.md"), "the second run's record must be used")
+	require.NoError(t, <-done)
+	assert.Equal(t, "second run\n", readString(t, filepath.Join(plugin, "guide.md")))
+	assert.Equal(t, []string{"first run\n"}, backupsOf(t, filepath.Join(plugin, "guide.md")))
+	assert.NoFileExists(t, filepath.Join(plugin, "extra.md"), "the first run's record must be used")
+}
+
+func TestConfigSet_TwoAtOnceKeepBoth(t *testing.T) {
+	isolateHome(t)
+	te := NewTestEnvironment(t)
+	for i := range 10 {
+		value := fmt.Sprintf("v%d", i)
+		done := make(chan error, 2)
+		for _, key := range []string{"library.path", "library.repository.branch"} {
+			go func() { done <- NewCommandFactory(te.Dir).configSet(key, value, false) }()
+		}
+		require.NoError(t, <-done)
+		require.NoError(t, <-done)
+		cfg, err := config.LoadWithWorkingDir(te.Dir)
+		require.NoError(t, err)
+		assert.Equal(t, value, cfg.Library.Path)
+		assert.Equal(t, value, cfg.Library.Repository.Branch)
+	}
+}
+
+// TestConfigSet_WritesNothingInGit saves settings of a project whose state
+// folder is outside the checkout and does not exist yet.
+func TestConfigSet_WritesNothingInGit(t *testing.T) {
+	for _, args := range [][]string{{"config", "set", "library.path", "custom"}, {"config", "--reset"}, {"config", "get", "library.path"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			home := isolateHome(t)
+			dir := t.TempDir()
+			gitIn(t, dir, "init", "-b", "main")
+			gitIn(t, dir, "remote", "add", "origin", "https://example.com/a/b.git")
+			trace := filepath.Join(t.TempDir(), "trace")
+			t.Setenv("GIT_TRACE", trace)
+			output, err := executeCommand(NewCommandFactory(dir).NewRootCommand(), args...)
+			require.NoError(t, err, output)
+			log := readString(t, trace)
+			assert.Contains(t, log, "remote get-url origin", "the trace must show what ddx runs")
+			assert.NotRegexp(t, `git (init|add|commit|config|update-ref|maintenance|gc)\b`, log)
+			require.NoError(t, filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+				assert.NotEqual(t, ".git", d.Name(), path)
+				return err
+			}))
+			if args[1] == "set" {
+				cfg, err := config.LoadWithWorkingDir(dir)
+				require.NoError(t, err)
+				assert.Equal(t, "custom", cfg.Library.Path)
+				assert.NoDirExists(t, filepath.Join(dir, ddxroot.DirName))
+			}
+		})
+	}
+}
+
+func TestInitGlobal_RefusesSkillsFolderInAnotherCheckout(t *testing.T) {
+	home := isolateHome(t)
+	other := t.TempDir()
+	gitIn(t, other, "init")
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o755))
+	require.NoError(t, os.Mkdir(filepath.Join(other, "skills"), 0o755))
+	require.NoError(t, os.Symlink(filepath.Join(other, "skills"), filepath.Join(home, ".claude", "skills")))
+	_, err := executeCommand(NewCommandFactory(t.TempDir()).NewRootCommand(), "init", "--global")
+	require.ErrorContains(t, err, "into another checkout")
+	entries, err := os.ReadDir(filepath.Join(other, "skills"))
+	require.NoError(t, err)
+	assert.Empty(t, entries)
 }
 
 func TestUpdate_FileAndFolderWithOneName(t *testing.T) {
@@ -375,7 +492,7 @@ func TestInitGlobal_KeepsPersonalFiles(t *testing.T) {
 	}
 	output, err := executeCommand(NewCommandFactory(t.TempDir()).NewRootCommand(), "init", "--global")
 	require.NoError(t, err, output)
-	assert.Contains(t, output, "Backed up 3 file(s) to ")
+	assert.Contains(t, output, "Old files are backed up in ")
 	for _, path := range replaced {
 		assert.Contains(t, readString(t, path), "name: ddx", path)
 		assert.Equal(t, []string{"edited\n"}, backupsOf(t, path), path)
@@ -400,7 +517,7 @@ func TestInitForce_KeepsOtherSettings(t *testing.T) {
 	writeString(t, path, old)
 	output, err := te.RunCommand("init", "--force", "--branch", "next")
 	require.NoError(t, err, output)
-	assert.Contains(t, output, "Backed up")
+	assert.Contains(t, output, "Old files are backed up in ")
 	assert.Equal(t, yamlOf(t, strings.Replace(old, "branch: main", "branch: next", 1)), yamlOf(t, readString(t, path)))
 	assert.Contains(t, readString(t, path), "# mine")
 	assert.Equal(t, []string{old}, backupsOf(t, path))
@@ -440,13 +557,26 @@ func TestInitAndStamp_UnderAFileSizeLimit(t *testing.T) {
 				out, err := cmd.CombinedOutput()
 				return string(out), err
 			}
-			out, err := run("ulimit -f 2; ") // 512-byte blocks
-			require.Error(t, err, out)
-			assert.Equal(t, tt.content, readString(t, path))
-			out, err = run("")
+			// 1 KiB stops the backup. 2 KiB lets it through and stops the new file.
+			for _, limit := range []string{"1", "2"} {
+				out, err := run("ulimit -f " + limit + "; ")
+				require.Error(t, err, out)
+				assert.True(t, readString(t, path) == tt.content, "the original must stay whole")
+				left, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".ddx-new-*"))
+				require.NoError(t, err)
+				assert.Empty(t, left)
+				if saved := backupsOf(t, path); limit == "1" {
+					assert.Empty(t, saved, "a partial copy must not look like a backup")
+				} else {
+					assert.Len(t, saved, 1)
+				}
+			}
+			out, err := run("")
 			require.NoError(t, err, out)
-			assert.NotEqual(t, tt.content, readString(t, path))
-			assert.Equal(t, []string{tt.content}, backupsOf(t, path))
+			assert.False(t, readString(t, path) == tt.content)
+			for _, saved := range backupsOf(t, path) {
+				assert.True(t, saved == tt.content, "every backup must be whole")
+			}
 		})
 	}
 }

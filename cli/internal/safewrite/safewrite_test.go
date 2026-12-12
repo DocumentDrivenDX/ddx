@@ -2,7 +2,6 @@ package safewrite
 
 import (
 	"bytes"
-	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -46,7 +45,8 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	_ = os.Setenv("XDG_DATA_HOME", home)
+	_ = os.Setenv("HOME", home)
+	_ = os.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
 	code := m.Run()
 	_ = os.RemoveAll(home)
 	os.Exit(code)
@@ -91,11 +91,12 @@ func backups(t *testing.T, path string) []string {
 	return contents
 }
 
-func noAsides(t *testing.T, dir string) {
+// leftovers returns the temporary files that are still in dir.
+func leftovers(t *testing.T, dir string) []string {
 	t.Helper()
-	left, err := filepath.Glob(filepath.Join(dir, asidePrefix+"*"))
+	left, err := filepath.Glob(filepath.Join(dir, ".ddx-new-*"))
 	require.NoError(t, err)
-	assert.Empty(t, left)
+	return left
 }
 
 func TestWrite_ReplacesAndBacksUp(t *testing.T) {
@@ -110,10 +111,11 @@ func TestWrite_ReplacesAndBacksUp(t *testing.T) {
 	assert.NoFileExists(t, gone)
 	assert.Equal(t, []string{"mine"}, backups(t, a))
 	assert.Equal(t, []string{"old"}, backups(t, gone))
-	assert.Contains(t, notice, "Backed up 2 file(s) to "+ddxroot.DataDir("backups"))
-	noAsides(t, dir)
+	assert.Contains(t, notice, "Old files are backed up in "+ddxroot.DataDir("backups"))
+	assert.Contains(t, notice, "until you delete them")
+	assert.Empty(t, leftovers(t, dir))
 
-	folder := strings.TrimSpace(strings.SplitN(notice, " to ", 2)[1])
+	folder := strings.SplitN(strings.SplitN(notice, " in ", 2)[1], "\n", 2)[0]
 	info, err := os.Stat(folder)
 	require.NoError(t, err)
 	if runtime.GOOS != "windows" {
@@ -146,7 +148,7 @@ func TestWrite_SameContentAndMode(t *testing.T) {
 	require.NoError(t, os.Chmod(path, 0o700))
 	notice, err = write(t, dir, File{Path: path, Data: []byte("same"), Mode: 0o644})
 	require.NoError(t, err)
-	assert.Contains(t, notice, "Backed up 1 file")
+	assert.Contains(t, notice, "Old files are backed up")
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	assert.Equal(t, fs.FileMode(0o600), info.Mode().Perm(), "a private file stays private")
@@ -234,13 +236,62 @@ func TestWrite_CaseOnlyRename(t *testing.T) {
 	}
 }
 
+func TestWrite_RefusesRoots(t *testing.T) {
+	base, err := resolve(t.TempDir())
+	require.NoError(t, err)
+	project := filepath.Join(base, "project")
+	put(t, filepath.Join(project, ".git", "config"), "git's")
+	put(t, filepath.Join(project, "skills", "config"), "theirs")
+	for name, to := range map[string]string{
+		"into .git":                filepath.Join(project, ".git"),
+		"into another checkout":    filepath.Join(project, "skills"),
+		"to the top of a checkout": project,
+		"to a missing folder":      filepath.Join(base, "none"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			link := filepath.Join(t.TempDir(), "skills")
+			require.NoError(t, os.Symlink(to, link))
+			w, err := New(link)
+			if err == nil {
+				require.NoError(t, w.Lock())
+				defer w.Close()
+				err = w.Write([]File{{Path: filepath.Join(link, "config"), Data: []byte("new")}})
+			}
+			if to == project { // the usual way to reach a checkout through a link
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Equal(t, "git's", read(t, filepath.Join(project, ".git", "config")))
+			assert.Equal(t, "theirs", read(t, filepath.Join(project, "skills", "config")))
+		})
+	}
+}
+
+func TestLock_RefusesItsFoldersInTheWrongPlace(t *testing.T) {
+	project := t.TempDir()
+	path := filepath.Join(project, "a.md")
+	put(t, path, "mine")
+	for _, place := range []string{filepath.Join(project, ".git"), filepath.Join(project, "data"), filepath.Join(t.TempDir(), ".git")} {
+		for _, name := range []string{"XDG_DATA_HOME", "HOME"} {
+			t.Run(name+" "+filepath.Base(place), func(t *testing.T) {
+				t.Setenv(name, place)
+				w, err := New(project)
+				require.NoError(t, err)
+				require.ErrorContains(t, w.Lock(), "refusing to use")
+				require.Error(t, w.Write([]File{{Path: path, Data: []byte("new")}}))
+				assert.Equal(t, "mine", read(t, path))
+				assert.NoDirExists(t, place)
+			})
+		}
+	}
+}
+
 func TestWrite_KillBetweenSteps(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs a kill that leaves no chance to clean up")
 	}
-	for _, step := range []string{
-		"start", "new file written", "old file set aside", "new file in place", "backup checked", "old file deleted",
-	} {
+	for _, step := range []string{"backup written", "backup checked", "new file written", "new file in place"} {
 		t.Run(step, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "a.md")
@@ -251,81 +302,106 @@ func TestWrite_KillBetweenSteps(t *testing.T) {
 			require.ErrorAs(t, cmd.Run(), &exit)
 			require.Equal(t, -1, exit.ExitCode(), "the program must have been killed")
 
-			aside, err := filepath.Glob(filepath.Join(dir, asidePrefix+"*", "old-a.md"))
-			require.NoError(t, err)
-			if _, statErr := os.Stat(path); errors.Is(statErr, fs.ErrNotExist) {
-				require.Len(t, aside, 1)
-				assert.Equal(t, "mine", read(t, aside[0]))
-			} else {
-				assert.Contains(t, []string{"mine", "new"}, read(t, path), "never a partial file")
+			want, saved := "mine", []string{"mine"}
+			if step == "new file in place" {
+				want = "new"
 			}
+			if step == "backup written" {
+				saved = nil
+			}
+			assert.Equal(t, want, read(t, path), "never missing, never partial")
+			assert.Equal(t, saved, backups(t, path), "an unchecked copy has no final name")
 
-			_, err = write(t, dir, File{Path: path, Data: []byte("new")})
+			_, err := write(t, dir, File{Path: path, Data: []byte("new")})
 			require.NoError(t, err, "the next run must not be blocked by a lock or leftovers")
 			assert.Equal(t, "new", read(t, path))
 			assert.Contains(t, backups(t, path), "mine")
-			noAsides(t, dir)
 		})
 	}
 }
 
-func TestWrite_EditInTheLastMoment(t *testing.T) {
+func TestWrite_NeverTouchesFilesThatLookLikeItsOwn(t *testing.T) {
+	dir := t.TempDir()
+	path, lookalike := filepath.Join(dir, "a.md"), filepath.Join(dir, ".ddx-new-personal")
+	put(t, path, "old")
+	put(t, lookalike, "personal")
+	_, err := write(t, dir, File{Path: path, Data: []byte("new")})
+	require.NoError(t, err)
+	assert.Equal(t, "personal", read(t, lookalike))
+}
+
+func TestWrite_ChangedTargetIsLeftAlone(t *testing.T) {
 	t.Cleanup(func() { atStep = func(string) {} })
-	run := func(t *testing.T, at string, edit func(path string)) (string, error) {
+	tests := map[string]struct {
+		at   string
+		old  bool
+		file File
+	}{
+		"replaced": {"new file written", true, File{Data: []byte("new")}},
+		"removed":  {"backup checked", true, File{Remove: true}},
+		"new":      {"new file written", false, File{Data: []byte("new")}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "a.md")
+			if tt.old {
+				put(t, path, "mine")
+			}
+			atStep = func(step string) {
+				if step == tt.at {
+					put(t, path, "edit")
+				}
+			}
+			tt.file.Path = path
+			notice, err := write(t, dir, tt.file)
+			require.Error(t, err)
+			assert.Equal(t, "edit", read(t, path))
+			assert.Empty(t, leftovers(t, dir))
+			if tt.old {
+				require.ErrorContains(t, err, "it changed while ddx was working")
+				assert.Equal(t, []string{"mine"}, backups(t, path))
+				assert.Contains(t, notice, "Old files are backed up in", "also when the command fails")
+			}
+		})
+	}
+}
+
+func TestWrite_FailedBackup(t *testing.T) {
+	t.Cleanup(func() { atStep = func(string) {} })
+	t.Run("no folder", func(t *testing.T) {
+		data := t.TempDir()
+		t.Setenv("XDG_DATA_HOME", data)
+		put(t, filepath.Join(data, "ddx", "backups"), "a file in the way")
 		dir := t.TempDir()
 		path := filepath.Join(dir, "a.md")
 		put(t, path, "mine")
+		_, err := write(t, dir, File{Path: path, Data: []byte("new")})
+		require.ErrorContains(t, err, "the file was left alone")
+		assert.Equal(t, "mine", read(t, path))
+	})
+	t.Run("a bad copy gets no final name", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "a.md")
+		put(t, path, "mine")
+		real, err := resolve(dir)
+		require.NoError(t, err)
 		atStep = func(step string) {
-			if step == at {
-				edit(path)
+			if step == "backup written" {
+				copies, err := filepath.Glob(filepath.Join(ddxroot.DataDir("backups"), "*", real, "partial-*"))
+				require.NoError(t, err)
+				require.Len(t, copies, 1)
+				require.NoError(t, os.Truncate(copies[0], 2))
 			}
 		}
-		_, err := write(t, dir, File{Path: path, Data: []byte("new")})
-		atStep = func(string) {}
-		return path, err
-	}
-	t.Run("before the rename it reaches the backup", func(t *testing.T) {
-		path, err := run(t, "new file written", func(path string) { put(t, path, "edit") })
+		notice, err := write(t, dir, File{Path: path, Data: []byte("new")})
+		require.ErrorContains(t, err, "the copy does not match")
+		assert.Empty(t, notice)
+		assert.Equal(t, "mine", read(t, path))
+		left, err := filepath.Glob(filepath.Join(ddxroot.DataDir("backups"), "*", real, "*"))
 		require.NoError(t, err)
-		assert.Equal(t, "new", read(t, path))
-		assert.Equal(t, []string{"edit"}, backups(t, path))
+		assert.Empty(t, left)
 	})
-	t.Run("a file created after the rename is not replaced", func(t *testing.T) {
-		path, err := run(t, "old file set aside", func(path string) { put(t, path, "edit") })
-		require.ErrorContains(t, err, "the original is in")
-		assert.Equal(t, "edit", read(t, path))
-		_, err = write(t, filepath.Dir(path), File{Path: path, Data: []byte("new")})
-		require.NoError(t, err)
-		assert.ElementsMatch(t, []string{"mine", "edit"}, backups(t, path))
-	})
-	t.Run("when the backup fails the original returns and the edit is kept", func(t *testing.T) {
-		path, err := run(t, "new file in place", func(path string) {
-			put(t, path, "edit")
-			old, globErr := filepath.Glob(filepath.Join(filepath.Dir(path), asidePrefix+"*", "old-a.md"))
-			require.NoError(t, globErr)
-			require.Len(t, old, 1)
-			require.NoError(t, os.Remove(old[0])) // stands in for a file that cannot be copied
-			require.NoError(t, os.Mkdir(old[0], 0o755))
-		})
-		require.ErrorContains(t, err, "the backup failed")
-		assert.DirExists(t, path)
-		kept, err := filepath.Glob(filepath.Join(filepath.Dir(path), asidePrefix+"*", "new-a.md"))
-		require.NoError(t, err)
-		require.Len(t, kept, 1)
-		assert.Equal(t, "edit", read(t, kept[0]))
-	})
-}
-
-func TestWrite_BackupFolderUnavailable(t *testing.T) {
-	data := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", data)
-	put(t, filepath.Join(data, "ddx", "backups"), "a file in the way")
-	dir := t.TempDir()
-	path := filepath.Join(dir, "a.md")
-	put(t, path, "mine")
-	_, err := write(t, dir, File{Path: path, Data: []byte("new")})
-	require.ErrorContains(t, err, "nothing was changed")
-	assert.Equal(t, "mine", read(t, path))
 }
 
 func TestLock_OneRunAtATime(t *testing.T) {
@@ -349,6 +425,13 @@ func TestLock_OneRunAtATime(t *testing.T) {
 	again, err := open(other, dir)
 	require.NoError(t, err)
 	again.Close()
+
+	first, err = open(dir)
+	require.NoError(t, err)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	_, err = open(dir)
+	require.ErrorContains(t, err, "another ddx command", "the lock must not follow XDG_DATA_HOME")
+	first.Close()
 
 	unlocked, err := New(dir)
 	require.NoError(t, err)

@@ -27,10 +27,18 @@ Examples:
   ddx plugin install helix --local ../helix --force
   ddx plugin install persona/strict-code-reviewer # Install a single persona
 
-Before writing, the command lists the files it will change. It copies every
-file it replaces or removes to a new folder in ${XDG_DATA_HOME}/ddx/backups/
-and prints that folder. It stops if a target is reached through a link. It
-never commits.
+With --local, the plugin folder and its skills become links to your checkout.
+The links can show up in git status. Nothing in the checkout is changed, so
+mark scripts executable there yourself. A script that cannot be read is an
+error.
+
+Before writing, the command lists the files it will change. It stops if a
+target is reached through a link. It never commits.
+
+Before ddx replaces or removes a file, it copies the old one to a new folder in
+${XDG_DATA_HOME}/ddx/backups/ (default ~/.local/share/ddx/backups/) and prints
+that folder, also when the command then fails. Only you can read the backups.
+They stay there until you delete them.
 
 ```
 ddx plugin install <name> [flags]

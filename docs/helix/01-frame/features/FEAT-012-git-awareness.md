@@ -13,7 +13,7 @@ ddx:
 **ID:** FEAT-012
 **Status:** In Progress — doc history/diff, checkpoints, agent guidance injection, and bead-tracker auto-commit are the active contract.
 
-Since 2026-12-12, `ddx init`, `ddx plugin install` and `ddx doc stamp` write files only. They create no commit, stage nothing, and change no git setting, ref, or exclude file. Each prints the files it changed, and the person commits them. They and `ddx update` do not ask git whether a file may be replaced: they back up what they replace outside the project (FEAT-015, Safe Writes). `git.auto_commit` does not apply to these commands.
+Since 2026-12-12, `ddx init`, `ddx plugin install` and `ddx doc stamp` write files only. They create no commit, stage nothing, and change no git setting, ref, or exclude file. Each prints the files it changed, and the person commits them. They and `ddx update` do not ask git whether a file may be replaced: they back up what they replace outside the project (FEAT-015, Safe Writes). `ddx config` saves the same way and never creates a repository. When a project has no `.ddx` folder, these commands and `ddx update --check` read the `origin` address through git to find the state folder; they run no git command that writes. `git.auto_commit` does not apply to these commands.
 
 Epic branches (`ddx/epics/<epic-id>`, epic merge gates, epic worktrees) were withdrawn on 2026-12-03. They are a workflow concern, not a DDx git contract.
 See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.

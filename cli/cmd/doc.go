@@ -14,6 +14,7 @@ import (
 
 	"github.com/DocumentDrivenDX/ddx/internal/docgraph"
 	internalgit "github.com/DocumentDrivenDX/ddx/internal/git"
+	"github.com/DocumentDrivenDX/ddx/internal/safewrite"
 	"github.com/DocumentDrivenDX/ddx/internal/serverreg"
 	"github.com/spf13/cobra"
 )
@@ -221,11 +222,22 @@ func (f *CommandFactory) newDocStampCommand() *cobra.Command {
 		Short: "Update review stamps on documents",
 		Long: `Update review stamps on documents.
 
-The command prints each file it changed, and the folder that holds a copy of the
-old ones. It does not commit them.`,
+The command prints each file it changed. It does not commit them.
+
+` + backupHelp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			all, _ := cmd.Flags().GetBool("all")
 
+			// Lock before reading the documents that will be rewritten.
+			w, err := safewrite.New(f.docRoot())
+			if err != nil {
+				return err
+			}
+			w.Notice = cmd.ErrOrStderr()
+			if err := w.Lock(); err != nil {
+				return err
+			}
+			defer w.Close()
 			graph, err := f.buildDocGraph()
 			if err != nil {
 				return err
@@ -241,7 +253,7 @@ old ones. It does not commit them.`,
 				targets = args
 			}
 
-			stamped, warnings, err := graph.Stamp(targets, time.Now(), cmd.ErrOrStderr())
+			stamped, warnings, err := graph.Stamp(targets, time.Now(), w)
 			if err != nil {
 				return err
 			}
