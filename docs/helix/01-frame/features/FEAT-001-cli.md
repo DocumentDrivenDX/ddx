@@ -49,6 +49,7 @@ The `ddx` CLI is the local operator surface for the active product: workspace se
 10. `ddx status` / `ddx log` — show sync state and change history
 11. Meta-prompt injection into CLAUDE.md during init
 11b. Project version tracking via `.ddx/versions.yaml` — stamps `ddx_version` on init, gates old binaries from running against newer projects, hints when skills are stale (FEAT-015)
+11c. Retired settings — `agent`, `cost`, `evidence_caps`, `executions`, `git`, `review_max_retries`, `server`, `triage` and `workers` remain valid today. After one leaves the schema, a project or global file that still has it loads, and every command that saves settings keeps its value on disk, with YAML aliases resolved. A key that was never valid still fails validation
 
 **Bead Tracker (implemented — FEAT-004)**
 12. `ddx bead create/show/update/close` — work item CRUD with `--set key=value` for custom fields

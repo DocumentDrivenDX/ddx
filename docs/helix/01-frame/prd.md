@@ -62,7 +62,7 @@ PRD stays at the user- and capability-level.
   outcome is an input. DDx decides bead-attempt success from repository
   gates, the result revision, and landing evidence.
 - FEAT-011 defines the one agent-facing `ddx` skill.
-- FEAT-012 defines git awareness for managed files: auto-commit, history,
+- FEAT-012 defines git awareness for managed files: tracker auto-commit, history,
   checkpoints, and guidance on init. Epic branches are not a DDx contract.
 - FEAT-014 defines storage of usage and cost that Fizeau reports on a run.
   DDx does not price models, choose routes, or raise power from substrings.
@@ -223,8 +223,8 @@ problems outside that mapping belong in workflow tools, not the platform.
 4. **Provide agent-facing skills for DDx operations** — ship one `ddx` skill
    that guides agents through bead triage, Fizeau-backed execution, and
    plugin install
-5. **Integrate with revision control** — auto-commit managed document and
-   tracker changes, and expose document history on the CLI (FEAT-012)
+5. **Integrate with revision control** — auto-commit tracker changes when
+   configured, leave other commits to the person, and expose document history on the CLI (FEAT-012)
 6. **Keep concurrent local workers safe** — bead claims and cross-process
    locks cover overlapping `ddx try` / `ddx work` processes on one machine
    (FEAT-004, FEAT-010)

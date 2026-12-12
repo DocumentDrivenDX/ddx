@@ -26,6 +26,7 @@ Auto-generated reference for every `ddx` command.
 | [`ddx metrics`](/docs/cli/commands/ddx_metrics/) | Show process metrics derived from beads and agent sessions |
 | [`ddx outdated`](/docs/cli/commands/ddx_outdated/) | List installed packages with available updates |
 | [`ddx persona`](/docs/cli/commands/ddx_persona/) | Manage AI personas for consistent interactions |
+| [`ddx plugin`](/docs/cli/commands/ddx_plugin/) | Manage DDx plugins |
 | [`ddx prompts`](/docs/cli/commands/ddx_prompts/) | Manage AI prompts |
 | [`ddx run`](/docs/cli/commands/ddx_run/) | Invoke an agent for a task (layer-1 Fizeau Execute call) |
 | [`ddx search`](/docs/cli/commands/ddx_search/) | Search available packages |

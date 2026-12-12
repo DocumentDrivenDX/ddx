@@ -33,6 +33,8 @@ git add . && git commit -q -m "init"
 type_command ddx init
 type_command ddx plugin install helix
 type_command ddx plugin list
+type_command git add -A
+type_command git commit -q -m "chore: add DDx"
 
 # Create the work
 type_command ddx bead create "Design auth system" --type epic --priority 1 \

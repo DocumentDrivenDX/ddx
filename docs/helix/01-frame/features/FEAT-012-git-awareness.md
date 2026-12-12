@@ -11,7 +11,9 @@ ddx:
 # Feature Specification: Git Awareness and Revision Control Integration
 
 **ID:** FEAT-012
-**Status:** In Progress — auto-commit, doc history/diff, checkpoints, agent guidance injection, and bead-tracker auto-commit are the active contract.
+**Status:** In Progress — doc history/diff, checkpoints, agent guidance injection, and bead-tracker auto-commit are the active contract.
+
+Since 2026-12-12, `ddx init`, `ddx plugin install` and `ddx doc stamp` write files only. They create no commit, stage nothing, and change no git setting, ref, or exclude file. Each prints the files it changed, and the person commits them. They and `ddx update` do not ask git whether a file may be replaced: they back up what they replace outside the project (FEAT-015, Safe Writes). `git.auto_commit` does not apply to these commands.
 
 Epic branches (`ddx/epics/<epic-id>`, epic merge gates, epic worktrees) were withdrawn on 2026-12-03. They are a workflow concern, not a DDx git contract.
 See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
@@ -66,8 +68,9 @@ DDx should checkpoint the change to git so that:
 - Concurrent agents on other branches don't conflict with uncommitted state
 
 **Trigger:** Any DDx operation that writes to a tracked document (e.g.,
-`ddx doc stamp`, future `ddx doc edit`, MCP write tools) should offer or
-default to auto-commit.
+future `ddx doc edit`, MCP write tools) should offer or default to
+auto-commit. `ddx doc stamp` is excluded: it prints the stamped files and leaves
+the commit to the person.
 
 **Design constraint:** Early commits should be lightweight (no hooks, fast).
 The user or workflow can squash/rebase later. The important thing is that
@@ -154,8 +157,7 @@ branches switch.
 - DDx bead-mutating commands (`ddx bead create`, `update`, `close`, etc.)
   should auto-commit `beads.jsonl` after successful mutations (governed by the
   same `git.auto_commit` setting as document changes)
-- `ddx install` should auto-commit plugin-related changes (skill symlinks,
-  bead tracker updates)
+- `ddx plugin install` does not commit. It prints the files it changed
 - `ddx init` should generate agent guidance (in CLAUDE.md or AGENTS.md) that
   instructs agents to commit `beads.jsonl` alongside code changes
 
@@ -172,9 +174,8 @@ skill symlinks as untracked noise.
 **Minimum guidance:**
 - `.ddx/beads.jsonl` should be committed after bead mutations
 - `.agents/skills/` and `.claude/skills/` should be committed after
-  `ddx install` (already implemented)
-- `.ddx/config.yaml` and `.ddx/versions.yaml` should be committed on init
-  (already implemented)
+  `ddx plugin install` when the project tracks them
+- `.ddx/config.yaml` and `.ddx/versions.yaml` should be committed after init
 
 The guidance can be injected into CLAUDE.md (extending the existing
 metaprompt injection) or generated as a standalone AGENTS.md.
@@ -184,7 +185,8 @@ metaprompt injection) or generated as a standalone AGENTS.md.
 ### Functional
 
 **Early commit (S1, S3, S4, S7)**
-1. DDx operations that write tracked files can auto-commit the change
+1. MCP, HTTP and bead operations that write tracked files can auto-commit the
+   change. `ddx init`, `ddx plugin install` and `ddx doc stamp` never do
 2. Auto-commit is configurable: `always` (default for MCP/UI writes),
    `prompt` (ask user), `never` (opt out)
 3. Commit messages follow a structured format:
@@ -207,8 +209,9 @@ metaprompt injection) or generated as a standalone AGENTS.md.
 **Bead tracker auto-commit (S7)**
 14. `ddx bead` mutating commands auto-commit `.ddx/beads.jsonl` after
     successful operations (governed by `git.auto_commit`)
-15. `ddx install` auto-commits plugin artifacts (skill symlinks, tracker
-    changes) with `chore: install <name> <version>` message
+15. `ddx init`, `ddx plugin install` and `ddx doc stamp` leave `HEAD`, all refs,
+    the index, `.git/config` and `.git/info/exclude` unchanged, and print the
+    files they changed
 16. Batch bead operations produce one commit, not one per record
 
 **Agent guidance generation (S8)**

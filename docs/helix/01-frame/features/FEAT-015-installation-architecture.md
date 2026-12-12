@@ -170,7 +170,8 @@ Desired behavior:
    - Replaces `.agents/skills/<skill>` and `.claude/skills/<skill>` with direct
      symlinks to the local checkout skill directory
    - Does not update `.ddx/plugins.yaml` version pin/state
-   - Never auto-commits
+   - Never auto-commits, and changes no git index flag or exclude file. The links
+     appear in `git status` unless the project ignores them
    - Local overlay detection is `os.Lstat(".ddx/plugins/<name>")` returning a
      symlink
 
@@ -187,6 +188,35 @@ Desired behavior:
    - Cleanup must use `os.Lstat` and must not follow symlinked plugin roots into
      a developer checkout
 
+5d. **Safe Writes (`ddx init`, `ddx update`, `ddx plugin install`, `ddx doc stamp`)**
+   - One writer (`cli/internal/safewrite`) changes every file, with and without
+     `--global`. It never asks git, never stops because of git, and never destroys
+     content. `ddx config` saves settings through it too
+   - Downloads everything first. A failed download or a refused path changes
+     nothing
+   - Writes only the files that the package or binary ships. Removes a file only
+     when the install record names its exact path and the new package drops it.
+     Other files in the same folders stay, and no folder is deleted
+   - Resolves the project root (or the global folder) once. Below it, refuses a
+     path with a link in it, a folder where a file belongs or the reverse, and a
+     path inside another repository
+   - Leaves a file alone when its bytes and execute bits are already right
+   - Otherwise moves the old file aside, moves the new one in, copies the old one
+     to the backup, compares the copy, and only then deletes the old one. If a step
+     fails, the original goes back and the command stops
+   - After a kill, the old file is in place or in a `.ddx-aside-*` folder next to
+     it. The next run puts it back or backs it up
+   - Backups go to a new private folder per run,
+     `${XDG_DATA_HOME}/ddx/backups/<time>-<random>/`, and the command prints it.
+     DDx never deletes backups
+   - Locks the project, and the global folder for `--global`, so two runs cannot
+     overlap
+   - A recorded file that cannot be removed safely stays in place and on record
+   - `ddx update` refreshes the DDx block in `AGENTS.md` only when the block exists
+     and no single plugin was named. It never adds the block
+   - `ddx update --check` lists the same files and writes nothing
+   - `ddx init --force` keeps every setting it was not told to change
+
 6. **Plugin Manifest**
    - Records registry-installed plugins in `.ddx/plugins.yaml`
    - Tracks name, version, install source (release vs source), install date
@@ -199,7 +229,7 @@ Desired behavior:
 
 9. **Project Version Stamp (`.ddx/versions.yaml`)**
    - System-managed file, separate from user config. Users never edit.
-   - Written by `ddx init`, committed to git alongside config.yaml
+   - Written by `ddx init`. The person commits it alongside config.yaml; DDx does not
    - Contains single field: `ddx_version` — the binary version that initialized/last updated the project
    - Schema:
      ```yaml
