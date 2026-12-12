@@ -814,15 +814,16 @@ func TestDocumentCommands_UnderAFileSizeLimit(t *testing.T) {
 				out, err := cmd.CombinedOutput()
 				return string(out), err
 			}
-			// 1 KiB stops the backup. 2 KiB lets it through and stops the new file.
-			for _, limit := range []string{"1", "2"} {
+			// ulimit -f uses 512-byte blocks here: 1 KiB stops the backup,
+			// while 2 KiB lets it through and stops the new file.
+			for _, limit := range []string{"2", "4"} {
 				out, err := run("ulimit -f " + limit + "; ")
 				require.Error(t, err, out)
 				assert.True(t, readString(t, path) == tt.content, "the original must stay whole")
 				left, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".ddx-new-*"))
 				require.NoError(t, err)
 				assert.Empty(t, left)
-				if saved := backupsOf(t, path); limit == "1" {
+				if saved := backupsOf(t, path); limit == "2" {
 					assert.Empty(t, saved, "a partial copy must not look like a backup")
 				} else {
 					assert.Len(t, saved, 1)
