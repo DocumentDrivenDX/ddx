@@ -1,6 +1,7 @@
 package docbrowser
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -38,7 +39,7 @@ func (s *failingManagedStore) Close() error {
 }
 
 func TestTrussFallback(t *testing.T) {
-	for _, kind := range []string{"open", "write", "read", "missing scan"} {
+	for _, kind := range []string{"open", "write", "read"} {
 		t.Run(kind, func(t *testing.T) {
 			client := newSyncClient(t)
 			configs := []scan.Config{{Name: "a"}}
@@ -48,17 +49,12 @@ func TestTrussFallback(t *testing.T) {
 			if kind == "open" {
 				backend, unavailable = nil, errors.New("open failed")
 			}
-			if kind == "missing scan" {
-				configs = append(configs, scan.Config{Name: "missing"})
-			}
-			s := NewSyncWithTruss(client.server, backend, unavailable, configs)
+			var terminal bytes.Buffer
+			s := NewSyncWithTruss(client.server, backend, unavailable, configs, &terminal)
 			s.load = func(context.Context, []scan.Config) (*scan.Set, error) {
 				set := &scan.Set{Projects: []scan.Project{{Name: "a", Documents: []scan.Document{{
 					Key: `["a","doc"]`, ID: "doc", Title: "A", Path: "docs/a.md", Body: "Text",
 				}}}}}
-				if kind == "missing scan" {
-					set.Failures = []scan.ProjectFailure{{Name: "missing", Err: errors.New("missing root")}}
-				}
 				return set, nil
 			}
 			require.NoError(t, s.Refresh(t.Context()))
@@ -70,16 +66,44 @@ func TestTrussFallback(t *testing.T) {
 				managed.failRead = true
 			}
 			fallback := client.full(t, prior)
-			require.Contains(t, fallback.Source, "ddx (truss unavailable:")
+			require.Equal(t, fallbackSource, fallback.Source)
+			require.NotContains(t, fallback.Source, kind+" failed")
+			require.Contains(t, terminal.String(), kind+" failed")
 			require.NotEqual(t, prior, fallback.Position)
 			require.Equal(t, "Text", fallback.BodyFor("a", "doc"))
 			if backend != nil {
 				require.True(t, managed.closed)
 			}
-			if kind == "missing scan" {
-				require.Zero(t, managed.writes)
-				require.Equal(t, []failedProjectRecord{{Name: "missing", Reason: "missing root"}}, fallback.FailedProjects)
-			}
 		})
+	}
+}
+
+func TestTrussRefreshRecoversAfterMissingAndEmptyScans(t *testing.T) {
+	client := newSyncClient(t)
+	backend := &failingManagedStore{}
+	projects := []scan.Config{{Name: "a"}, {Name: "b"}}
+	s := NewSyncWithTruss(client.server, backend, nil, projects, nil)
+	unreadable := sampleScan("a", "A")
+	unreadable.Failures = []scan.ProjectFailure{{Name: "b", Err: errors.New("missing root")}}
+	complete := sampleScan("a", "A")
+	complete.Projects = append(complete.Projects, sampleScan("b", "B").Projects...)
+	empty := &scan.Set{Projects: []scan.Project{{Name: "a"}, {Name: "b"}}}
+	for _, run := range []struct {
+		set    *scan.Set
+		source string
+		writes int
+	}{
+		{unreadable, "ddx", 0},
+		{empty, "ddx", 0},
+		{complete, trussSource, 1},
+		{empty, "ddx", 1},
+		{complete, trussSource, 2},
+	} {
+		s.load = func(context.Context, []scan.Config) (*scan.Set, error) { return run.set, nil }
+		require.NoError(t, s.Refresh(t.Context()))
+		reply := client.full(t, "")
+		require.Equal(t, run.source, reply.Source)
+		require.Equal(t, backend.writes, run.writes)
+		require.False(t, backend.closed)
 	}
 }

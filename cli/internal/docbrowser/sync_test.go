@@ -320,6 +320,10 @@ func (s *syncStoreFixture) Replace(ctx context.Context, projects []graphstore.Pr
 	return nil
 }
 
+func (s *syncStoreFixture) CopyChanges(context.Context, graphstore.Position, func(json.RawMessage) error) (graphstore.Position, error) {
+	return "", errors.New("this fixture tests legacy sync")
+}
+
 func (s *syncStoreFixture) Changes(_ context.Context, after graphstore.Position, each func(graphstore.Change) error) (graphstore.Position, error) {
 	return s.changes(after, each)
 }

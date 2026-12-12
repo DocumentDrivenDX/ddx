@@ -1,5 +1,5 @@
 import { applySync, maintainDocumentCopy } from './apply';
-import { post, RequestError } from './network';
+import { post, RequestError, RequestTimeoutError, withRequestTimeout } from './network';
 import { browseList, copyStatus, readDocument, searchDocuments, type Key } from './queries';
 import { format, openDocumentDatabase, schema } from './schema';
 
@@ -33,9 +33,11 @@ async function open() {
 	return {
 		sync: async (token: string) => {
 			const before = await copyStatus(db);
-			const answer = await (
-				await post('/api/sync', token, { format, position: before?.position ?? '' })
-			).json();
+			const answer = await withRequestTimeout(async (signal) =>
+				(
+					await post('/api/sync', token, { format, position: before?.position ?? '' }, signal)
+				).json()
+			);
 			await applySync(db, answer);
 			const reset = 'reset' in answer;
 			if (reset) await maintain(db);
@@ -79,7 +81,12 @@ self.addEventListener('message', async ({ data }: MessageEvent<Command & { id: n
 			id: data.id,
 			error: {
 				message: err instanceof Error ? err.message : String(err),
-				name: err instanceof Error ? err.name : '',
+				name:
+					err instanceof RequestTimeoutError
+						? 'RequestTimeoutError'
+						: err instanceof Error
+							? err.name
+							: '',
 				status: err instanceof RequestError ? err.status : undefined
 			}
 		});

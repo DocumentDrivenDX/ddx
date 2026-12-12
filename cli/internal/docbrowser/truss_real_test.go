@@ -43,36 +43,25 @@ func TestTrussReal(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { require.NoError(t, store.Close()) }()
 			client := newSyncClient(t)
-			s := NewSyncWithTruss(client.server, store, nil, configs)
+			s := NewSyncWithTruss(client.server, store, nil, configs, nil)
 			s.load = func(context.Context, []scan.Config) (*scan.Set, error) { return set, nil }
 			start = time.Now()
 			require.NoError(t, s.Refresh(t.Context()))
 			replace := time.Since(start)
 
 			start = time.Now()
-			reply := client.full(t, prior)
+			reply, lines := readTrussCopy(t, client, prior)
 			sync := time.Since(start)
-			require.Equal(t, "truss 0.1.0-dev", reply.Source)
+			require.Equal(t, trussSource, reply.Source)
 			require.NotEqual(t, prior, reply.Position)
 			prior = reply.Position
-			var nodes []graphstore.Node
-			var links []graphstore.Link
+			requireTrussWire(t, expected, lines)
+			nodes, links := 0, 0
 			for _, project := range expected {
-				nodes = append(nodes, project.Nodes...)
-				links = append(links, project.Links...)
+				nodes += len(project.Nodes)
+				links += len(project.Links)
 			}
-			require.ElementsMatch(t, nodes, reply.Nodes)
-			require.ElementsMatch(t, links, reply.Links)
-			wire := client.post("/api/sync", jsonBytes(t, syncRequest{Format: copySyncFormat}), true)
-			require.Equal(t, http.StatusOK, wire.Code)
-			require.Equal(t, "application/x-ndjson", wire.Header().Get("Content-Type"))
-			lines := bytes.Split(bytes.TrimSpace(wire.Body.Bytes()), []byte("\n"))
-			require.Len(t, lines, len(nodes)+len(links)+2)
-			var finish struct{ Items int }
-			require.NoError(t, json.Unmarshal(lines[len(lines)-1], &finish))
-			require.Equal(t, len(nodes)+len(links), finish.Items)
-
-			t.Logf("%s: open=%v replace=%v full sync=%v nodes=%d links=%d", phase, elapsed, replace, sync, len(nodes), len(links))
+			t.Logf("%s: open=%v replace=%v full sync=%v nodes=%d links=%d", phase, elapsed, replace, sync, nodes, links)
 
 			if phase == "warm graph" {
 				// Simulate a failed scan of the second real checkout without
@@ -83,30 +72,88 @@ func TestTrussReal(t *testing.T) {
 				}
 				s.load = func(context.Context, []scan.Config) (*scan.Set, error) { return partial, nil }
 				require.NoError(t, s.Refresh(t.Context()))
-				retained := client.full(t, prior)
-				require.Equal(t, "truss 0.1.0-dev", retained.Source)
-				require.ElementsMatch(t, nodes, retained.Nodes)
+				retained, items := readTrussCopy(t, client, prior)
+				require.Equal(t, trussSource, retained.Source)
+				requireTrussWire(t, expected, items)
 				require.Equal(t, []failedProjectRecord{{Name: "stemma", Reason: "scan failed"}}, retained.FailedProjects)
 				prior = retained.Position
 
-				// A configured project is intentionally removed. Its scopes
-				// disappear only after one complete replacement commits.
-				s.projects = configs[:1]
-				one, err := scan.Load(t.Context(), s.projects)
+				one, err := scan.Load(t.Context(), configs[:1])
 				require.NoError(t, err)
+				oneGraph, _, err := scanRecords(one)
+				require.NoError(t, err)
+
+				// A now-empty project has metadata but its scope is removed.
+				empty := *one
+				empty.Projects = append(slices.Clone(one.Projects), scan.Project{Name: "stemma"})
+				s.load = func(context.Context, []scan.Config) (*scan.Set, error) { return &empty, nil }
+				require.NoError(t, s.Refresh(t.Context()))
+				reply, items = readTrussCopy(t, client, prior)
+				require.Equal(t, trussSource, reply.Source)
+				require.Len(t, reply.Projects, 2)
+				requireTrussWire(t, oneGraph, items)
+
+				// A project removed from the configuration has no metadata.
+				s.projects = configs[:1]
 				s.load = func(context.Context, []scan.Config) (*scan.Set, error) { return one, nil }
 				require.NoError(t, s.Refresh(t.Context()))
-				reply = client.full(t, prior)
-				require.Equal(t, "truss 0.1.0-dev", reply.Source)
+				reply, items = readTrussCopy(t, client, reply.Position)
+				require.Equal(t, trussSource, reply.Source)
 				require.Len(t, reply.Projects, 1)
 				require.Equal(t, "helix", reply.Projects[0].Name)
-				require.NotEmpty(t, reply.Nodes)
-				for _, item := range reply.Nodes {
-					require.Equal(t, "helix", item.Key[0])
-				}
+				requireTrussWire(t, oneGraph, items)
+
 			}
 		})
 	}
+}
+
+func readTrussCopy(t *testing.T, client syncClient, prior string) (fullAnswer, [][]byte) {
+	t.Helper()
+	wire := client.post("/api/sync", jsonBytes(t, syncRequest{Format: copySyncFormat, Position: prior}), true)
+	require.Equal(t, http.StatusOK, wire.Code)
+	require.Equal(t, "application/x-ndjson", wire.Header().Get("Content-Type"))
+	lines := bytes.Split(bytes.TrimSpace(wire.Body.Bytes()), []byte("\n"))
+	require.GreaterOrEqual(t, len(lines), 2)
+	var reply fullAnswer
+	require.NoError(t, json.Unmarshal(lines[0], &reply))
+	var finish struct {
+		positionAnswer
+		Items int
+	}
+	require.NoError(t, json.Unmarshal(lines[len(lines)-1], &finish))
+	items := lines[1 : len(lines)-1]
+	require.Equal(t, len(items), finish.Items)
+	require.NotEmpty(t, finish.Position)
+	reply.Position = finish.Position
+	return reply, items
+}
+
+func requireTrussWire(t *testing.T, graph []graphstore.Project, raw [][]byte) {
+	t.Helper()
+	type item map[string]map[string]any
+	normalize := func(raw []byte) item {
+		var value item
+		require.NoError(t, json.Unmarshal(raw, &value))
+		for _, record := range value {
+			require.NotEmpty(t, record["version"])
+			delete(record, "version")
+		}
+		return value
+	}
+	store := &graphstore.Memory{}
+	require.NoError(t, store.Replace(t.Context(), graph))
+	want := []item{}
+	_, err := store.CopyChanges(t.Context(), "", func(raw json.RawMessage) error {
+		want = append(want, normalize(raw))
+		return nil
+	})
+	require.NoError(t, err)
+	got := []item{}
+	for _, line := range raw {
+		got = append(got, normalize(line))
+	}
+	require.ElementsMatch(t, want, got)
 }
 
 func TestTrussIncompatibleStateDoesNotTouchWorkspace(t *testing.T) {

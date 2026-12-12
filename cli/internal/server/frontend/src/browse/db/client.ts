@@ -1,6 +1,6 @@
 import type { Command, CopyMethods } from './copy.worker';
 import type { Key } from './queries';
-import { RequestError } from './network';
+import { RequestError, RequestTimeoutError } from './network';
 
 type WorkerResult = {
 	id: number;
@@ -8,7 +8,7 @@ type WorkerResult = {
 	error?: { message: string; status?: number; name: string };
 };
 
-export function openCopyWorker(): CopyMethods {
+export function openCopyWorker(onStopped: () => void): CopyMethods {
 	const worker = new Worker(new URL('./copy.worker.ts', import.meta.url), { type: 'module' });
 	let sequence = 0;
 	const pending = new Map<
@@ -27,12 +27,17 @@ export function openCopyWorker(): CopyMethods {
 					? new RequestError(status, message)
 					: name === 'TypeError'
 						? new TypeError(message)
-						: new Error(message)
+						: name === 'RequestTimeoutError'
+							? new RequestTimeoutError(message)
+							: new Error(message)
 			);
 		} else request.resolve(data.value);
 	};
 	worker.onerror = () => {
+		if (dead) return;
 		dead = true;
+		worker.terminate();
+		onStopped();
 		for (const request of pending.values())
 			request.reject(new Error('The document copy worker stopped'));
 		pending.clear();

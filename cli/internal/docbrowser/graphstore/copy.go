@@ -6,14 +6,7 @@ import (
 	"errors"
 )
 
-// CopyChanges reads the Weft copy wire form. A Truss-backed store can forward
-// its native changes without decoding them into the legacy browser records.
-func CopyChanges(ctx context.Context, store Store, after Position, each func(json.RawMessage) error) (Position, error) {
-	if native, ok := store.(interface {
-		copyChanges(context.Context, Position, func(json.RawMessage) error) (Position, error)
-	}); ok {
-		return native.copyChanges(ctx, after, each)
-	}
+func (store *Memory) CopyChanges(ctx context.Context, after Position, each func(json.RawMessage) error) (Position, error) {
 	return store.Changes(ctx, after, func(change Change) error {
 		item, err := encodeCopyChange(change)
 		if err != nil {

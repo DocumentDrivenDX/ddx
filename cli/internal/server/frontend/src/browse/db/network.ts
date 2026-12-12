@@ -1,3 +1,22 @@
+// The server allows 45 seconds for a refresh. Leave time for the response
+// and allow a 6,000-document full copy to arrive on a busy host.
+const requestTimeoutMs = 60_000;
+
+export class RequestTimeoutError extends Error {}
+
+export async function withRequestTimeout<T>(read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
+	try {
+		return await read(controller.signal);
+	} catch (err) {
+		if (controller.signal.aborted) throw new RequestTimeoutError('ddx took too long to respond.');
+		throw err;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 export class RequestError extends Error {
 	constructor(
 		readonly status: number,

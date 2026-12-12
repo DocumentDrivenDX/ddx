@@ -3,6 +3,7 @@ package docbrowser
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,22 +12,29 @@ import (
 	"github.com/DocumentDrivenDX/ddx/internal/docgraph"
 )
 
-// Workspace reserves one loopback origin for the server-side graph, outside
-// the checkouts. A named workspace needs a port on first use.
-func Workspace(name string, port int, explicitPort bool) (string, int, error) {
+var ErrWorkspaceState = errors.New("workspace state is unavailable")
+
+type WorkspacePlan struct {
+	Dir, name, root string
+	Port            int
+}
+
+// PrepareWorkspace checks the saved origin without reserving it. Reserve may
+// be called only after listening succeeds.
+func PrepareWorkspace(name string, port int, explicitPort bool) (WorkspacePlan, error) {
 	if !docgraph.ValidProjectName(name) || len(name) > 128 {
-		return "", 0, fmt.Errorf("invalid document browser workspace %q", name)
+		return WorkspacePlan{}, fmt.Errorf("invalid document browser workspace %q", name)
 	}
 	state := os.Getenv("XDG_STATE_HOME")
 	if state == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", 0, err
+			return WorkspacePlan{}, fmt.Errorf("%w: %w", ErrWorkspaceState, err)
 		}
 		state = filepath.Join(home, ".local", "state")
 	}
 	if !filepath.IsAbs(state) {
-		return "", 0, errors.New("XDG_STATE_HOME must be an absolute path")
+		return WorkspacePlan{}, fmt.Errorf("%w: XDG_STATE_HOME must be an absolute path", ErrWorkspaceState)
 	}
 
 	root := filepath.Join(state, "ddx", "doc-browser")
@@ -37,33 +45,47 @@ func Workspace(name string, port int, explicitPort bool) (string, int, error) {
 	case err == nil:
 		bound, err := strconv.Atoi(strings.TrimSpace(string(saved)))
 		if err != nil || bound < 1 || bound > 65535 {
-			return "", 0, fmt.Errorf("invalid saved port for workspace %q", name)
+			return WorkspacePlan{}, fmt.Errorf("invalid saved port for workspace %q", name)
 		}
 		if explicitPort && bound != port {
-			return "", 0, fmt.Errorf("workspace %q is tied to 127.0.0.1:%d", name, bound)
+			return WorkspacePlan{}, fmt.Errorf("workspace %q is tied to 127.0.0.1:%d", name, bound)
 		}
 		port = bound
 	case !errors.Is(err, os.ErrNotExist):
-		return "", 0, err
+		return WorkspacePlan{}, fmt.Errorf("%w: %w", ErrWorkspaceState, err)
 	case name != "default" && !explicitPort:
-		return "", 0, fmt.Errorf("new workspace %q needs --port", name)
+		return WorkspacePlan{}, fmt.Errorf("new workspace %q needs --port", name)
 	}
 
 	if port == DefaultPort && name != "default" {
-		return "", 0, fmt.Errorf("port %d belongs to the default workspace", port)
+		return WorkspacePlan{}, fmt.Errorf("port %d belongs to the default workspace", port)
 	}
-	claim := filepath.Join(root, ".ports", strconv.Itoa(port))
-	created, err := reserve(claim, name)
+	return WorkspacePlan{Dir: filepath.Join(dir, "truss"), Port: port, name: name, root: root}, nil
+}
+
+// Reserve records the loopback origin once it is actually in use.
+func (w WorkspacePlan) Reserve() error {
+	claim := filepath.Join(w.root, ".ports", strconv.Itoa(w.Port))
+	created, err := reserve(claim, w.name)
 	if err != nil {
-		return "", 0, fmt.Errorf("reserve port %d for workspace %q: %w", port, name, err)
+		return workspaceStateError(fmt.Errorf("reserve port %d for workspace %q: %w", w.Port, w.name, err))
 	}
-	if _, err := reserve(record, strconv.Itoa(port)); err != nil {
+	record := filepath.Join(w.root, w.name, "port")
+	if _, err := reserve(record, strconv.Itoa(w.Port)); err != nil {
 		if created {
 			err = errors.Join(err, os.Remove(claim))
 		}
-		return "", 0, err
+		return workspaceStateError(err)
 	}
-	return filepath.Join(dir, "truss"), port, nil
+	return nil
+}
+
+func workspaceStateError(err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return fmt.Errorf("%w: %w", ErrWorkspaceState, err)
+	}
+	return err
 }
 
 // reserve publishes a complete private record exclusively. An existing claim

@@ -146,7 +146,14 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		await page.goto(await server.url);
 		await expect(page.getByRole('button', { name: 'Load documents' })).toBeVisible();
 		expect(requests).not.toContain('/api/sync');
+		await stop(server);
 		await page.getByRole('button', { name: 'Load documents' }).click();
+		await expect(page.getByRole('status')).toContainText(/Could not .*open a new sign-in link\./);
+		server = start();
+		const retry = new URL(await server.url);
+		await page.evaluate((hash) => {
+			location.hash = hash;
+		}, retry.hash);
 		await expect(page.getByRole('heading', { name: 'Document library' })).toBeVisible();
 		await expect(page.getByRole('status')).toContainText('Synced');
 		await expect(page.getByText('b · docs/nul.md · document contains a NUL byte')).toBeVisible();
@@ -248,7 +255,7 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		await expect(main.getByText('Updated searchable text.')).toBeVisible();
 
 		await rename(join(root, 'b/docs'), join(root, 'b/away'));
-		server = start('--no-truss');
+		server = start(...(weft ? ['--no-truss'] : []));
 		const url = new URL(await server.url);
 		await page.evaluate((hash) => {
 			location.hash = hash;

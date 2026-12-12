@@ -1,5 +1,5 @@
 import type { PGlite, Transaction } from '@electric-sql/pglite';
-import { post } from './network';
+import { post, withRequestTimeout } from './network';
 import { localSchema, openDocumentDatabase } from './schema';
 import { keyOf, listNodes, metadata, type Item, type Link, type Run } from './weft';
 
@@ -39,26 +39,16 @@ function headerOf(value: unknown): Header {
 }
 
 export async function openWeftDatabase(run: Run) {
-	// Recreate the whole database if the existing copy has an old schema.
-	// With the in-memory backend a reload already starts with an empty copy.
-	async function open() {
-		const db = await openDocumentDatabase();
-		try {
-			await db.exec(localSchema);
-			await db.transaction(async (tx) => {
-				await run(tx, 'schema');
-				await run(tx, 'position');
-			});
-			return db;
-		} catch (err) {
-			await db.close();
-			throw err;
-		}
-	}
+	const db = await openDocumentDatabase();
 	try {
-		return await open();
+		await db.exec(localSchema);
+		await db.transaction(async (tx) => {
+			await run(tx, 'schema');
+			await run(tx, 'position');
+		});
+		return db;
 	} catch (err) {
-		if (err instanceof Error && err.message.includes('format_mismatch')) return open();
+		await db.close();
 		throw err;
 	}
 }
@@ -129,32 +119,22 @@ async function replaceLocal(
 }
 
 export async function syncWeft(db: PGlite, run: Run, credential: string) {
+	const after = await db.transaction(async (tx) => (await run(tx, 'position')) as string | null);
+	const body = await withRequestTimeout(async (signal) => {
+		const response = await post('/api/sync', credential, { format, position: after ?? '' }, signal);
+		if (!response.body || !response.headers.get('Content-Type')?.startsWith('application/x-ndjson'))
+			throw new Error('Invalid copy response');
+		return new Uint8Array(await response.arrayBuffer());
+	});
 	return db.transaction(async (tx) => {
-		const after = (await run(tx, 'position')) as string | null;
-		const controller = new AbortController();
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const arm = () => {
-			clearTimeout(timer);
-			timer = setTimeout(() => controller.abort(), 10_000);
-		};
-		arm();
-		try {
-			const response = await post(
-				'/api/sync',
-				credential,
-				{ format, position: after ?? '' },
-				controller.signal
-			);
-			if (
-				!response.body ||
-				!response.headers.get('Content-Type')?.startsWith('application/x-ndjson')
-			)
-				throw new Error('Invalid copy response');
-			return await applyWeftResponse(tx, run, response.body, after, arm, controller.signal);
-		} finally {
-			clearTimeout(timer);
-			controller.abort();
-		}
+		if ((await run(tx, 'position')) !== after) throw new Error('Document copy changed during sync');
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(body);
+				controller.close();
+			}
+		});
+		return applyWeftResponse(tx, run, stream, after);
 	});
 }
 
@@ -162,9 +142,7 @@ export async function applyWeftResponse(
 	tx: Transaction,
 	run: Run,
 	body: ReadableStream<Uint8Array>,
-	after: string | null,
-	arm = () => {},
-	signal?: AbortSignal
+	after: string | null
 ) {
 	let header: Header | undefined;
 	let end: { position: string; items: number } | undefined;
@@ -201,7 +179,6 @@ export async function applyWeftResponse(
 		buffer = lines.pop() ?? '';
 		for (const line of lines) {
 			if (end) throw new Error('Unexpected message after end of copy');
-			arm();
 			const value = JSON.parse(line);
 			if (!value || typeof value !== 'object') throw new Error('Invalid copy message');
 			if ('position' in value) {
@@ -224,7 +201,6 @@ export async function applyWeftResponse(
 		}
 	}
 	buffer += decoder.decode();
-	signal?.throwIfAborted();
 	if (buffer || !end || typeof end.position !== 'string' || !end.position || end.items !== count) {
 		throw new Error('Incomplete graph copy');
 	}
@@ -239,7 +215,6 @@ export async function applyWeftResponse(
 	}
 	await flush();
 	await replaceLocal(tx, header, retained, docs, end.position);
-	signal?.throwIfAborted();
 	await run(tx, 'finish', { position: end.position });
 	return true;
 }

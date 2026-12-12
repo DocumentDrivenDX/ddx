@@ -19,12 +19,12 @@ func runStoreContract(t *testing.T, newStore func() Store) {
 
 	type result struct {
 		position Position
-		changes  []Change
+		changes  []map[string]map[string]any
 	}
 	read := func(store Store, after Position) (result, error) {
 		out := result{}
-		position, err := store.Changes(t.Context(), after, func(change Change) error {
-			out.changes = append(out.changes, change)
+		position, err := store.CopyChanges(t.Context(), after, func(change json.RawMessage) error {
+			out.changes = append(out.changes, withoutVersion(t, change))
 			return nil
 		})
 		out.position = position
@@ -49,8 +49,10 @@ func runStoreContract(t *testing.T, newStore func() Store) {
 	first, err := read(store, "")
 	require.NoError(t, err)
 	require.NotEmpty(t, first.position)
-	require.ElementsMatch(t, []Change{
-		{Node: &projects[0].Nodes[0]}, {Node: &projects[1].Nodes[0]}, {Link: &projects[0].Links[0]},
+	require.ElementsMatch(t, []map[string]map[string]any{
+		expectedWire(t, Change{Node: &projects[0].Nodes[0]}),
+		expectedWire(t, Change{Node: &projects[1].Nodes[0]}),
+		expectedWire(t, Change{Link: &projects[0].Links[0]}),
 	}, first.changes)
 	current, err := read(store, first.position)
 	require.NoError(t, err)
@@ -65,29 +67,25 @@ func runStoreContract(t *testing.T, newStore func() Store) {
 		require.Error(t, store.Replace(t.Context(), bad))
 		unchanged, err := read(store, "")
 		require.NoError(t, err)
-		require.Equal(t, first, unchanged)
+		require.Equal(t, first.position, unchanged.position)
+		require.ElementsMatch(t, first.changes, unchanged.changes)
 	}
 
 	stop := errors.New("stop")
-	position, err := store.Changes(t.Context(), "", func(Change) error { return stop })
+	position, err := store.CopyChanges(t.Context(), "", func(json.RawMessage) error { return stop })
 	require.ErrorIs(t, err, stop)
 	require.Empty(t, position)
 
 	// Inputs and data delivered to callbacks are owned by their callers.
 	projects[0].Nodes[0].Fields[0] = '!'
-	for _, item := range first.changes {
-		if item.Node != nil && item.Node.Ref == a {
-			item.Node.Fields[0] = '?'
-		}
-	}
+	_, err = store.CopyChanges(t.Context(), "", func(raw json.RawMessage) error {
+		raw[0] = '!'
+		return nil
+	})
+	require.NoError(t, err)
 	unmodified, err := read(store, "")
 	require.NoError(t, err)
-	for _, item := range unmodified.changes {
-		if item.Node != nil && item.Node.Ref == a {
-			require.JSONEq(t, `{"title":"A"}`, string(item.Node.Fields))
-		}
-	}
-	require.Len(t, unmodified.changes, 3)
+	require.ElementsMatch(t, first.changes, unmodified.changes)
 
 	// A successful replace removes omitted projects and invalidates positions.
 	require.NoError(t, store.Replace(t.Context(), projects[1:]))
@@ -97,11 +95,29 @@ func runStoreContract(t *testing.T, newStore func() Store) {
 	next, err := read(store, "")
 	require.NoError(t, err)
 	require.NotEqual(t, first.position, next.position)
-	require.Equal(t, []Change{{Node: &projects[1].Nodes[0]}}, next.changes)
+	require.Equal(t, []map[string]map[string]any{expectedWire(t, Change{Node: &projects[1].Nodes[0]})}, next.changes)
 
 	restarted := newStore()
 	require.NoError(t, restarted.Replace(t.Context(), projects[1:]))
 	priorRun, err := read(restarted, next.position)
 	require.ErrorIs(t, err, ErrStartOver)
 	require.Empty(t, priorRun)
+}
+
+func expectedWire(t *testing.T, change Change) map[string]map[string]any {
+	t.Helper()
+	raw, err := encodeCopyChange(change)
+	require.NoError(t, err)
+	return withoutVersion(t, raw)
+}
+
+func withoutVersion(t *testing.T, raw json.RawMessage) map[string]map[string]any {
+	t.Helper()
+	var item map[string]map[string]any
+	require.NoError(t, json.Unmarshal(raw, &item))
+	for _, fields := range item {
+		require.NotEmpty(t, fields["version"])
+		delete(fields, "version") // Versions are opaque backend details.
+	}
+	return item
 }

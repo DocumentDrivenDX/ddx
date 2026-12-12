@@ -341,35 +341,38 @@ current, so every answer with data is complete; later slices may send changes.
 **Then Truss** (CONTRACT-015). The server adapter implements `Store` behind
 the `truss` build tag. The ordinary build uses Memory and has no dependency
 on unreleased modules. The development build uses the Truss graph host from
-`b5a17f5f` and the local PostgreSQL host in the example merge `83061bcf`.
+`b5a17f5f` and the local PostgreSQL host in the example merge `9200c216`.
 
 - `Replace`: one `truss.Scope` per project in one `Graph.Replace` inside
   one `local.Store.Write`. Include the last good scope for each listed project
   that failed. If any listed project lacks such a scope, leave Truss untouched
   and publish the healthy projects and failure names from ddx's own store.
-  `Remove` contains stored names absent from the user's current list. A scan
-  failure does not authorize removal. The Truss adapter never sends an empty set.
+  `Remove` contains stored names absent from the current library or now known
+  to be empty. An unreadable project without a retained scan is never removed
+  from Truss. That refresh uses Memory and retries Truss on the next complete
+  scan. An entirely empty library also uses Memory until it contains a document.
   One call carries at most 16 MiB.
 - **Keys.** A node's `["project","id"]` is two `String` values. A link's single
-  key value is the `String` `project/hash`, split at the first `/` on the way back
-  (a project name has none), for changed and deleted links alike.
+  key value is the `String` `project/hash` for changed and deleted links alike.
   The catalog carries the graph record fields as a JSON string on each node or
   link. Document bodies, frontmatter, images, and diagnostics stay in ddx's
   server memory and travel in the existing full sync response.
 - `Changes`: `Graph.Changes` in a `local.Store.Read`; a `StartOverError` is
   `ErrStartOver`. Each server start gives new positions, so the page takes one
   full copy. The endpoint's fence also covers a server joined while running.
-- ddx commits the catalog bundle. One from another Truss release fails before the
-  database is touched.
-- **One ddx per workspace.** A workspace keeps its port, so a second run stops at
-  the taken port before it opens the store. No lock file is needed.
-- If Truss fails, `ddx` puts its last scan into a new `Memory`, so the page takes
-  a full copy and shows the reason; nothing is deleted.
-- The store is in the workspace directory (§Listener). `--no-truss` keeps
-  `Memory` and starts no database.
+- ddx commits a matching catalog bundle. An updated installation creates a
+  new server-side store within the same workspace and publishes a full copy on
+  the next sync. The workspace keeps its port.
+- **One ddx per workspace.** A workspace records its port after the first successful
+  listen. A second run stops at the taken port before it opens the store.
+- If Truss fails, ddx switches to Memory and the page takes a full copy.
+  The page names the fallback and the terminal displays the detailed reason.
+- The store is in the workspace directory (§Listener). Tagged builds with the
+  Weft page expose `--workspace` and `--no-truss`. The ordinary build always uses
+  Memory. A tagged build without Weft uses Memory and reports the fallback.
 
 For a tagged development build, use a disposable Truss checkout at
-`83061bcf` and stage its Go runtime with `scripts/build-go-runtime.py`.
+`9200c216` and stage its Go runtime with `scripts/build-go-runtime.py`.
 Put the ddx `cli` and Truss `hosts/go` modules in a temporary Go workspace.
 That workspace supplies local replacements for
 `github.com/DocumentDrivenDX/weft/bindings/go` and
@@ -382,7 +385,7 @@ and document revision `r1`.
 
 An opt-in frontend build sets `DDX_WEFT_WEB_DIR` to a directory containing
 `weft_wasm.js` and `weft_wasm_bg.wasm` from Weft's copy-only browser build at
-`42c96665` or a compatible release. These files are staged into the generated
+`b27a5f01` or a compatible release. These files are staged into the generated
 bundle. The ordinary build keeps its existing copy and needs neither file.
 
 A Weft page requests sync format 2. A full answer starts with the project,
@@ -394,8 +397,12 @@ Sync still sends full generations and unchanged replies.
 
 The page owns a single PGlite worker for the life of the tab. It applies graph
 items in batches of at most 256 KiB, with a larger item sent to Weft alone.
-The worker checks the final position, item count, and response end before
-committing the graph and local records in the same transaction. A cut-off
+The worker receives the whole answer before opening a write transaction, so
+local reads continue while waiting for ddx. It verifies that the copy position
+is unchanged and checks the final position, item count, and response end
+before committing the graph and local records in the same transaction.
+Server sync and refresh work is bounded to 45 seconds. The page allows 60
+seconds for each request and displays a timeout with a retry message. A cut-off
 response rolls back the transaction. On a full copy the worker carries forward
 nodes and links belonging to failed projects whose snapshots were omitted,
 keeping links only if both endpoints still exist.
@@ -403,8 +410,8 @@ keeping links only if both endpoints still exist.
 The library reads all `copy.list` pages in one transaction and orders titles
 in the page. Document graph details come from `copy.node` and
 `copy.neighborhood`. Body search uses ddx's local content records, with title
-and path derived from the graph records in the same transaction. Format 2
-requires a fresh database when the copy schema differs.
+and path derived from the graph records in the same transaction. Each tab
+opens an empty format-2 database for Weft.
 
 ## Local Copy
 

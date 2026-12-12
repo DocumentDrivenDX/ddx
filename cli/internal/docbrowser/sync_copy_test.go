@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/DocumentDrivenDX/ddx/internal/docbrowser/graphstore"
@@ -42,4 +43,16 @@ func TestWireCopySync(t *testing.T) {
 	unchanged := read(end.Position)
 	require.Len(t, unchanged, 1)
 	require.JSONEq(t, string(jsonBytes(t, map[string]any{"position": end.Position, "items": 0})), string(unchanged[0]))
+}
+
+func TestRefreshTimeoutMessage(t *testing.T) {
+	s := &Sync{
+		load: func(context.Context, []scan.Config) (*scan.Set, error) {
+			return nil, context.DeadlineExceeded
+		},
+	}
+	reply := httptest.NewRecorder()
+	s.handleRefresh(reply, httptest.NewRequest(http.MethodPost, "/api/refresh", nil))
+	require.Equal(t, http.StatusGatewayTimeout, reply.Code)
+	require.Contains(t, reply.Body.String(), "ddx took too long to refresh the library. Try Refresh.")
 }

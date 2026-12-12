@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { copyStatus, searchDocuments, type Key } from './queries';
-import { applyWeftResponse, openWeftDatabase } from './weft-copy';
+import { applyWeftResponse, openWeftDatabase, syncWeft } from './weft-copy';
 import { address, weftRunner, type WeftModule } from './weft';
 import { listWeft, readWeft } from './weft-queries';
 
@@ -138,21 +138,32 @@ it.runIf(Boolean(artifacts))(
 	}
 );
 
-it('opens a fresh database when Weft rejects an earlier table format', async () => {
-	let positions = 0;
-	const db = await openWeftDatabase(async (tx, op) => {
-		if (op === 'schema') {
-			await tx.exec('CREATE TABLE format_probe (value text)');
-			await tx.exec("INSERT INTO format_probe VALUES ('first')");
+it('keeps local reads available while the sync response is incomplete', async () => {
+	const db = await openWeftDatabase(async () => null);
+	let received!: () => void;
+	const sent = new Promise<void>((resolve) => (received = resolve));
+	let finish!: () => void;
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) {
+			finish = () => controller.error(new Error('interrupted'));
 		}
-		if (op === 'position' && ++positions === 1) throw new Error('format_mismatch');
-		return null;
 	});
+	vi.stubGlobal('fetch', async () => {
+		received();
+		return new Response(body, { headers: { 'Content-Type': 'application/x-ndjson' } });
+	});
+	const download = syncWeft(db, async () => null, 'token').catch((error) => error);
 	try {
-		expect(positions).toBe(2);
-		// Schema creation with the same name would fail on the old database.
-		expect((await db.query('SELECT value FROM format_probe')).rows).toEqual([{ value: 'first' }]);
+		await sent;
+		const readable = await Promise.race([
+			db.query('SELECT 1').then(() => true),
+			new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 250))
+		]);
+		expect(readable).toBe(true);
 	} finally {
+		finish();
+		await download;
 		await db.close();
+		vi.unstubAllGlobals();
 	}
 });

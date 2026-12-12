@@ -72,8 +72,8 @@ func (s *trussStore) Replace(ctx context.Context, projects []Project) error {
 	var refused *truss.ReplaceError
 	if errors.As(err, &refused) && refused.Reason == "unlisted_scope" && len(refused.Scopes) != 0 {
 		listed := make(map[string]bool, len(projects))
-		for _, project := range projects {
-			listed[project.Name] = true
+		for _, scope := range scopes {
+			listed[scope.Name] = true
 		}
 		for _, name := range refused.Scopes {
 			if listed[name] {
@@ -88,17 +88,7 @@ func (s *trussStore) Replace(ctx context.Context, projects []Project) error {
 	return err
 }
 
-func (s *trussStore) Changes(ctx context.Context, after Position, each func(Change) error) (Position, error) {
-	return s.nativeChanges(ctx, after, func(item truss.Change) error {
-		change, err := decodeChange(item)
-		if err != nil {
-			return err
-		}
-		return each(change)
-	})
-}
-
-func (s *trussStore) copyChanges(ctx context.Context, after Position, each func(json.RawMessage) error) (Position, error) {
+func (s *trussStore) CopyChanges(ctx context.Context, after Position, each func(json.RawMessage) error) (Position, error) {
 	return s.nativeChanges(ctx, after, func(item truss.Change) error {
 		raw, err := json.Marshal(item)
 		if err != nil {
@@ -157,6 +147,10 @@ func encodeScopes(projects []Project) ([]truss.Scope, error) {
 	}
 	scopes := make([]truss.Scope, 0, len(projects))
 	for _, project := range projects {
+		// Empty projects still have DDx catalog metadata but no Truss scope.
+		if len(project.Nodes) == 0 {
+			continue
+		}
 		scope := truss.Scope{Name: project.Name}
 		for _, node := range project.Nodes {
 			if node.Type != "document" {
@@ -179,56 +173,6 @@ func encodeScopes(projects []Project) ([]truss.Scope, error) {
 		scopes = append(scopes, scope)
 	}
 	return scopes, nil
-}
-
-// decodeChange is the only translation from Truss changes to browser records.
-func decodeChange(item truss.Change) (Change, error) {
-	node := func(r truss.Ref) (Ref, error) {
-		if r.Type != nodeType || len(r.Key) != 2 || r.Key[0].Kind() != "string" || r.Key[1].Kind() != "string" {
-			return Ref{}, errors.New("invalid Truss document key")
-		}
-		return Ref{Type: "document", Key: [2]string{r.Key[0].Text(), r.Key[1].Text()}}, nil
-	}
-	link := func(r truss.LinkRef) (Ref, error) {
-		project, id, ok := strings.Cut(r.Key.Text(), "/")
-		if r.Type != linkType || r.Key.Kind() != "string" || !ok || project == "" || id == "" {
-			return Ref{}, errors.New("invalid Truss link key")
-		}
-		return Ref{Type: "depends_on", Key: [2]string{project, id}}, nil
-	}
-	fields := func(values []truss.Field) (json.RawMessage, error) {
-		if len(values) == 0 {
-			return nil, nil
-		}
-		for _, field := range values {
-			if field.Name == "payload" && field.Value.Kind() == "string" {
-				if raw := json.RawMessage(field.Value.Text()); json.Valid(raw) {
-					return raw, nil
-				}
-			}
-		}
-		return nil, errors.New("invalid Truss record payload")
-	}
-	switch {
-	case item.Node != nil:
-		ref, keyErr := node(item.Node.Ref)
-		payload, fieldErr := fields(item.Node.Fields)
-		return Change{Node: &Node{Ref: ref, Fields: payload}}, errors.Join(keyErr, fieldErr)
-	case item.Link != nil:
-		ref, keyErr := link(item.Link.LinkRef)
-		source, sourceErr := node(item.Link.Source)
-		target, targetErr := node(item.Link.Target)
-		payload, fieldErr := fields(item.Link.Fields)
-		return Change{Link: &Link{Ref: ref, Source: source, Target: target, Fields: payload}}, errors.Join(keyErr, sourceErr, targetErr, fieldErr)
-	case item.DeletedNode != nil:
-		ref, err := node(*item.DeletedNode)
-		return Change{DeletedNode: &ref}, err
-	case item.DeletedLink != nil:
-		ref, err := link(*item.DeletedLink)
-		return Change{DeletedLink: &ref}, err
-	default:
-		return Change{}, errors.New("empty Truss change")
-	}
 }
 
 var _ ManagedStore = (*trussStore)(nil)

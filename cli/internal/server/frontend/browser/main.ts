@@ -1,6 +1,11 @@
 import './style.css';
 import { openCopyWorker } from '../src/browse/db/client';
-import { post, RequestError } from '../src/browse/db/network';
+import {
+	post,
+	RequestError,
+	RequestTimeoutError,
+	withRequestTimeout
+} from '../src/browse/db/network';
 import type { Key } from '../src/browse/db/queries';
 import { createMarkdownParser, renderDocument } from '../src/browse/sanitize';
 
@@ -46,7 +51,11 @@ const blobs = new Set<string>();
 const parseMarkdown = createMarkdownParser();
 
 function displayError(err: unknown) {
-	if (err instanceof RequestError) {
+	if (err instanceof RequestTimeoutError) {
+		status.textContent = catalog
+			? 'ddx took too long to respond. You can still read this tab’s copy. Try Refresh.'
+			: 'ddx took too long to respond. Try loading the documents again.';
+	} else if (err instanceof RequestError) {
 		if (err.status === 401) {
 			token = undefined;
 			status.textContent = signInHint;
@@ -61,7 +70,9 @@ function displayError(err: unknown) {
 			? offline
 			: 'Could not reach ddx. Start it and open a new sign-in link.';
 	} else {
-		status.textContent = 'Could not load the document copy. Try Refresh.';
+		status.textContent = catalog
+			? 'Could not load the document copy. Try Refresh.'
+			: 'Could not load the document copy. Start ddx and open a new sign-in link.';
 	}
 	refreshButton.disabled = !token;
 }
@@ -372,12 +383,12 @@ async function synchronize(refresh: boolean) {
 	pending = (async () => {
 		try {
 			status.textContent = refresh ? 'Refreshing…' : (lastRefreshFailure ?? 'Syncing documents…');
-			database ??= openCopyWorker();
+			database ??= openCopyWorker(() => (database = undefined));
 			if (refresh) {
 				try {
-					await post('/api/refresh', credential);
+					await withRequestTimeout((signal) => post('/api/refresh', credential, undefined, signal));
 				} catch (err) {
-					if (err instanceof RequestError && err.status === 500) {
+					if (err instanceof RequestError && (err.status === 500 || err.status === 504)) {
 						lastRefreshFailure = 'Refresh failed. ' + err.message;
 					}
 					throw err;

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/DocumentDrivenDX/ddx/internal/docbrowser"
@@ -40,26 +41,45 @@ func (f *CommandFactory) newDocBrowseCommand() *cobra.Command {
 				return errors.New("--port must be between 1 and 65535")
 			}
 
-			var dir string
-			var err error
-			if !noTruss && graphstore.TrussEnabled {
-				dir, port, err = docbrowser.Workspace(workspace, port, cmd.Flags().Changed("port"))
-				if err != nil {
-					return err
+			app := server.DocumentBrowserAssets()
+			var plan docbrowser.WorkspacePlan
+			var unavailable error
+			if graphstore.TrussEnabled && !noTruss {
+				if _, err := fs.Stat(app, "weft/weft_wasm.js"); err != nil {
+					unavailable = errors.New("the browser bundle does not include Weft")
+				} else {
+					var err error
+					plan, err = docbrowser.PrepareWorkspace(workspace, port, cmd.Flags().Changed("port"))
+					switch {
+					case errors.Is(err, docbrowser.ErrWorkspaceState):
+						unavailable = err
+					case err != nil:
+						return err
+					default:
+						port = plan.Port
+					}
 				}
 			}
-			listener, err := docbrowser.Listen(docbrowser.Options{Port: port, App: server.DocumentBrowserAssets()})
+			listener, err := docbrowser.Listen(docbrowser.Options{Port: port, App: app})
 			if err != nil {
 				return fmt.Errorf("listen for document browser: %w", err)
 			}
+			defer func() { _ = listener.Close() }()
 			ctx, cancel := context.WithCancel(cmd.Context())
 			defer cancel()
 			var store graphstore.ManagedStore
-			var unavailable error
-			if !noTruss {
-				store, unavailable = graphstore.OpenTruss(ctx, dir, "")
+			if plan.Dir != "" {
+				err := plan.Reserve()
+				switch {
+				case errors.Is(err, docbrowser.ErrWorkspaceState):
+					unavailable = err
+				case err != nil:
+					return err
+				default:
+					store, unavailable = graphstore.OpenTruss(ctx, plan.Dir, "")
+				}
 			}
-			sync := docbrowser.NewSyncWithTruss(listener, store, unavailable, projects)
+			sync := docbrowser.NewSyncWithTruss(listener, store, unavailable, projects, cmd.ErrOrStderr())
 			defer func() {
 				cancel()
 				runErr = errors.Join(runErr, sync.Close())
@@ -95,7 +115,9 @@ func (f *CommandFactory) newDocBrowseCommand() *cobra.Command {
 	}
 	command.Flags().StringArrayVar(&flags, "project", nil, "Project checkout as name=path (repeatable, defaults to the current project)")
 	command.Flags().IntVar(&port, "port", docbrowser.DefaultPort, "Loopback port")
-	command.Flags().StringVar(&workspace, "workspace", "default", "Truss workspace name")
-	command.Flags().BoolVar(&noTruss, "no-truss", false, "Use the in-memory graph store without starting Truss")
+	if graphstore.TrussEnabled {
+		command.Flags().StringVar(&workspace, "workspace", "default", "Truss workspace name")
+		command.Flags().BoolVar(&noTruss, "no-truss", false, "Use the in-memory graph store without starting Truss")
+	}
 	return command
 }
