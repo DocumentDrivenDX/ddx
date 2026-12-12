@@ -30,6 +30,8 @@ const (
 	maxTitleBytes    = 4096
 )
 
+var errReferenceBudget = errors.New("Markdown reference search exceeded the document budget")
+
 type Config struct{ Name, Path string }
 
 type Set struct {
@@ -402,14 +404,20 @@ func recordDocument(project *Project, path string, raw []byte, images map[imageC
 		Frontmatter: frontmatter, Body: body, ContentHash: doc.ContentHash(),
 		Review: doc.Review, Oversize: oversize, refs: parsed.Refs,
 	})
-	if !oversize && !collectImagePaths(path, body, images) {
-		project.Issues = append(project.Issues, Issue{Kind: "reference_budget", Path: path, ID: doc.ID, Message: "Markdown reference search exceeded the document budget"})
+	if !oversize {
+		if err := collectImagePaths(path, body, images); err != nil {
+			kind := "parse_error"
+			if errors.Is(err, errReferenceBudget) {
+				kind = "reference_budget"
+			}
+			project.Issues = append(project.Issues, Issue{Kind: kind, Path: path, ID: doc.ID, Message: err.Error()})
+		}
 	}
 }
 
-func collectImagePaths(docPath, body string, paths map[imageCandidate]bool) bool {
+func collectImagePaths(docPath, body string, paths map[imageCandidate]bool) error {
 	if !strings.Contains(body, "![") || !strings.Contains(body, "]") {
-		return true
+		return nil
 	}
 	// The wikilink search is linear. Budget a full Markdown scan for
 	// each syntax byte. A pass can itself revisit runs of spaces or escapes.
@@ -438,11 +446,15 @@ func collectImagePaths(docPath, body string, paths map[imageCandidate]bool) bool
 			syntaxBytes++
 		}
 		if scanCost > maxReferenceWork/(1+syntaxBytes) {
-			return false
+			return errReferenceBudget
 		}
 	}
 	parser := blackfriday.New(blackfriday.WithExtensions(blackfriday.CommonExtensions &^ blackfriday.Autolink))
-	parser.Parse([]byte(body)).Walk(func(node *blackfriday.Node, entering bool) blackfriday.WalkStatus {
+	tree, err := parseImageMarkdown(parser.Parse, body)
+	if err != nil {
+		return err
+	}
+	tree.Walk(func(node *blackfriday.Node, entering bool) blackfriday.WalkStatus {
 		if entering && node.Type == blackfriday.Image {
 			if path, ok := imagePath(docPath, string(node.Destination)); ok {
 				paths[imageCandidate{path: path, document: docPath}] = true
@@ -450,7 +462,17 @@ func collectImagePaths(docPath, body string, paths map[imageCandidate]bool) bool
 		}
 		return blackfriday.GoToNext
 	})
-	return true
+	return nil
+}
+
+func parseImageMarkdown(parse func([]byte) *blackfriday.Node, body string) (_ *blackfriday.Node, err error) {
+	defer func() {
+		if recover() != nil {
+			err = errors.New("Markdown parser failed while reading image references")
+		}
+	}()
+	// Blackfriday expects a line ending after a reference definition at EOF.
+	return parse([]byte(body + "\n")), nil
 }
 
 func imagePath(docPath, raw string) (string, bool) {

@@ -12,8 +12,20 @@ import (
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 	"github.com/DocumentDrivenDX/ddx/internal/docgraph"
 	internalgit "github.com/DocumentDrivenDX/ddx/internal/git"
+	"github.com/russross/blackfriday/v2"
 	"github.com/stretchr/testify/require"
 )
+
+func TestImageMarkdownEOF(t *testing.T) {
+	candidates := make(map[imageCandidate]bool)
+	require.NoError(t, collectImagePaths("docs/file.md", "![a](p.png)\n\n[guide]: <", candidates))
+	require.True(t, candidates[imageCandidate{path: "docs/p.png", document: "docs/file.md"}])
+	tree, err := parseImageMarkdown(func([]byte) *blackfriday.Node {
+		panic("parser failure")
+	}, "![a](p.png)")
+	require.ErrorContains(t, err, "Markdown parser failed")
+	require.Nil(t, tree)
+}
 
 func TestRoots(t *testing.T) {
 	// A Git hook can export the calling repository's paths even when the
