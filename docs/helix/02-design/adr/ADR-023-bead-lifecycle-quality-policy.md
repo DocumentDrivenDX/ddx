@@ -24,14 +24,14 @@ define the enforcement mechanism, waiver model, staged rollout, or recovery UX.
 
 The quality gap is already visible in evidence:
 
-- Audit 1, `.ddx/executions/20260503T195715-4725673a/bead-quality-audit-2026-05-03.md`,
+- Audit 1, [`.ddx/executions/20260503T195715-4725673a/bead-quality-audit-2026-05-03.md`](https://github.com/DocumentDrivenDX/ddx/blob/d367772b9c7d3f008e28c6bc04f82715c61d88ad/.ddx/executions/20260503T195715-4725673a/bead-quality-audit-2026-05-03.md),
   found repeated misses in root-cause detail, concrete test names, and
   self-contained scope.
 - Audit 1 snapshot,
-  `.ddx/executions/20260503T155638-bead57f0cb9e/bead-quality-audit-2026-05-03.md`,
+  [`.ddx/executions/20260503T155638-bead57f0cb9e/bead-quality-audit-2026-05-03.md`](https://github.com/DocumentDrivenDX/ddx/blob/d367772b9c7d3f008e28c6bc04f82715c61d88ad/.ddx/executions/20260503T155638-bead57f0cb9e/bead-quality-audit-2026-05-03.md),
   directly operationalizes P7 and records the first 20-bead scoring pass.
 - Audit 2,
-  `.ddx/executions/20260504T030000-audit2/bead-quality-audit-remaining-2026-05-04.md`,
+  [`.ddx/executions/20260504T030000-audit2/bead-quality-audit-remaining-2026-05-04.md`](https://github.com/DocumentDrivenDX/ddx/blob/d367772b9c7d3f008e28c6bc04f82715c61d88ad/.ddx/executions/20260504T030000-audit2/bead-quality-audit-remaining-2026-05-04.md),
   extended the scan across the remaining open queue and calls out evidence bead
   `ddx-f339c399`.
 - `docs/helix/06-iterate/bead-authoring-template.md` is the canonical
@@ -253,11 +253,11 @@ out-of-band report to fix an ordinary authoring problem.
 - `ddx-f339c399` — evidence bead called out by Audit 2.
 - `docs/helix/06-iterate/bead-authoring-template.md` — canonical rubric and
   criterion-skip policy.
-- `.ddx/executions/20260503T195715-4725673a/bead-quality-audit-2026-05-03.md`
+- [`.ddx/executions/20260503T195715-4725673a/bead-quality-audit-2026-05-03.md`](https://github.com/DocumentDrivenDX/ddx/blob/d367772b9c7d3f008e28c6bc04f82715c61d88ad/.ddx/executions/20260503T195715-4725673a/bead-quality-audit-2026-05-03.md)
   — Audit 1.
-- `.ddx/executions/20260503T155638-bead57f0cb9e/bead-quality-audit-2026-05-03.md`
+- [`.ddx/executions/20260503T155638-bead57f0cb9e/bead-quality-audit-2026-05-03.md`](https://github.com/DocumentDrivenDX/ddx/blob/d367772b9c7d3f008e28c6bc04f82715c61d88ad/.ddx/executions/20260503T155638-bead57f0cb9e/bead-quality-audit-2026-05-03.md)
   — Audit 1 scoring snapshot.
-- `.ddx/executions/20260504T030000-audit2/bead-quality-audit-remaining-2026-05-04.md`
+- [`.ddx/executions/20260504T030000-audit2/bead-quality-audit-remaining-2026-05-04.md`](https://github.com/DocumentDrivenDX/ddx/blob/d367772b9c7d3f008e28c6bc04f82715c61d88ad/.ddx/executions/20260504T030000-audit2/bead-quality-audit-remaining-2026-05-04.md)
   — Audit 2.
 - `docs/helix/01-frame/features/FEAT-004-beads.md` — bead metadata,
   validation, labels, and evidence.

@@ -16,7 +16,7 @@ ddx:
 **Review Date**: 2026-05-06  
 **Scope**: recent `ddx work` failures drawn from `.ddx/beads.jsonl` and matching execution bundles under `.ddx/executions/`  
 **Status**: complete  
-**Evidence window**: tracker rows created between `2026-04-10T22:20:09Z` and `2026-05-06T07:43:38Z`, with sampled execution directories from `.ddx/executions/20260425T181621-f0cb3b0d` through `.ddx/executions/20260506T074122-298ef08b`
+**Evidence window**: tracker rows created between `2026-04-10T22:20:09Z` and `2026-05-06T07:43:38Z`, with sampled execution directories from [`.ddx/executions/20260425T181621-f0cb3b0d`](https://github.com/DocumentDrivenDX/ddx/tree/834e35dfb3c3ee35028f9edc971bede0cd1fed6b/.ddx/executions/20260425T181621-f0cb3b0d) through [`.ddx/executions/20260506T074122-298ef08b`](https://github.com/DocumentDrivenDX/ddx/tree/834e35dfb3c3ee35028f9edc971bede0cd1fed6b/.ddx/executions/20260506T074122-298ef08b)
 
 ## What happened
 
