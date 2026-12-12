@@ -75,21 +75,6 @@ func (s *InstalledState) File(global bool) (safewrite.File, error) {
 	return safewrite.File{Path: path, Data: data}, nil
 }
 
-// SaveState writes the project install record.
-func SaveState(state *InstalledState) error {
-	f, err := state.File(false)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(f.Path), 0o755); err != nil {
-		return fmt.Errorf("creating ~/.ddx directory: %w", err)
-	}
-	if err := os.WriteFile(f.Path, f.Data, 0o644); err != nil {
-		return fmt.Errorf("writing installed state: %w", err)
-	}
-	return nil
-}
-
 // VerifyFiles checks whether any recorded files for the entry exist on disk.
 // Returns true if at least one file exists, false if all are missing.
 func (e *InstalledEntry) VerifyFiles() bool {

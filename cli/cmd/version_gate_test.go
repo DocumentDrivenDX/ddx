@@ -117,7 +117,7 @@ func TestVersionWarnsStaleSourceBinary(t *testing.T) {
 
 func TestDetectInstalledBinaryBehindSourceIgnoresTrackerOnlyAheadCommit(t *testing.T) {
 	t.Setenv("DDX_DISABLE_UPDATE_CHECK", "1")
-	projectRoot := minimalProjectDir(t)
+	projectRoot := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(projectRoot, ddxroot.DirName), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "README.md"), []byte("# ddx\n"), 0o644))
 
@@ -178,7 +178,7 @@ func writeProjectVersion(t *testing.T, workDir, version string) {
 func seedStaleSourceCheckout(t *testing.T) (projectRoot, buildSHA, headSHA string) {
 	t.Helper()
 
-	projectRoot = minimalProjectDir(t)
+	projectRoot = t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "README.md"), []byte("# ddx\n"), 0o644))
 	require.NoError(t, os.MkdirAll(filepath.Join(projectRoot, "cli", "cmd"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "cli", "cmd", "main.go"), []byte("package main\n"), 0o644))

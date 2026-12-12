@@ -129,8 +129,8 @@ func TestInitDoesNotTouchProjectSkillDirs(t *testing.T) {
 }
 
 // TestGenerateAgentsMD_IncludesInteractiveStewardGuidance verifies that the
-// generated AGENTS.md block includes interactive-steward mode, DDX_MODE
-// precedence, mutation policy, and the tracker/merge/safety carve-out.
+// generated AGENTS.md block includes interactive-steward guidance and
+// the mutation policy for the remaining modes.
 func TestGenerateAgentsMD_IncludesInteractiveStewardGuidance(t *testing.T) {
 	workingDir := t.TempDir()
 
@@ -141,21 +141,17 @@ func TestGenerateAgentsMD_IncludesInteractiveStewardGuidance(t *testing.T) {
 	require.NoError(t, err)
 	content := string(data)
 
-	// AC1: Default Interactive Mode section naming all four modes
+	// The remaining modes are read-only orientation, direct implementation and review.
 	assert.Contains(t, content, "interactive-steward", "interactive-steward mode missing")
 	assert.Contains(t, content, "queue_steward", "queue_steward mode missing")
-	assert.Contains(t, content, "bead_execution", "bead_execution mode missing")
 	assert.Contains(t, content, "direct_user_implementation", "direct_user_implementation mode missing")
 	assert.Contains(t, content, "review", "review mode missing")
 
-	// AC2: DDX_MODE=bead_execution overrides only interactive default; never overrides policy
-	assert.Contains(t, content, "DDX_MODE=bead_execution", "DDX_MODE=bead_execution precedence statement missing")
-	assert.Contains(t, content, "never", "bead_execution override carve-out missing")
 	assert.Contains(t, content, "tracker", "tracker carve-out missing")
 	assert.Contains(t, content, "merge", "merge policy carve-out missing")
 	assert.Contains(t, content, "safety", "safety carve-out missing")
 
-	// AC3: mutation policy — non-mutating phases and explicit-verb requirement
+	// Mutation policy still requires an explicit request.
 	assert.Contains(t, content, "non-mutating", "non-mutating policy statement missing")
 	assert.Contains(t, content, "Tracker mutation", "tracker mutation explicit-verb requirement missing")
 	assert.Contains(t, content, "Code edits", "code edits explicit-intent requirement missing")

@@ -216,21 +216,6 @@ func resourceLocation(resourcePath string) (rawURL, destFile string, err error) 
 	return rawURL, ddxroot.JoinRelative("plugins", "ddx", resourceType+"s", resourceName+".md"), nil
 }
 
-// UninstallPackage removes files recorded in the entry.
-func UninstallPackage(entry *InstalledEntry) error {
-	var errs []string
-	for _, f := range entry.Files {
-		expanded := ExpandHome(f)
-		if err := os.Remove(expanded); err != nil && !os.IsNotExist(err) {
-			errs = append(errs, fmt.Sprintf("removing %s: %v", f, err))
-		}
-	}
-	if len(errs) > 0 {
-		return fmt.Errorf("uninstall errors: %s", strings.Join(errs, "; "))
-	}
-	return nil
-}
-
 // githubTarballURL builds a GitHub release tarball URL from a repo URL and version tag.
 // e.g. "https://github.com/owner/repo" + "1.0.0" →
 //

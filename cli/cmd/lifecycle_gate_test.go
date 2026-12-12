@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,40 +22,6 @@ func seedLegacyLifecycleQueue(t *testing.T, workingDir string) {
 		`{"id":"ddx-pseudo","title":"pseudo","status":"needs_investigation","priority":2,"issue_type":"task","created_at":"` + old + `","updated_at":"` + old + `","work-last-detail":"rerun with smart agent"}`,
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(filepath.Join(workingDir, ddxroot.DirName, "beads.jsonl"), []byte(rows), 0o644))
-}
-
-func TestLifecycleQueueGate_BlocksWorkAndServerOnLegacyQueue(t *testing.T) {
-	workingDir := t.TempDir()
-	seedLegacyLifecycleQueue(t, workingDir)
-
-	workFactory := newBeadTestRoot(t, workingDir)
-	workOut, workErr := executeCommand(workFactory.NewRootCommand(), "work", "--once", "--json")
-	require.Error(t, workErr)
-	assert.Contains(t, workOut, bead.LifecycleMigrationGateCodeRequired)
-	var workStatus bead.LifecycleMigrationGateStatus
-	require.NoError(t, json.Unmarshal([]byte(workOut), &workStatus))
-	assert.True(t, workStatus.Required())
-	assert.Equal(t, 1, workStatus.LegacyNeedsHumanLabels)
-	assert.Equal(t, 1, workStatus.LegacyNeedsInvestigationStatuses)
-
-	tryFactory := newBeadTestRoot(t, workingDir)
-	tryOut, tryErr := executeCommand(tryFactory.NewRootCommand(), "try", "ddx-human")
-	require.Error(t, tryErr)
-	assert.Contains(t, tryErr.Error(), bead.LifecycleMigrationGateCodeRequired)
-	assert.Empty(t, tryOut)
-
-	serverFactory := newBeadTestRoot(t, workingDir)
-	serverStarted := false
-	serverFactory.serverListenAndServeOverride = func(cert, key string) error {
-		serverStarted = true
-		return nil
-	}
-	serverOut, serverErr := executeCommand(serverFactory.NewRootCommand(), "server", "--tsnet=false")
-	require.Error(t, serverErr)
-	assert.False(t, serverStarted, "server RunE must not start on an unmigrated lifecycle queue")
-	assert.Contains(t, serverErr.Error(), bead.LifecycleMigrationGateCodeRequired)
-	assert.Contains(t, serverErr.Error(), "ddx bead migrate --lifecycle --apply")
-	assert.Empty(t, serverOut)
 }
 
 func TestLifecycleQueueGate_AllowsMigrationDoctorHelpVersion(t *testing.T) {

@@ -63,7 +63,7 @@ jobs:
             name=$(basename "$script" .sh)
             record_cast 80 24 "$script" "demos/${name}.cast"
           done
-          # 07-quickstart records at 100x30
+          # Document quickstart records at 100x30
           record_cast 100 30 scripts/demos/07-quickstart.sh demos/07-quickstart.cast
           # 06-full-journey requires agent access — skip in standard CI
           echo "Skipping 06-full-journey (requires agent access)."

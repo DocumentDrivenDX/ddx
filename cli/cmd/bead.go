@@ -16,7 +16,6 @@ import (
 	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 	gitpkg "github.com/DocumentDrivenDX/ddx/internal/git"
-	"github.com/DocumentDrivenDX/ddx/internal/serverreg"
 	"github.com/spf13/cobra"
 )
 
@@ -58,10 +57,6 @@ Examples:
   ddx bead dep add <id> <dep-id>                   # Add a dependency
   ddx bead import --from jsonl beads.jsonl          # Import from JSONL`,
 		Aliases: []string{"beads"},
-		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			serverreg.TryRegisterAsync(f.WorkingDir)
-			return nil
-		},
 		Run: func(cmd *cobra.Command, args []string) {
 			_ = cmd.Help()
 		},
@@ -1419,7 +1414,7 @@ func (f *CommandFactory) newBeadReadyCommand() *cobra.Command {
 
 Ready work has status=open, closed dependencies, and no active cooldown,
 external blocker, supersession, ineligible marker, or epic-container exclusion.
-Use --execution to include stale in_progress claims that ddx work can reclaim.`,
+Use --execution to include stale in_progress claims eligible for reclamation.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := f.checkLifecycleMigrationGate(cmd); err != nil {
@@ -1461,7 +1456,7 @@ Use --execution to include stale in_progress claims that ddx work can reclaim.`,
 		},
 	}
 	cmd.Flags().Bool("json", false, "Output as JSON")
-	cmd.Flags().Bool("execution", false, "Filter to the execution-ready subset (what ddx work picks from): open, deps-closed, not an epic, execution-eligible, not superseded, not on retry cooldown")
+	cmd.Flags().Bool("execution", false, "Filter to the execution-ready subset: open, deps-closed, not an epic, execution-eligible, not superseded, not on retry cooldown")
 	cmd.Flags().Bool("include-human", false, "Deprecated no-op; operator-attention work is status=proposed and excluded from ready output")
 	return cmd
 }
@@ -1555,8 +1550,7 @@ func (f *CommandFactory) newBeadOperatorAttentionCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "operator-attention",
 		Short: "List wedge/timeout lease releases needing operator attention",
-		Long: `List every lease release a "ddx work" worker emitted because it gave
-up a held lease on a wedge or timeout: a route-resolution timeout, a
+		Long: `List historical records of worker claim leases released on a wedge or timeout: a route-resolution timeout, a
 progress-watchdog fire, an active-attempt wall-clock timeout, or the
 consecutive-wedge guard. Each release shows the
 bead-id, attempt-id, last_activity_at, and a diagnosis so an operator can
@@ -1834,7 +1828,7 @@ func (f *CommandFactory) newBeadBlockedCommand() *cobra.Command {
 		Long: `List beads with status=blocked because of a hard external,
 recheckable blocker. Ordinary dependency waits, retry cooldowns, proposed
 operator-attention work, and epic/planning buckets are lifecycle-derived queue
-state surfaced by "ddx bead status" and "ddx work focus", not by this command.`,
+state surfaced by "ddx bead status".`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := f.checkLifecycleMigrationGate(cmd); err != nil {

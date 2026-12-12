@@ -190,6 +190,16 @@ folders and is checked by a file list and a build.
   `docgraph`, `docbrowser` and `bead`.
 - **Users:** the release note says to run `ddx server uninstall` with the old version
   first. A host that still has `.ddx/tsnet` must also remove that node from its network.
+- **Implementation notes.** Demo 07 moved forward from G because its recording
+  invoked the removed work command. It now validates and displays a document graph.
+  The `server` settings block is retired through C's settings loader. The
+  remaining `workers` settings are still used by agent code in F. The tracker
+  status command still reads active-work evidence through `internal/activework`;
+  F must remove that dependency before deleting the package.
+- **Dependency validation.** The optional Truss browser build in D uses an
+  external Go workspace with local replacements. The default release module
+  was tidied with a temporary overlay excluding the Truss-tagged graph-store
+  files. The source and build tags for the optional workspace stay in the tree.
 
 ### F. Agent package and the commands around it
 

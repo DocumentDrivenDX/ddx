@@ -46,24 +46,6 @@ type PersonaLoader interface {
 	FindByTags(tags []string) ([]*Persona, error)
 }
 
-// BindingManager interface for managing persona-role bindings
-type BindingManager interface {
-	// GetBinding returns the persona bound to the specified role
-	GetBinding(role string) (string, error)
-
-	// SetBinding binds a persona to a role
-	SetBinding(role, persona string) error
-
-	// GetAllBindings returns all current role-persona bindings
-	GetAllBindings() (map[string]string, error)
-
-	// RemoveBinding removes the binding for the specified role
-	RemoveBinding(role string) error
-
-	// GetOverride returns the persona override for a specific workflow and role
-	GetOverride(workflow, role string) (string, error)
-}
-
 // ClaudeInjector interface for managing personas in CLAUDE.md
 type ClaudeInjector interface {
 	// InjectPersona injects a single persona into CLAUDE.md for the specified role

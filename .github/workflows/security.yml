@@ -15,7 +15,6 @@ on:
       - '**.go'
       - 'cli/go.mod'
       - 'cli/go.sum'
-      - 'cli/internal/server/frontend/**'
       - 'cli/internal/docbrowser/web/**'
       - '.github/workflows/security.yml'
   workflow_dispatch:  # Manual trigger
@@ -133,10 +132,8 @@ jobs:
         echo "✅ No vulnerabilities detected by govulncheck"
 
     - name: Bun audit
-      working-directory: cli/internal/server/frontend
-      run: |
-        bun audit --audit-level high
-        (cd ../../docbrowser/web && bun audit --audit-level high)
+      working-directory: cli/internal/docbrowser/web
+      run: bun audit --audit-level high
     
     - name: License check
       run: |

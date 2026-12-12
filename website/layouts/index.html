@@ -56,7 +56,8 @@
           <pre class="ddx-home-install-block"><code>brew install ddx
 ddx init
 ddx plugin install helix
-ddx work</code></pre>
+ddx doc validate
+ddx doc browse</code></pre>
           <p class="ddx-home-install-caption">HELIX is the opinionated workflow that runs on top of DDx — phases, gates, and bounded actions for teams that want a methodology out of the box.</p>
         </div>
       </section>
@@ -185,7 +186,7 @@ ddx work</code></pre>
 
       <!-- Section 5b: Tools -->
       <section class="ddx-home-tools" aria-labelledby="ddx-tools-title">
-        <p id="ddx-tools-title" class="ddx-home-section-label">The four tools</p>
+        <p id="ddx-tools-title" class="ddx-home-section-label">DDx tools</p>
         <div class="ddx-home-tools__grid">
           <figure class="ddx-home-tool">
             <img src="{{ relURL "visuals/tool-tracker.png" }}" alt="Bead tracker: priority queue with ready and blocked states, dependency DAG with closed predecessors marked with a check." />
@@ -194,10 +195,6 @@ ddx work</code></pre>
           <figure class="ddx-home-tool">
             <img src="{{ relURL "visuals/tool-doc-graph.jpg" }}" alt="Document graph: nodes for vision, PRD, design plans, beads, and generated artifacts, connected by depends_on (solid blue) and generated_by (dashed) edges." />
             <figcaption><strong>Document graph</strong> — every artifact's <code>depends_on</code> and <code>generated_by</code> edges, queryable and verifiable.</figcaption>
-          </figure>
-          <figure class="ddx-home-tool">
-            <img src="{{ relURL "visuals/tool-execution.jpg" }}" alt="Agentic execution: three-layer wrapping showing ddx run inside ddx try inside ddx work, with a worktree isolation boundary." />
-            <figcaption><strong>Agentic execution</strong> — <code>ddx run</code> / <code>try</code> / <code>work</code> in three concentric layers; each agent runs in its own worktree.</figcaption>
           </figure>
           <figure class="ddx-home-tool">
             <img src="{{ relURL "visuals/tool-plugins.png" }}" alt="Plugins: modular components like HELIX and Dun snapping into a shared DDx core." />
@@ -217,13 +214,13 @@ ddx work</code></pre>
 
       <!-- Section 6: See it in action -->
       <section class="ddx-home-demo" aria-labelledby="ddx-demo-title">
-        <p id="ddx-demo-title" class="ddx-home-section-label">See it in action</p>
+        <p id="ddx-demo-title" class="ddx-home-section-label">Document quickstart</p>
         <div id="ddx-demo-player-mount" class="ddx-home-demo__player"
-             data-src="{{ relURL "demos/08-helix-quickstart.cast" }}"
-             data-cols="100" data-rows="28">
+             data-src="{{ relURL "demos/07-quickstart.cast" }}"
+             data-cols="100" data-rows="30">
         </div>
         <noscript>
-          <img src="{{ relURL "demos/07-quickstart.gif" }}" alt="DDx helix quickstart demo: ddx init, install helix, create beads, ddx work drains the queue" class="ddx-home-demo__fallback" />
+          <a href="{{ relLangURL "docs/getting-started/" }}">Read the document quickstart</a>
         </noscript>
         <script>
           (function() {

@@ -5,8 +5,7 @@ prev: /docs
 next: /docs/concepts
 ---
 
-Get DDx installed and run the first pass through the DDx operator loop:
-plan, execute, measure, adapt.
+Install DDx, initialize a project and inspect its document graph.
 
 {{< asciinema src="07-quickstart" cols="100" rows="30" >}}
 
@@ -71,88 +70,16 @@ copies its skills into the project's `.agents/skills/` and `.claude/skills/`
 trees. Agent-facing DDx skills themselves still come from the marketplace
 path above, not from a top-level install command.
 
-## Plan
+## Inspect the document graph
 
-Start by writing down what should change. In a small project that might be a
-short spec, a README update, or a bead description. In a HELIX project it may
-be a PRD, feature spec, design, or test plan.
-
-The planning output should name:
-
-- the intended behavior
-- the acceptance criteria
-- the measurement or test that proves the work is done
-- any scope boundaries the agent must respect
-
-## Track Work
+Add a `ddx.id` to each document and list its upstream documents under
+`ddx.depends_on` in YAML frontmatter. Then run:
 
 ```bash
-ddx bead create "Build login page" --type task
-ddx bead create "Add auth middleware" --type task
-ddx bead list
-ddx bead ready
+ddx doc validate
+ddx doc graph
+ddx doc browse
 ```
-
-Beads are the executable form of the plan. They carry the contract that agents
-or humans will work against.
-
-## Execute
-
-Once you have at least one provider configured in your agent service
-([fizeau](https://github.com/DocumentDrivenDX/fizeau)), draining the bead
-queue requires no per-project configuration:
-
-```bash
-ddx work --once
-```
-
-DDx delegates provider resolution to the agent service and selects a
-cheap-tier model by default — no `.ddx/config.yaml` is required, and no
-`--harness`, `--profile`, `--model`, or `--provider` flags are needed to
-start. Provider configuration and any "no providers configured" errors
-are reported by the agent service.
-
-## Measure
-
-After a run, inspect the evidence before trusting the result:
-
-```bash
-ddx bead show <id>
-ddx bead review <id>
-ddx bead metrics <id>
-ddx doc stale
-```
-
-Run the bead's acceptance commands yourself when closing important work. DDx
-records run evidence, review output, and metrics so the next planning pass is
-based on what happened, not on the agent's summary.
-
-## Adapt
-
-Use what you measured to decide the next move:
-
-- close the bead when the evidence passed
-- refine the bead when the task was underspecified
-- update the spec when the requirement changed
-- create follow-up beads for new work
-- stop when the outcome is reached
-
-### Optional: Project-Level Routing Override
-
-Projects that need to pin a specific harness, model, or endpoint can author
-`.ddx/config.yaml` with an `agent:` block (see [Run Architecture](../concepts/run-architecture/)
-and [Skills](../skills/)). This is an advanced override, not a prerequisite:
-the zero-config flow above is the default path.
-
-## Run
-
-```bash
-ddx run --harness claude --prompt task.md
-ddx work --once
-```
-
-For side-by-side prompt comparison, use `compare-prompts`. For critique-driven
-multi-model review, use `adversarial-review`.
 
 ## Update
 

@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve as resolvePath } from 'node:path';
 import createDOMPurify from 'dompurify';
 // @ts-expect-error jsdom does not ship TypeScript declarations.
 import { JSDOM } from 'jsdom';
@@ -101,17 +99,17 @@ describe('renderDocument', () => {
 		expect(fragment.querySelector('pre')?.textContent).toBe(markdown);
 	});
 
-	it('renders the longest checked-in document as structured Markdown', async () => {
-		const markdown = readFileSync(
-			resolvePath(
-				import.meta.dirname,
-				'../../../../../../docs/helix/01-frame/features/FEAT-010-task-execution.md'
-			),
-			'utf8'
-		);
+	it('renders a long specification as structured Markdown', async () => {
+		const section = [
+			'## Acceptance criteria',
+			'The document browser opens the project index and displays each document with its metadata.',
+			'| Setting | Expected value |\n| --- | --- |\n| Source | Local project |',
+			'Verify that the index links to the correct document and that the document opens.'
+		].join('\n\n');
+		const markdown = '# Feature Specification\n\n' + (section + '\n\n').repeat(400);
 		expect(markdown.length).toBeGreaterThan(90000);
 		const { fragment } = await render(markdown);
-		expect(fragment.querySelector('h1')?.textContent).toBe('Feature Specification: Task Execution');
+		expect(fragment.querySelector('h1')?.textContent).toBe('Feature Specification');
 		expect(fragment.querySelector('table')).not.toBeNull();
 	});
 

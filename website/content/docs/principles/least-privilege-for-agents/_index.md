@@ -24,14 +24,8 @@ scope it to the artifact at hand, and audit what was actually used.
 For DDx, this resolves into two concrete surfaces: **file scope** and
 **tool permissions**.
 
-**File scope.** Each `ddx try` run takes place in an isolated git
-worktree, named after the bead and timestamp, branched from a known
-base revision. The agent edits files inside that worktree only — it
-cannot reach across worktrees, mutate the bare repo directly, or touch
-unrelated branches. Merge to base is gated, with `--no-ff` history
-preserving which agent did which work. The blast radius of any single
-attempt is the diff in one worktree, recoverable by deleting the
-branch.
+**File scope.** Run an agent in a separate Git worktree when the task needs
+isolated edits. Merge the reviewed changes back to the base branch.
 
 **Tool permissions.** Harnesses declare which tools the agent may
 call; allowlists in `settings.json` gate Bash and MCP invocations;
@@ -74,9 +68,6 @@ See `docs/helix/00-discover/research/RSCH-009-least-privilege-for-agents.md`.
 
 ## DDx response
 
-- **Isolated git worktrees** for `ddx try` runs (under
-  `.execute-bead-wt-*`) scope every file edit to the bead's branch.
-  The agent cannot mutate the bare repo or other worktrees.
 - **Per-harness tool declarations** restrict which tools each agent
   can call; the executing process inherits only the credentials the
   harness declared.

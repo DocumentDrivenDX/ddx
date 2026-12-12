@@ -32,10 +32,7 @@ func TestMain(m *testing.M) {
 const (
 	releaseFrontendJob      = "frontend"
 	releaseFrontendArtifact = "verified-frontend-bundle"
-	releaseFrontendPath     = "cli/internal/server/frontend/build"
 	releaseBrowserPath      = "cli/internal/docbrowser/web/build"
-	releaseArtifactRoot     = "cli/internal"
-	releaseBrowserBuild     = "(cd ../../docbrowser/web && bun install --frozen-lockfile && bun run build)"
 	resolvedReleaseTagExpr  = "${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
 	resolvedReleaseCommit   = "${{ needs.prepare.outputs.commit }}"
 )
@@ -393,7 +390,7 @@ func TestReleaseWorkflowBuildsAndVerifiesFrontendArtifact(t *testing.T) {
 		return strings.HasPrefix(step.Uses, "oven-sh/setup-bun@")
 	})
 	buildAt := stepIndex(producer, func(step releaseWorkflowStep) bool {
-		return buildsLockedFrontendBundles(step)
+		return buildsLockedBrowserBundle(step)
 	})
 	verifyAt := stepIndex(producer, func(step releaseWorkflowStep) bool {
 		return cleanWorkflowPath(step.WorkingDirectory) == "cli" &&
@@ -402,7 +399,7 @@ func TestReleaseWorkflowBuildsAndVerifiesFrontendArtifact(t *testing.T) {
 	uploadAt := stepIndex(producer, func(step releaseWorkflowStep) bool {
 		return strings.HasPrefix(step.Uses, "actions/upload-artifact@") &&
 			stepWithString(step, "name") == releaseFrontendArtifact &&
-			uploadsBothFrontendBundles(step) &&
+			uploadsBrowserBundle(step) &&
 			stepWithString(step, "if-no-files-found") == "error"
 	})
 
@@ -448,7 +445,7 @@ func TestReleaseWorkflowConsumersEmbedVerifiedFrontendArtifact(t *testing.T) {
 		downloadAt := stepIndex(job, func(step releaseWorkflowStep) bool {
 			return strings.HasPrefix(step.Uses, "actions/download-artifact@") &&
 				stepWithString(step, "name") == releaseFrontendArtifact &&
-				cleanWorkflowPath(stepWithString(step, "path")) == releaseArtifactRoot
+				cleanWorkflowPath(stepWithString(step, "path")) == releaseBrowserPath
 		})
 		verifyAt := stepIndex(job, func(step releaseWorkflowStep) bool {
 			return cleanWorkflowPath(step.WorkingDirectory) == "cli" &&
@@ -488,13 +485,6 @@ func TestReleaseWorkflowFreshCheckoutCannotShipGitkeepOnlyBundle(t *testing.T) {
 	require.ErrorContains(t, validateReleaseFrontendProducer(producer), "locked frontend build")
 
 	wf = loadReleaseWorkflow(t)
-	producer = wf.Jobs[releaseFrontendJob]
-	for i := range producer.Steps {
-		producer.Steps[i].Run = strings.Replace(producer.Steps[i].Run, releaseBrowserBuild, "", 1)
-	}
-	require.ErrorContains(t, validateReleaseFrontendProducer(producer), "locked frontend build")
-
-	wf = loadReleaseWorkflow(t)
 	testJob := wf.Jobs["test"]
 	for i := range testJob.Steps {
 		if strings.HasPrefix(testJob.Steps[i].Uses, "actions/download-artifact@") {
@@ -511,49 +501,19 @@ func TestReleaseWorkflowFreshCheckoutCannotShipGitkeepOnlyBundle(t *testing.T) {
 	}
 	require.ErrorContains(t, validateReleaseFrontendConsumer("test", testJob), "verify")
 
-	gitkeepOnly := t.TempDir()
-	gitkeep, err := os.ReadFile(filepath.Join(repoRoot(t), releaseFrontendPath, ".gitkeep"))
-	require.NoError(t, err, "checkout must contain the build/.gitkeep fallback")
-	require.NoError(t, os.WriteFile(filepath.Join(gitkeepOnly, ".gitkeep"), gitkeep, 0o644))
 	browser := t.TempDir()
 	browserGitkeep, err := os.ReadFile(filepath.Join(repoRoot(t), releaseBrowserPath, ".gitkeep"))
 	require.NoError(t, err, "checkout must contain the browser build/.gitkeep")
 	require.NoError(t, os.WriteFile(filepath.Join(browser, ".gitkeep"), browserGitkeep, 0o644))
-	verifyFrontendFixture(t, gitkeepOnly, browser, "index.html is missing or empty")
-
-	emptyIndex := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(emptyIndex, "index.html"), nil, 0o644))
-	verifyFrontendFixture(t, emptyIndex, browser, "index.html is missing or empty")
-
-	noAppReferences := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(noAppReferences, "index.html"), []byte("<html><body>no application assets</body></html>"), 0o644))
-	verifyFrontendFixture(t, noAppReferences, browser, "references no /_app assets")
-
-	missingAsset := t.TempDir()
-	missingIndex := `<html><script src="/_app/immutable/entry/missing.js"></script></html>`
-	require.NoError(t, os.WriteFile(filepath.Join(missingAsset, "index.html"), []byte(missingIndex), 0o644))
-	verifyFrontendFixture(t, missingAsset, browser, "referenced asset(s) missing")
-
-	complete := t.TempDir()
-	index := `<html data-sveltekit-preload-data="hover"><head><link href="/_app/immutable/assets/app.css" rel="stylesheet"></head><body><script src="/_app/immutable/entry/start.js"></script></body></html>`
-	require.NoError(t, os.WriteFile(filepath.Join(complete, "index.html"), []byte(index), 0o644))
-	for _, asset := range []string{
-		"_app/immutable/assets/app.css",
-		"_app/immutable/entry/start.js",
-	} {
-		path := filepath.Join(complete, filepath.FromSlash(asset))
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-		require.NoError(t, os.WriteFile(path, []byte("fixture"), 0o644))
-	}
-	verifyFrontendFixture(t, complete, browser, "browser bundle is missing or incomplete")
+	verifyFrontendFixture(t, browser, "browser bundle is missing or incomplete")
 
 	require.NoError(t, os.MkdirAll(filepath.Join(browser, "assets"), 0o755))
 	browserIndex := `<html><script type="module" src="/assets/app.js"></script><link rel="stylesheet" href="/assets/app.css"></html>`
 	require.NoError(t, os.WriteFile(filepath.Join(browser, "index.html"), []byte(browserIndex), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(browser, "assets", "app.js.gz"), []byte("fixture"), 0o644))
-	verifyFrontendFixture(t, complete, browser, "browser bundle is missing or incomplete")
+	verifyFrontendFixture(t, browser, "browser bundle is missing or incomplete")
 	require.NoError(t, os.WriteFile(filepath.Join(browser, "assets", "app.css"), []byte("fixture"), 0o644))
-	verifyFrontendFixture(t, complete, browser, "")
+	verifyFrontendFixture(t, browser, "")
 }
 
 func loadReleaseWorkflow(t *testing.T) releaseWorkflow {
@@ -577,7 +537,7 @@ func validateReleaseFrontendProducer(job releaseWorkflowJob) error {
 		return strings.HasPrefix(step.Uses, "oven-sh/setup-bun@")
 	})
 	buildAt := stepIndex(job, func(step releaseWorkflowStep) bool {
-		return buildsLockedFrontendBundles(step)
+		return buildsLockedBrowserBundle(step)
 	})
 	verifyAt := stepIndex(job, func(step releaseWorkflowStep) bool {
 		return cleanWorkflowPath(step.WorkingDirectory) == "cli" && strings.Contains(step.Run, "make frontend-verify")
@@ -585,7 +545,7 @@ func validateReleaseFrontendProducer(job releaseWorkflowJob) error {
 	uploadAt := stepIndex(job, func(step releaseWorkflowStep) bool {
 		return strings.HasPrefix(step.Uses, "actions/upload-artifact@") &&
 			stepWithString(step, "name") == releaseFrontendArtifact &&
-			uploadsBothFrontendBundles(step) &&
+			uploadsBrowserBundle(step) &&
 			stepWithString(step, "if-no-files-found") == "error"
 	})
 	for _, required := range []struct {
@@ -607,17 +567,13 @@ func validateReleaseFrontendProducer(job releaseWorkflowJob) error {
 	return nil
 }
 
-func buildsLockedFrontendBundles(step releaseWorkflowStep) bool {
-	return cleanWorkflowPath(step.WorkingDirectory) == "cli/internal/server/frontend" &&
-		strings.Contains(step.Run, "bun install --frozen-lockfile\nbun run build\n") &&
-		strings.Contains(step.Run, releaseBrowserBuild)
+func buildsLockedBrowserBundle(step releaseWorkflowStep) bool {
+	return cleanWorkflowPath(step.WorkingDirectory) == "cli/internal/docbrowser/web" &&
+		strings.Contains(step.Run, "bun install --frozen-lockfile\nbun run build\n")
 }
 
-func uploadsBothFrontendBundles(step releaseWorkflowStep) bool {
-	paths := strings.Fields(stepWithString(step, "path"))
-	return len(paths) == 2 &&
-		cleanWorkflowPath(paths[0]) == releaseFrontendPath &&
-		cleanWorkflowPath(paths[1]) == releaseBrowserPath
+func uploadsBrowserBundle(step releaseWorkflowStep) bool {
+	return cleanWorkflowPath(stepWithString(step, "path")) == releaseBrowserPath
 }
 
 func validateReleaseFrontendConsumer(name string, job releaseWorkflowJob) error {
@@ -627,7 +583,7 @@ func validateReleaseFrontendConsumer(name string, job releaseWorkflowJob) error 
 	downloadAt := stepIndex(job, func(step releaseWorkflowStep) bool {
 		return strings.HasPrefix(step.Uses, "actions/download-artifact@") &&
 			stepWithString(step, "name") == releaseFrontendArtifact &&
-			cleanWorkflowPath(stepWithString(step, "path")) == releaseArtifactRoot
+			cleanWorkflowPath(stepWithString(step, "path")) == releaseBrowserPath
 	})
 	if downloadAt < 0 {
 		return fmt.Errorf("%s must download the verified frontend artifact", name)
@@ -688,10 +644,10 @@ func cleanWorkflowPath(path string) string {
 	return strings.TrimSuffix(filepath.ToSlash(strings.TrimSpace(path)), "/")
 }
 
-func verifyFrontendFixture(t *testing.T, frontendDir, browserDir, wantError string) {
+func verifyFrontendFixture(t *testing.T, browserDir, wantError string) {
 	t.Helper()
 	cmd := exec.Command("make", "--no-print-directory", "frontend-verify",
-		"FRONTEND_VERIFY_DIR="+frontendDir, "DOCBROWSER_WEB_VERIFY_DIR="+browserDir)
+		"DOCBROWSER_WEB_VERIFY_DIR="+browserDir)
 	cmd.Dir = filepath.Join(repoRoot(t), "cli")
 	cmd.Env = testgit.Env()
 	out, err := cmd.CombinedOutput()

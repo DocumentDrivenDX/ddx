@@ -36,28 +36,9 @@ ddx bead ready
 ddx bead tree <id>
 ```
 
-## Queue Drain (`ddx work`) {#queue-drain} {{< maturity "stable" >}}
+## Document Browser {#queue-drain}
 
-![Queue drain image](/ui/feature-queue-drain.png "ddx work draining the queue — planned UI")
-
-`ddx work` drains the bead queue. It picks the next ready bead, runs the configured harness inside an isolated git worktree, captures evidence, and merges the result back when acceptance criteria pass. Failing or timed-out runs are preserved as refs for inspection rather than discarded.
-
-```
-ddx work                              # drain the queue
-ddx try <id> --from HEAD
-```
-
-Because each iteration runs in its own worktree, parallel runs are safe and a failed run never poisons the main branch.
-
-### Why a loop, not a long session — bounded context execution
-
-The queue drain is the operational shape of **bounded context execution** — sometimes called the **Ralph loop**. LLM output quality decays as a single context window fills: transcript, tool output, and failed attempts accumulate and compete with the original instructions. We call this decay **context rot**, and it is why long-running sessions are unreliable even on frontier models.
-
-`ddx work` answers context rot structurally. Each bead runs in a fresh agent invocation with a clean context, scoped tightly to the bead's description, acceptance criteria, and the files it touches. When the attempt ends — merged, preserved, or abandoned — the context is discarded. Persistent state lands on disk as evidence, code, an updated bead, or a `<review-findings>` block threaded into the next attempt's prompt. The next iteration starts cold and reads what it needs from the substrate.
-
-The result: drain throughput stays steady across hundreds of beads. The agent never has to remember what attempt 47 was thinking. The loop does the remembering, on disk, in plain files.
-
-See [Bounded Context Execution](/docs/concepts/bounded-context-execution/) for the full treatment.
+Use `ddx doc browse` to browse documents, metadata and links in a local browser.
 
 ## Evidence Capture {#evidence-capture} {{< maturity "stable" >}}
 
@@ -80,16 +61,3 @@ Skills are reusable, agent-invocable capabilities packaged alongside the project
 ddx plugin install <plugin-name>     # plugins can carry skills
 ls .claude/skills/
 ```
-
-## Run Dispatch {#agent-agnostic-dispatch} {{< maturity "stable" >}}
-
-![Agent harness selection](/ui/feature-agent-dispatch.png "Agent-agnostic dispatch — planned UI")
-
-DDx talks to agents through `ddx run`. Swap Claude for Codex for a local model by changing configuration, not commands. The same `ddx run` invocation works across providers; cost, tokens, and latency are recorded the same way regardless of which harness answered.
-
-```
-ddx run --harness claude --prompt prompts/implement.md
-ddx run --harness codex --prompt prompts/implement.md
-```
-
-This is what makes cost-tiered routing and multi-model review possible: the rest of the platform never has to care which model is on the other end of the wire. For side-by-side comparisons, use the `compare-prompts` skill; for critique-driven review, use `adversarial-review`.

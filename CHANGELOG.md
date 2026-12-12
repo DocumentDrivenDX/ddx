@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Before upgrading a host where the DDx background service is installed, run
+`ddx server uninstall` with the old binary. If the host has `.ddx/tsnet`,
+remove that node from the network.
+
+The server, its web UI and the `worker`, `try`, `work` and `run` commands
+were removed under ADR-031. Use `ddx doc browse` for documents and run agents
+directly.
+
+
 All notable changes to DDx are documented in this file.
 
 ## [Unreleased]

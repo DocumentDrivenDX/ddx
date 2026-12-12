@@ -104,10 +104,10 @@ For each finding, reports whether result_rev is reachable from HEAD:
 				fmt.Fprintf(out, "bead doctor --dangling: %d finding(s):\n", len(findings))
 				for _, fi := range findings {
 					reachableStr := "reachable=false (dangling commit — merge never applied)"
-					recovery := "  recovery: git cherry-pick or re-run ddx try " + fi.BeadID
+					recovery := "  recovery: git cherry-pick the preserved change for " + fi.BeadID
 					if fi.Reachable {
 						reachableStr = "reachable=true (merge succeeded, close didn't run)"
-						recovery = "  recovery: ddx bead close " + fi.BeadID + "  # or re-run ddx try"
+						recovery = "  recovery: ddx bead close " + fi.BeadID + ""
 					}
 					fmt.Fprintf(out, "  %s  attempt=%s  result_rev=%s\n    %s\n%s\n",
 						fi.BeadID, fi.AttemptID, fi.ResultRev, reachableStr, recovery)

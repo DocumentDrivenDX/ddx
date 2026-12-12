@@ -486,8 +486,7 @@ func ddxAgentsBlock() string {
 # DDx
 
 This project uses [DDx](https://github.com/DocumentDrivenDX/ddx) for
-document-driven development. Use the ` + "`" + `ddx` + "`" + ` skill for beads, work,
-review, agents, and status — every skills-compatible harness (Claude
+document-driven development. Use the ` + "`" + `ddx` + "`" + ` skill for documents, beads, review, and status — every skills-compatible harness (Claude
 Code, OpenAI Codex, Gemini CLI, etc.) discovers it from
 ` + "`" + `.claude/skills/ddx/` + "`" + ` and ` + "`" + `.agents/skills/ddx/` + "`" + `.
 
@@ -495,15 +494,11 @@ Code, OpenAI Codex, Gemini CLI, etc.) discovers it from
 
 Broad conversational DDx prompts — queue orientation, planning, review,
 guidance folding, spec alignment, and bead breakdown — use
-` + "`" + `interactive-steward` + "`" + ` / ` + "`" + `queue_steward` + "`" + `. Explicit worker commands
-(` + "`" + `ddx work` + "`" + `, ` + "`" + `ddx try <id>` + "`" + `, "execute bead ` + "`" + `<id>` + "`" + `") route to
-` + "`" + `bead_execution` + "`" + `. Explicit code/doc edit requests route to
-` + "`" + `direct_user_implementation` + "`" + `. Explicit review-only requests route to
+` + "`" + `interactive-steward` + "`" + ` / ` + "`" + `queue_steward` + "`" + `. Explicit code or document edit
+requests route to ` + "`" + `direct_user_implementation` + "`" + `. Explicit review-only requests route to
 ` + "`" + `review` + "`" + `.
 
-` + "`" + `DDX_MODE=bead_execution` + "`" + ` overrides only the interactive queue-steward default.
-It **never** overrides tracker, merge, commit, safety, or verification policy —
-those apply in every mode.
+Tracker, merge, and safety policies apply in every mode.
 
 ### Mutation policy
 
@@ -513,7 +508,7 @@ those apply in every mode.
   explicit durable-output verb: "create a bead", "file this as work",
   "break down into beads".
 - **Code edits** require explicit implementation intent ("fix this",
-  "implement X") or ` + "`" + `bead_execution` + "`" + ` mode.
+  "implement X").
 
 ## Files to commit
 
@@ -534,8 +529,7 @@ After modifying any of these paths, stage and commit them:
 
 ## Merge Policy
 
-Branches containing ` + "`" + `ddx try` + "`" + ` or ` + "`" + `ddx work` + "`" + ` commits
-carry a per-attempt execution audit trail:
+Historical execution branches carry a per-attempt execution audit trail:
 
 - ` + "`" + `chore: update tracker (execute-bead <TIMESTAMP>)` + "`" + ` — attempt heartbeats
 - ` + "`" + `Merge bead <bead-id> attempt <TIMESTAMP>- into <branch>` + "`" + ` — successful lands

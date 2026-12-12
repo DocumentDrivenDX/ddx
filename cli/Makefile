@@ -18,27 +18,18 @@ PLATFORMS = \
 	linux/arm64 \
 	windows/amd64
 
-.PHONY: all build build-cli install-cli clean test test-full test-perf coverage-ratchet lint deps help obsidian-migrate obsidian-validate obsidian-test obsidian-dry-run obsidian-nav obsidian-revert bead-schema skill-schema gendocs frontend-build frontend-rebuild frontend-verify copy-skills go-discovery-verify eval-skill bench-graphql
+.PHONY: all build build-cli install-cli clean test test-full coverage-ratchet lint deps help obsidian-migrate obsidian-validate obsidian-test obsidian-dry-run obsidian-nav obsidian-revert bead-schema skill-schema gendocs frontend-build frontend-rebuild frontend-verify copy-skills go-discovery-verify eval-skill
 
 # Default target
 all: clean deps test build
 
-# Build the two embedded web bundles when their inputs change.
-FRONTEND_DIR := internal/server/frontend
+# Build the embedded document browser when their inputs change.
 DOCBROWSER_WEB_DIR := internal/docbrowser/web
-FRONTEND_SRC := $(shell find $(FRONTEND_DIR)/src $(FRONTEND_DIR)/static -type f)
 DOCBROWSER_WEB_SRC := $(shell find $(DOCBROWSER_WEB_DIR)/browser $(DOCBROWSER_WEB_DIR)/src -type f)
-FRONTEND_STAMP := $(FRONTEND_DIR)/build/.frontend-build-stamp
 DOCBROWSER_WEB_STAMP := $(DOCBROWSER_WEB_DIR)/build/.frontend-build-stamp
-FRONTEND_VERIFY_DIR ?= $(FRONTEND_DIR)/build
 DOCBROWSER_WEB_VERIFY_DIR ?= $(DOCBROWSER_WEB_DIR)/build/browser
 
-frontend-build: $(FRONTEND_STAMP) $(DOCBROWSER_WEB_STAMP)
-
-$(FRONTEND_STAMP): $(FRONTEND_SRC) $(addprefix $(FRONTEND_DIR)/,package.json bun.lock svelte.config.js vite.config.ts)
-	@echo "Building SvelteKit frontend..."
-	cd $(FRONTEND_DIR) && bun install --frozen-lockfile && bun run build
-	@touch $(dir $@).gitkeep $@
+frontend-build: $(DOCBROWSER_WEB_STAMP)
 
 $(DOCBROWSER_WEB_STAMP): $(DOCBROWSER_WEB_SRC) $(addprefix $(DOCBROWSER_WEB_DIR)/,package.json bun.lock)
 	@echo "Building document browser..."
@@ -50,35 +41,8 @@ frontend-rebuild:
 	@$(MAKE) --no-print-directory -B frontend-build
 	@$(MAKE) --no-print-directory frontend-verify
 
-# Verify the embedded frontend bundle is internally consistent: every
-# /_app/* asset referenced by index.html must exist on disk. Catches the
-# class of bug where index.html and the chunk dir get out of sync (partial
-# build, file restore, manual edit) and go:embed silently bakes in a
-# broken bundle that 404s every JS chunk to the SPA shell.
+# Verify that the embedded browser index and all its referenced assets exist.
 frontend-verify:
-	@echo "Verifying embedded frontend bundle integrity..."
-	@cd "$(FRONTEND_VERIFY_DIR)" && \
-	if [ ! -s index.html ]; then \
-		echo "frontend-verify: index.html is missing or empty — run 'make frontend-rebuild'"; \
-		exit 1; \
-	fi; \
-	refs=$$(grep -hoE '"/_app/[^"]+"' index.html | tr -d '"' | sort -u); \
-	if [ -z "$$refs" ]; then \
-		echo "frontend-verify: index.html references no /_app assets — run 'make frontend-rebuild'"; \
-		exit 1; \
-	fi; \
-	missing=0; \
-	for ref in $$refs; do \
-		path=".$$ref"; \
-		if [ ! -f "$$path" ]; then \
-			echo "  MISSING: $$ref"; \
-			missing=$$((missing+1)); \
-		fi; \
-	done; \
-	if [ $$missing -gt 0 ]; then \
-		echo "frontend-verify: $$missing referenced asset(s) missing — run 'make frontend-rebuild'"; \
-		exit 1; \
-	fi
 	@if [ ! -s "$(DOCBROWSER_WEB_VERIFY_DIR)/index.html" ]; then \
 		echo "frontend-verify: browser bundle is missing or incomplete"; \
 		exit 1; \
@@ -98,7 +62,7 @@ frontend-verify:
 	echo "  ok"
 
 # Verify that Go package discovery never descends into frontend node_modules.
-# The CLI module owns both web builds, while each node_modules is a
+# The CLI module owns the browser build, while its node_modules is a
 # separate nested module boundary used to keep third-party Go packages out of
 # `go list ./...` and `go test ./...`.
 go-discovery-verify:
@@ -169,19 +133,6 @@ test-full: copy-skills
 	@echo "Running full test suite (race + coverage)..."
 	$(TEST_ENV) CGO_ENABLED=1 go test -race -cover -timeout 30m ./...
 
-# Run the GraphQL perf harness (ddx-9ce6842a). Seeds a 10 × 500 bead fixture
-# and records baseline numbers under docs/helix/06-iterate/perf/. Override
-# the fixture size or the report date via BENCH_REPORT_DATE.
-BENCH_REPORT_DIR ?= $(abspath ../docs/helix/06-iterate/perf)
-BENCH_REPORT_DATE ?= $(shell date -u +%Y-%m-%d)
-bench-graphql:
-	@echo "Running GraphQL perf harness (fixture: 10 × 500 beads = 5,000)..."
-	@mkdir -p $(BENCH_REPORT_DIR)
-	$(TEST_ENV) DDX_BENCH_REPORT_DIR=$(BENCH_REPORT_DIR) \
-	DDX_BENCH_REPORT_DATE=$(BENCH_REPORT_DATE) \
-	go test -tags=perf ./internal/server/perf/ -run TestGraphQLPerfMatrix_Baseline -v -timeout 5m
-	@echo "Baseline report written to $(BENCH_REPORT_DIR)/$(BENCH_REPORT_DATE)-baseline.md"
-
 # Enforce the aggregate coverage ratchet recorded in coverage-baseline.yml.
 # Kept separate from `make test` because building a coverage profile across
 # the full module is slower than the verbose smoke run developers use for
@@ -192,11 +143,6 @@ coverage-ratchet: copy-skills
 	@echo "Running coverage ratchet (go test -coverprofile=$(COVERAGE_PROFILE))..."
 	@$(TEST_ENV) go test -coverprofile=$(COVERAGE_PROFILE) -timeout 30m ./...
 	@go run ./tools/coverage-ratchet -profile $(COVERAGE_PROFILE) -baseline $(COVERAGE_BASELINE)
-
-# Run perf tests (excluded from default `make test`; use this target or CI perf job)
-test-perf:
-	@echo "Running perf tests (excluded from default test run)..."
-	$(TEST_ENV) go test -tags=perf ./internal/server/perf/... -v -timeout 5m
 
 # Validate the shared bead record schema
 bead-schema:

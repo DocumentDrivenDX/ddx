@@ -39,7 +39,6 @@ type NewConfig struct {
 	UpdateCheck     *UpdateCheckConfig         `yaml:"update_check,omitempty" json:"update_check,omitempty"`
 	Agent           *AgentConfig               `yaml:"agent,omitempty" json:"agent,omitempty"`
 	Git             *GitConfig                 `yaml:"git,omitempty" json:"git,omitempty"`
-	Server          *ServerConfig              `yaml:"server,omitempty" json:"server,omitempty"`
 	Executions      *ExecutionsConfig          `yaml:"executions,omitempty" json:"executions,omitempty"`
 	Cost            *CostConfig                `yaml:"cost,omitempty" json:"cost,omitempty"`
 	Workers         *WorkersConfig             `yaml:"workers,omitempty" json:"workers,omitempty"`
@@ -625,34 +624,6 @@ type ExecutionsMirrorConfig struct {
 	// copied to the mirror. Defaults to false (nil treated as false; worker
 	// dirs are large and rarely needed retrospectively).
 	IncludeWorkers *bool `yaml:"include_workers,omitempty" json:"include_workers,omitempty"`
-}
-
-// ServerConfig represents server configuration settings.
-type ServerConfig struct {
-	Addr  string       `yaml:"addr,omitempty" json:"addr,omitempty"`
-	Tsnet *TsnetConfig `yaml:"tsnet,omitempty" json:"tsnet,omitempty"`
-	// ManageWorkers gates server-managed DDx worker spawning (StartExecuteLoop,
-	// supervisor scale-up / restart, and worker enable/start mutations).
-	// Default is false (nil or omitted) so the server can run as an observer
-	// during the Phase 3 rebuild without spawning managed workers.
-	// Observer ingestion, prune, stale-claim repair, and stop remain active.
-	ManageWorkers *bool `yaml:"manage_workers,omitempty" json:"manage_workers,omitempty"`
-	// WatchdogDeadline bounds total worker lifetime before the autonomous
-	// watchdog considers reaping it. Parsed via time.ParseDuration (e.g. "6h").
-	// Empty string uses the built-in default (6h).
-	WatchdogDeadline string `yaml:"watchdog_deadline,omitempty" json:"watchdog_deadline,omitempty"`
-	// StallDeadline is the max time the current attempt may sit without a
-	// phase transition before the watchdog considers it stalled. Parsed via
-	// time.ParseDuration (e.g. "1h"). Empty string uses the built-in default (1h).
-	StallDeadline string `yaml:"stall_deadline,omitempty" json:"stall_deadline,omitempty"`
-}
-
-// TsnetConfig represents Tailscale ts-net listener configuration (ADR-006).
-type TsnetConfig struct {
-	Enabled  bool   `yaml:"enabled" json:"enabled"`
-	Hostname string `yaml:"hostname,omitempty" json:"hostname,omitempty"`
-	AuthKey  string `yaml:"auth_key,omitempty" json:"auth_key,omitempty"`
-	StateDir string `yaml:"state_dir,omitempty" json:"state_dir,omitempty"`
 }
 
 // GitConfig represents git integration configuration settings.

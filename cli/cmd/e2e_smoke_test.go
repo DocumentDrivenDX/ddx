@@ -12,6 +12,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRetiredCommandsPrintOneLineAndFail(t *testing.T) {
+	binary := getSmokeTestBinaryPath(t)
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		args []string
+		hint string
+	}{
+		{[]string{"server", "start", "--tsnet"}, "Use ddx doc browse"},
+		{[]string{"worker", "enable"}, "Run your agent directly"},
+		{[]string{"try", "ddx-example"}, "Run your agent directly"},
+		{[]string{"work", "--watch"}, "Run your agent directly"},
+		{[]string{"run", "--help"}, "Run your agent directly"},
+	} {
+		out, code := runInDir(t, binary, dir, tc.args...)
+		require.NotZero(t, code, "%v: %s", tc.args, out)
+		assert.Contains(t, out, "ddx "+tc.args[0]+" was removed")
+		assert.Contains(t, out, tc.hint)
+		assert.Equal(t, 1, strings.Count(out, "\n"), "%v: %s", tc.args, out)
+	}
+}
+
 // runInDir executes the binary with args in the given directory and returns combined output.
 // It strips DDx-specific env vars so the subprocess uses only the isolated workDir state.
 func runInDir(t *testing.T, binary, dir string, args ...string) (string, int) {

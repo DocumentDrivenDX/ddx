@@ -106,8 +106,7 @@ func TestKeptCommandsMakeNoGitWrites(t *testing.T) {
 
 // TestKeptCommandsAskGitOnlyToRead runs every command that can write and that
 // stays after the tracker, the server and the work loop are gone, in a checkout
-// with an origin and no .ddx folder. `ddx doctor` is missing: its housekeeping
-// and worker checks create state until part E of the scope plan removes them.
+// with an origin and no .ddx folder.
 func TestKeptCommandsAskGitOnlyToRead(t *testing.T) {
 	home := isolateHome(t)
 	dir, plugin := t.TempDir(), t.TempDir()
@@ -153,6 +152,7 @@ func TestKeptCommandsAskGitOnlyToRead(t *testing.T) {
 		{"plugin", "install", "myplugin", "--local", plugin},
 		{"update"},
 		{"skills", "check"},
+		{"doctor"},
 		{"init", "--global"},
 		{"init", "--force"},
 	} {
@@ -164,8 +164,12 @@ func TestKeptCommandsAskGitOnlyToRead(t *testing.T) {
 		output, err := executeCommand(factory.NewRootCommand(), args...)
 		t.Setenv("GIT_TRACE", "0")
 		require.NoError(t, err, "%s: %s", name, output)
+		reads := []string{"rev-parse ", "remote get-url "}
+		if name == "doctor" {
+			reads = append(reads, "config --local --get ", "symbolic-ref ")
+		}
 		for _, call := range gitCall.FindAllStringSubmatch(readString(t, trace), -1) {
-			assert.True(t, slices.ContainsFunc([]string{"rev-parse ", "remote get-url "}, func(read string) bool {
+			assert.True(t, slices.ContainsFunc(reads, func(read string) bool {
 				return strings.HasPrefix(call[1], read)
 			}), "%s ran git %s", name, call[1])
 		}

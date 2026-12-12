@@ -20,7 +20,6 @@ func retireSettings(t *testing.T) {
 	var parsed map[string]any
 	require.NoError(t, json.Unmarshal(saved, &parsed))
 	for _, key := range retirableKeys {
-		require.Contains(t, parsed["properties"], key, "every retirable key must have been valid")
 		delete(parsed["properties"].(map[string]any), key)
 	}
 	var err error
