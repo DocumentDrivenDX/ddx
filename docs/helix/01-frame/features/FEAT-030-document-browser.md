@@ -25,17 +25,20 @@ decision: [ADR-030](../../02-design/adr/ADR-030-truss-document-graph-index.md).
 ## Overview
 
 A local, read-only browser for the governed documents of a few checkouts, for
-one person. It answers what a document depends on, what depends on it, what
+one person, with links between the checkouts. It answers what a document depends on,
+what depends on it, what
 cites a requirement, what is stale, what changed, and where a phrase appears. It
 targets projects whose documents carry a `ddx:` header, such as HELIX and Stemma
-projects. Git is the source of truth. Truss, when installed, serves graph
-queries; the browser says plainly when it runs without it.
+projects. Git is the source of truth. Truss, embedded in the `ddx` binary with its own
+private PostgreSQL, serves graph queries; the user installs nothing. The browser
+says plainly when it runs without it.
 
 ## Ideal Future State
 
 A developer starts one command, opens a project, and moves through its documents
 as a connected record: upstream authority, downstream designs and tests, the
-requirement a link points at. Broken, duplicate, and unresolved links are shown
+requirement a link points at, and the documents of a neighboring project that
+refer to it. Broken, duplicate, and unresolved links are shown
 in place. The plain CLI works the same with no browser and no Truss.
 
 ## Problem Statement
@@ -61,6 +64,14 @@ Measured on pinned corpora (HELIX v0.28.0 `docs/helix/`; Stemma 0.0.29
 | Reach of the root | `helix.prd`: 33 direct, 42 transitive dependents | `stemma.prd`: 79 direct, 183 transitive |
 | Requirements (`FR-n`, heading or list definitions) | 45 | 110 (8 ids defined in more than one document) |
 
+Between the projects: no document in either declares a link to the other (0 of
+HELIX's 82 and 0 of Stemma's 564), 12 Stemma documents mention HELIX in prose,
+and 16 bare ids (`FEAT-003`, `SD-002`, `CONTRACT-001`, and others) are defined in
+both, two of them targets of HELIX's dangling links (SD-026 §Projects and
+Cross-Project Links). Links between projects are required from the first
+version, so they are specified and tested on a fixture pair; the real corpora
+have none to resolve.
+
 Consequences: Stemma has no stamps, so "stale" is mostly "unstamped" and must be
 shown as that. Requirement ids repeat across documents, so a requirement belongs
 to the document that defines it.
@@ -74,7 +85,8 @@ to the document that defines it.
 | Q3 | What cites this requirement? | `FR-61`, defined in `stemma.prd`, is cited by 21 documents |
 | Q4 | What changed? | Documents changed since a revision, and their dependents that did not change |
 | Q5 | Where does this phrase appear? | "provenance" appears in 15 of Stemma's 190 documents |
-| Q6 | What is broken? | The eight dangling HELIX links; duplicate ids |
+| Q6 | What is broken? | The eight dangling HELIX links; duplicate ids; a reference to a project that is not loaded |
+| Q7 | What in another project refers to this, or does this refer to? | `helix:FEAT-004` written in a Stemma document opens that HELIX document at its scanned commit |
 
 ## Requirements
 
@@ -83,43 +95,53 @@ to the document that defines it.
    that writes, stamps, moves, or deletes a file or bead.
 2. **Typed links (FR-19).** A document page must show what it depends on and what
    depends on it, each with its origin (`depends_on`, `inputs`, a `ddx.links`
-   kind, or a body link). Direct links must work without Truss.
-3. **Requirement links (FR-19).** A requirement page must show where it is defined
+   kind, or a body link). Direct links, including links across projects, must
+   work without Truss.
+3. **Links across projects (FR-19).** A project has a name; a reference of the
+   form `<project>:<id>` in `depends_on`, `inputs`, or `ddx.links` names a
+   document in that project. A bare id is looked up in its own project only. The
+   page shows the target project, commit, and whether it was uncommitted. One
+   refresh scans every listed project and produces one snapshot across all of
+   them.
+4. **Requirement links (FR-19).** A requirement page must show where it is defined
    and which documents cite it. A requirement is identified by its defining
    document. A table row is a reference, not a definition. A reference that
    cannot be resolved to one definition is listed and not linked. This needs
    Truss; without it the page says so.
-4. **Stale (FR-20).** The browser must show three states: stamped and matching,
-   stamped and behind, unstamped. Unstamped is never shown as fresh.
-5. **Changes (FR-20).** For a chosen revision the browser must list changed
+5. **Stale (FR-20).** The browser must show three states: stamped and matching,
+   stamped and behind, unstamped. Unstamped is never shown as fresh. A stamp over
+   an upstream in another project is shown as not checked.
+6. **Changes (FR-20).** For a chosen revision the browser must list changed
    documents, including deleted and moved ones, using that revision's tree, and
    the dependents that did not change. The revision is resolved to a commit id
    before use.
-6. **Search (FR-20).** A text query must return matching documents with a
+7. **Search (FR-20).** A text query must return matching documents with a
    snippet and its heading. Matching is case-insensitive substring.
-7. **Integrity (FR-23).** Links to an undefined id, duplicate ids (all files
+8. **Integrity (FR-23).** Links to an undefined id, duplicate ids (all files
    listed), unresolved references, and files outside the project root must be
-   shown as issues, never dropped or guessed. A link to an id not defined in the
-   project is shown as "not found here; may be in another project, which is not
-   loaded".
-8. **Refresh and snapshot (FR-21).** The index must be derived from the checkout.
+   shown as issues, never dropped or guessed. A reference to a project that is
+   not loaded is shown as "project `x` is not loaded"; to a loaded project that
+   lacks the id, as "not found in `x`".
+9. **Refresh and snapshot (FR-21).** The index must be derived from the checkout.
    A manual refresh must produce one complete snapshot; every response states
    its snapshot id and commit; no response mixes two snapshots. A failed refresh
    must keep the previous snapshot.
-9. **Truss status (FR-21).** The page must always show whether Truss is ready,
-   starting, not installed, unavailable (with the reason), or off, and must show
-   documents from the Go reader when it is not ready. No CLI command may start or
-   read the index; `ddx doc` output must be the same with or without it. DDx
-   must not delete index files and must not keep them in a repository.
-10. **Exposure (FR-22).** The listener must bind loopback only, have no Tailscale
+10. **Truss status (FR-21).** The page must always show whether Truss is ready,
+    starting, unavailable (with the reason), or off, and must show documents
+    from the Go reader when it is not ready. The user installs nothing: the
+    database is private to DDx, on a Unix socket. No CLI command may start or
+    read the index; `ddx doc` output must be the same with or without it. DDx
+    must not delete index files and must not keep them in a repository.
+11. **Exposure (FR-22).** The listener must bind loopback only, have no Tailscale
     path, serve only an allowlist of read routes, require a one-use token
     exchanged for a cookie, check `Host` and `Origin`, treat every document as
     untrusted (sanitized, CSP, no remote loads), and read only inside the opened
     project root after resolving symlinks.
 
 Non-functional: Stemma-sized corpora (about 200 documents, 2 MB) first snapshot
-in under 60 seconds with Truss and under 2 seconds without; a page in under
-200 ms. Truss needs Linux or macOS; Windows runs without it.
+in under 60 seconds with Truss (including first-use database start) and under 2
+seconds without; a page in under 200 ms. Truss needs Linux or macOS; Windows runs
+without it.
 
 ## User Stories
 
@@ -139,6 +161,12 @@ the unchanged dependents. *Acceptance*: results come from that revision's tree.
 ### US-253: Maintainer Sees Broken and Duplicate Links
 The issue list shows each dangling link and each duplicate id with all paths.
 
+### US-255: Author Follows a Link into Another Project
+A Stemma document lists `helix:FEAT-004` in `depends_on`. I open it and land on
+that HELIX document with its commit shown. *Acceptance*: with HELIX not loaded,
+the link shows "project `helix` is not loaded"; a bare `FEAT-004` in a document
+that does not define it never links into another project.
+
 ### US-254: Developer Opens a Hostile Repository Safely
 A document with script, handler, `javascript:`, and remote-image payloads renders
 as inert text; no write route exists; a symlink out of the root is not read.
@@ -150,30 +178,35 @@ as inert text; no write route exists; a symlink out of the root is not read.
 - A document over 2 MiB is listed and not rendered.
 - Uncommitted edits are shown, flagged as uncommitted.
 - Truss start refused (another process holds the directory, a `postmaster.pid`
-  exists, wrong version): reported as unavailable; files are left alone.
+  exists, wrong version, running as root): reported as unavailable; files are
+  left alone.
+- A project fails to scan: the refresh fails and the previous snapshot stays.
+- A cross-project target moved to another commit: the next refresh shows the new
+  commit; a snapshot never mixes the two.
 - A refresh that fails halfway leaves the previous snapshot in place.
 
 ## Success Metrics
 
-Learning indicators: a maintainer answers Q1 to Q6 on Stemma from the browser;
+Learning indicators: a maintainer answers Q1 to Q7 on Stemma and HELIX from the browser;
 the Truss answers and the Go reader agree on direct links.
 
 ## Constraints and Assumptions
 
 - Git is authoritative; the index holds nothing the files do not.
-- Truss is experimental, supports PostgreSQL 18.6, and exposes its graph
-  interface to Python only. A one-time local install is assumed acceptable;
-  links between separate projects are assumed not needed on day one. Both are
-  owner questions (SD-026) and both are easy to reverse.
+- Truss is experimental and supports PostgreSQL 18.6. Its graph interface runs
+  in its Python host today; the owner requires a Go module with no user install,
+  and DDx works against a fake until it exists (ADR-030). The owner decided that
+  links between projects are in the first version.
 
 ## Dependencies
 
-FEAT-007 (parser, stale rule), FEAT-012 (history), Truss `umf-truss==0.0.58`
-(optional).
+FEAT-007 (parser, stale rule), FEAT-012 (history), the Truss Go module
+(optional at run time; ADR-030).
 
 ## Out of Scope
 
 Editing, stamping, or any write; beads, runs, workers, and node pages; live
-updating; cross-project links; external PostgreSQL; remote or multi-user access;
+updating; qualified body links and requirement citations across projects;
+external PostgreSQL; remote or multi-user access;
 per-commit history backfill; ranked or semantic search; user-written graph
 queries; MCP; non-markdown artifact pages; section-level citation targets.

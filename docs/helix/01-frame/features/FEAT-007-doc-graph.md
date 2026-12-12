@@ -20,6 +20,8 @@ relationships under `ddx.links` (`id` and `kind`, for example `informed_by`),
 and the parser reads them as edges with that kind alongside `depends_on`,
 `inputs`, and `[[wikilinks]]`. `ddx doc graph`, `deps`, `dependents`, and the
 browser share one parser, so their answers agree.
+An id of the form `<project>:<id>` names a document in another project (FEAT-030);
+the CLI loads one project, so it reports such a reference as external, not missing.
 **Priority:** P0
 **Owner:** DDx Team
 

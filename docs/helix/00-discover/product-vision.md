@@ -196,9 +196,9 @@ deliver the artifacts agents produce and consume to build software.
   hashing across document and non-document media. Any file with a sidecar
   `.ddx.yaml` is a first-class artifact.
 - **Document browser** — a read-only, local view of the artifact
-  graph for governed document sets such as HELIX and Stemma projects: what a
-  document depends on, what cites it, what is stale, what changed, and where a
-  phrase appears. Git stays the source of truth (FEAT-030).
+  graph for governed document sets such as HELIX and Stemma projects, and the
+  links between them: what a document depends on, what cites it, what is stale,
+  what changed, and where a phrase appears. Git stays the source of truth (FEAT-030).
 - **Bead tracker** — work items with a dependency DAG, ready/waiting queues,
   and JSONL interchange. Beads are the unit of work agents execute.
 - **Three-layer run architecture** — `ddx run` (one Fizeau session request and
@@ -218,7 +218,9 @@ deliver the artifacts agents produce and consume to build software.
 - **Not a database.** Files in Git. No proprietary backend. One exception is
   allowed: a local index that is derived from the files, can be deleted and
   rebuilt at any time, and is never read by the CLI to decide anything
-  (ADR-030). It exists to power the read-only document browser (FEAT-030).
+  (ADR-030). It is a private PostgreSQL carried in the binary, with nothing for
+  the user to install. It exists to power the read-only document browser
+  (FEAT-030).
 - **Not an editor or IDE.** Editing happens wherever the user works.
 - **Not an agent runtime or direct harness adapter.** DDx consumes the Fizeau
   execution contract. Concrete harnesses plug into Fizeau; DDx never invokes or
