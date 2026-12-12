@@ -25,7 +25,7 @@ all: clean deps test build
 
 # Build SvelteKit frontend (required before Go build for //go:embed).
 # Skip rebuild when no source file is newer than the last build output.
-FRONTEND_SRC := $(shell find internal/server/frontend/src internal/server/frontend/static -type f 2>/dev/null)
+FRONTEND_SRC := $(shell find internal/server/frontend/src internal/server/frontend/static internal/server/frontend/browser -type f 2>/dev/null)
 FRONTEND_STAMP := internal/server/frontend/build/.frontend-build-stamp
 FRONTEND_VERIFY_DIR ?= internal/server/frontend/build
 
@@ -71,6 +71,21 @@ frontend-verify:
 		echo "frontend-verify: $$missing referenced asset(s) missing — run 'make frontend-rebuild'"; \
 		exit 1; \
 	fi; \
+	if [ ! -s browser/index.html ]; then \
+		echo "frontend-verify: browser bundle is missing or incomplete"; \
+		exit 1; \
+	fi; \
+	browser_refs=$$(grep -hoE "[\"']/assets/[^\"']+[\"']" browser/index.html | tr -d "\"'" | sort -u); \
+	if [ -z "$$browser_refs" ]; then \
+		echo "frontend-verify: browser bundle is missing or incomplete"; \
+		exit 1; \
+	fi; \
+	for ref in $$browser_refs; do \
+		if [ ! -f "browser$$ref" ] && [ ! -f "browser$$ref.gz" ]; then \
+			echo "frontend-verify: browser bundle is missing or incomplete ($$ref)"; \
+			exit 1; \
+		fi; \
+	done; \
 	echo "  ok"
 
 # Verify that Go package discovery never descends into frontend node_modules.

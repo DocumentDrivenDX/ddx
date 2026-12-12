@@ -253,6 +253,7 @@ func buildGraph(workingDir string, roots []string) (*Graph, error) {
 		PathToID:  pathToID,
 		Issues:    issues,
 	}
+	projectReferences(workingDir, documents)
 	g.resolveBodyLinks()
 	g.buildDependents()
 	g.detectMissingDeps()
@@ -273,6 +274,9 @@ func (g *Graph) detectMissingDeps() {
 			continue
 		}
 		for _, dep := range doc.DependsOn {
+			if project, _ := SplitReference(dep); project != "" {
+				continue
+			}
 			if _, ok := g.Documents[dep]; ok {
 				continue
 			}
@@ -501,6 +505,7 @@ func (g *Graph) applyConfig(configs []GraphConfig) {
 			}
 			g.Documents[id] = doc
 			doc.Path = relPath(g.RootDir, path)
+			projectReferences(g.RootDir, map[string]*Document{id: doc})
 			g.PathToID[doc.Path] = id
 		}
 	}
@@ -662,51 +667,11 @@ func ParseDocument(path string) (*Document, error) {
 		return nil, err
 	}
 
-	frontmatter, body, err := ParseFrontmatter(content)
+	parsed, err := ParseContent(path, content)
 	if err != nil {
 		return nil, err
 	}
-	if !frontmatter.HasFrontmatter || frontmatter.Doc.ID == "" {
-		return nil, fmt.Errorf("%w in %s", ErrNotDocGraphDocument, path)
-	}
-	if observed := len([]byte(frontmatter.Doc.Prompt)); observed > docgraphPromptCapBytes {
-		return nil, fmt.Errorf(
-			"%w: document %q at %s prompt metadata is %d bytes, cap %d bytes (configurable via .ddx/config.yaml:evidence_caps.max_prompt_bytes)",
-			ErrPromptMetadataOversize, frontmatter.Doc.ID, path, observed, docgraphPromptCapBytes)
-	}
-
-	review := ReviewMetadata{
-		SelfHash:   frontmatter.Doc.Review.SelfHash,
-		ReviewedAt: frontmatter.Doc.Review.ReviewedAt,
-		Deps:       frontmatter.Doc.Review.Deps,
-	}
-	if review.Deps == nil {
-		review.Deps = map[string]string{}
-	}
-
-	doc := &Document{
-		ID:            frontmatter.Doc.ID,
-		Title:         extractTitle([]byte(body)),
-		Status:        frontmatter.Doc.Status,
-		DependsOn:     dedupeSortedStrings(frontmatter.Doc.DependsOn),
-		Inputs:        dedupeSortedStrings(frontmatter.Doc.Inputs),
-		Review:        review,
-		ParkingLot:    frontmatter.Doc.ParkingLot,
-		Prompt:        frontmatter.Doc.Prompt,
-		ExecDef:       frontmatter.Doc.Exec,
-		body:          body,
-		bodyLinkTexts: extractBodyLinks(body),
-	}
-	if frontmatter.Raw != nil {
-		doc.frontmatter = frontmatter.Raw
-	}
-
-	contentHash, err := HashDocument(frontmatter.Raw, body)
-	if err != nil {
-		return nil, err
-	}
-	doc.contentHash = contentHash
-	return doc, nil
+	return parsed.Document, nil
 }
 
 // ContentHash returns the deterministic content hash captured for this
@@ -733,6 +698,9 @@ func (g *Graph) buildDependents() {
 	}
 	for id, doc := range g.Documents {
 		for _, dep := range doc.DependsOn {
+			if project, _ := SplitReference(dep); project != "" {
+				continue
+			}
 			if _, ok := g.Documents[dep]; !ok {
 				continue
 			}
@@ -768,6 +736,9 @@ func (g *Graph) detectCycles() {
 
 		node := g.Documents[id]
 		for _, dep := range node.DependsOn {
+			if project, _ := SplitReference(dep); project != "" {
+				continue
+			}
 			if _, ok := g.Documents[dep]; !ok {
 				continue
 			}
@@ -982,6 +953,9 @@ func hasHistoricalBanner(body string) bool {
 func staleReasonsForDocument(g *Graph, doc *Document) []string {
 	reasons := []string{}
 	for _, depID := range doc.DependsOn {
+		if project, _ := SplitReference(depID); project != "" {
+			continue
+		}
 		depDoc, ok := g.Documents[depID]
 		if !ok {
 			reasons = append(reasons, fmt.Sprintf("missing dependency: %s", depID))
@@ -1279,16 +1253,10 @@ func (g *Graph) resolveBodyLinks() {
 // resolveBodyLinkText tries to resolve a raw wikilink text to a document ID.
 // Resolution order: exact match, then slug match.
 func resolveBodyLinkText(text string, docs map[string]*Document) string {
-	if _, ok := docs[text]; ok {
-		return text
-	}
-	slug := slugifyID(text)
-	if slug != text {
-		if _, ok := docs[slug]; ok {
-			return slug
-		}
-	}
-	return ""
+	return ResolveWikilink(text, func(id string) bool {
+		_, ok := docs[id]
+		return ok
+	})
 }
 
 func LoadGraphConfigs(workingDir string) ([]GraphConfig, error) {

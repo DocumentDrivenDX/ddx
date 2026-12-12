@@ -5,10 +5,12 @@
     "": {
       "name": "frontend",
       "dependencies": {
+        "@electric-sql/pglite": "0.6.3",
         "@fontsource-variable/inter": "^5.3.0",
         "@types/d3": "^7.4.3",
         "bits-ui": "^2.17.3",
         "d3": "^7.9.0",
+        "dompurify": "3.4.13",
         "graphql": "^16.10.0",
         "graphql-request": "^7.1.0",
         "graphql-ws": "^5.16.0",
@@ -16,6 +18,7 @@
         "lucide-svelte": "^1.0.1",
         "marked": "^15.0.0",
         "mode-watcher": "^1.1.0",
+        "parse5": "8.0.0",
       },
       "devDependencies": {
         "@axe-core/playwright": "^4.10.0",
@@ -33,6 +36,7 @@
         "eslint-config-prettier": "^10.1.8",
         "eslint-plugin-svelte": "^3.17.0",
         "globals": "^17.4.0",
+        "jsdom": "29.0.2",
         "prettier": "^3.8.1",
         "prettier-plugin-svelte": "^3.5.1",
         "prettier-plugin-tailwindcss": "^0.7.2",
@@ -73,6 +77,8 @@
     "@csstools/css-syntax-patches-for-csstree": ["@csstools/css-syntax-patches-for-csstree@1.1.3", "", { "peerDependencies": { "css-tree": "^3.2.1" }, "optionalPeers": ["css-tree"] }, "sha512-SH60bMfrRCJF3morcdk57WklujF4Jr/EsQUzqkarfHXEFcAR1gg7fS/chAE922Sehgzc1/+Tz5H3Ypa1HiEKrg=="],
 
     "@csstools/css-tokenizer": ["@csstools/css-tokenizer@4.0.0", "", {}, "sha512-QxULHAm7cNu72w97JUNCBFODFaXpbDg+dP8b/oWFAZ2MTRppA3U00Y2L1HqaS4J6yBqxwa/Y3nMBaxVKbB/NsA=="],
+
+    "@electric-sql/pglite": ["@electric-sql/pglite@0.6.3", "", {}, "sha512-iTCYXXUbH81ZxLZ2A79/pOSpVfPlP2lzxmWSCKTfvI6C6MoXuouHPl/PJwSPbvdq9YzJX+Vqp0SmsmykrUAYOQ=="],
 
     "@emnapi/core": ["@emnapi/core@1.10.0", "", { "dependencies": { "@emnapi/wasi-threads": "1.2.1", "tslib": "^2.4.0" } }, "sha512-yq6OkJ4p82CAfPl0u9mQebQHKPJkY7WrIuk205cTYnYe+k2Z8YBh11FrbRG/H6ihirqcacOgl2BIO8oyMQLeXw=="],
 

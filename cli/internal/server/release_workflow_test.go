@@ -495,6 +495,15 @@ func TestReleaseWorkflowFreshCheckoutCannotShipGitkeepOnlyBundle(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		require.NoError(t, os.WriteFile(path, []byte("fixture"), 0o644))
 	}
+	verifyFrontendFixture(t, complete, "browser bundle is missing or incomplete")
+
+	browser := filepath.Join(complete, "browser")
+	require.NoError(t, os.MkdirAll(filepath.Join(browser, "assets"), 0o755))
+	browserIndex := `<html><script type="module" src="/assets/app.js"></script><link rel="stylesheet" href="/assets/app.css"></html>`
+	require.NoError(t, os.WriteFile(filepath.Join(browser, "index.html"), []byte(browserIndex), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(browser, "assets", "app.js.gz"), []byte("fixture"), 0o644))
+	verifyFrontendFixture(t, complete, "browser bundle is missing or incomplete")
+	require.NoError(t, os.WriteFile(filepath.Join(browser, "assets", "app.css"), []byte("fixture"), 0o644))
 	verifyFrontendFixture(t, complete, "")
 }
 

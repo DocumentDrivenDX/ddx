@@ -15,6 +15,7 @@ ddx:
     - FEAT-011
     - FEAT-012
     - FEAT-015
+    - FEAT-030
 ---
 # DDx Architecture
 
@@ -22,7 +23,8 @@ The active product is the `ddx` CLI. It reads and writes files in a git
 checkout and calls Fizeau for an agent session. A server, a website, and a
 multi-machine control plane are not part of this picture. Sections after
 Quality Attributes retain earlier server detail and are historical where
-they conflict with PRD 4.4.0.
+they conflict with PRD 4.5.0. The document browser is a separate read-only
+listener, not part of `ddx server`: SD-026 and ADR-030 own its design.
 
 ## Level 1 System Context
 

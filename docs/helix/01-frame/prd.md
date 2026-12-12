@@ -9,13 +9,14 @@ kind: product
 ---
 # Product Requirements Document: DDx
 
-**Version:** 4.4.0
-**Date:** 2026-12-03
+**Version:** 4.5.0
+**Date:** 2026-12-12
 **Status:** Active
 
 Scope amendment: [AR-2026-12-03-feature-trim](../06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md).
-The active product is the local CLI. Demoted and deferred specs below are not
-acceptance criteria for current work.
+The active product is the local CLI plus one read-only surface: the document
+browser (FEAT-030, ADR-030, amendment 2026-12-12). Other demoted and deferred
+specs below are not acceptance criteria for current work.
 
 ## Summary
 
@@ -27,7 +28,9 @@ DDx is a monorepo. The active product is one artifact:
    evidence stays in `.ddx/executions/<attempt-id>/`.
 
 `ddx-server` and `ddx.github.io` are demoted. They are not required for the
-CLI to be useful, and current work does not extend them.
+CLI to be useful, and current work does not extend them, with one exception:
+the read-only document browser (FEAT-030) is active. It runs its own loopback
+listener (`ddx doc browse`) and does not extend `ddx-server`.
 
 DDx is the foundation layer. Workflow tools (HELIX, others) build on top. DDx
 provides reusable local services and a platform-level operator loop. It does
@@ -48,7 +51,12 @@ PRD stays at the user- and capability-level.
   per CONTRACT-003 and records the public terminal outcome. Fizeau owns
   invocation, routing, process trees, usage, cancellation, and continuation.
 - FEAT-007 defines the artifact graph and staleness model through `ddx doc`.
-  Network read endpoints are deferred with FEAT-002.
+  Network read endpoints are deferred with FEAT-002; the document browser
+  (FEAT-030) has its own listener.
+- FEAT-030 defines the read-only document browser for a few local projects and
+  the links between them. Its graph index (Truss, embedded in the binary with a
+  private PostgreSQL) is derived from the git checkout, is optional, needs no
+  user install, and is read by no command except `ddx doc browse`.
 - FEAT-010 defines `ddx run`, `ddx try`, and `ddx work`. Concurrent workers
   are safe when bead claims and cross-process locks hold. Fizeau's terminal
   outcome is an input. DDx decides bead-attempt success from repository
@@ -74,10 +82,13 @@ PRD stays at the user- and capability-level.
 Specs stay. They are not P0, and current work does not add behavior.
 
 - FEAT-002 — a later read API over the local store. Worker supervision and
-  "every CLI fact over HTTP" are not in scope.
+  "every CLI fact over HTTP" are not in scope. The document browser (FEAT-030) does
+  not use it.
 - FEAT-003 — promotional website.
 - FEAT-008 — a one-project browser, and only after FEAT-002 tells the truth.
   `artifactRegenerate` is not a write surface until it runs a real session.
+  FEAT-030 reuses FEAT-008's markdown and graph components, read-only. Every
+  FEAT-008 page stays demoted.
 - FEAT-020 — a single-machine project list, and only if that read API exists.
 
 ### Deferred
@@ -269,12 +280,14 @@ problems outside that mapping belong in workflow tools, not the platform.
   enshrine them in Go core or specs
 - An AI agent, agent framework, or concrete harness runtime. Fizeau is the
   harness-of-harnesses; DDx consumes its service contract.
-- A standalone desktop GUI, and an embedded web UI, until a read API exists
-  and matches the CLI. FEAT-008 is demoted
+- A standalone desktop GUI, and an embedded web UI beyond the read-only
+  document browser (FEAT-030). Other FEAT-008 pages wait until a read API
+  exists and matches the CLI. FEAT-008 is demoted
 - A cloud/SaaS service
 - Real-time collaboration
 - A storage backend. Artifacts, beads, and attempt evidence are files in the
-  git checkout. FEAT-028 is deferred
+  git checkout. FEAT-028 is deferred. The document-browser index (ADR-030) is
+  derived from those files, is never authoritative, and is not a backend
 - Federation, managed nodes, and a multi-node dashboard (FEAT-021, FEAT-026,
   FEAT-029)
 - An online plugin registry beyond `ddx plugin install` of a known package
@@ -377,8 +390,14 @@ The CLI feature spec should also define requirements for:
 - stronger document quality checks and health diagnostics
 - `ddx doc prose` on governing artifacts (FEAT-027)
 
+**Document browser**
+- a read-only local browser for the artifact graph of a few projects, with
+  dependency, citation, staleness, change, and text-search questions
+  answered from a local-first copy in the browser, synced from git (FEAT-030)
+
 The former P1 server and website requirements are demoted with FEAT-002,
-FEAT-003, and FEAT-008. They are not requirements of this PRD version.
+FEAT-003, and FEAT-008, except as FEAT-030 uses them. They are not
+requirements of this PRD version.
 
 ### Not in this version
 
@@ -449,7 +468,7 @@ artifact owns them. Deferred features have no `FR-n`.
 
 ### Subsystem: Read API
 
-- **FR-15** — A later local read API may expose documents, beads, and attempt evidence. It is demoted and is not P0. Owned by FEAT-002.
+- **FR-15** — A later local read API may expose documents, beads, and attempt evidence. It is demoted and is not P0, except the document browser's own listener (FR-19 through FR-23). Owned by FEAT-002.
 
 ### Subsystem: Promotion
 
@@ -457,11 +476,19 @@ artifact owns them. Deferred features have no `FR-n`.
 
 ### Subsystem: One-project browser
 
-- **FR-17** — A browser of one project waits on an honest read API. It is demoted and is not P0. Owned by FEAT-008.
+- **FR-17** — A browser of one project waits on an honest read API. It is demoted and is not P0, except FEAT-030's read-only reuse of its components (FR-19 through FR-23). Owned by FEAT-008.
 
 ### Subsystem: Project list
 
 - **FR-18** — A single-machine project list exists only if the read API does. It is demoted and is not P0. Owned by FEAT-020.
+
+### Subsystem: Document browser
+
+- **FR-19** — A developer can open a read-only browser on one local project and, for any governed document, see it rendered with what it depends on, what depends on it, and the requirements it defines or cites (sections come later), including documents in other loaded projects that link to it. Owned by FEAT-030.
+- **FR-20** — The developer can ask which documents are stale, what changed in a document, and which documents contain a phrase. Owned by FEAT-030.
+- **FR-21** — The browser keeps a full local copy, derived from the git checkout and synced by the local `ddx` process, that stays readable with the server stopped. The page always says how fresh the copy is and whether Truss is serving it. No command but `ddx doc browse` needs the index, and every `ddx doc` result is the same with or without it. Owned by FEAT-030.
+- **FR-22** — The browser binds to loopback only, serves an allowlist of routes, treats every document as untrusted content, reads only inside the opened project, writes nothing to it, and lets the person clear the local copy. Owned by FEAT-030.
+- **FR-23** — Broken links, duplicate document ids, and unresolved references are shown as such, never hidden or guessed. A reference to another project is shown as not loaded when that project is not loaded, and as not found when it lacks the id. Owned by FEAT-030.
 
 ## Acceptance Test Sketches
 
@@ -482,15 +509,22 @@ artifact owns them. Deferred features have no `FR-n`.
 | FR-13 | Sync managed files | A checkout with local bead edits | Sync updates the allowlist and does not upload `.ddx/executions/` |
 | FR-14 | Check prose | A changed governing document | `ddx doc prose --changed` reports findings |
 
+| FR-19 | Open a document | A project with a document that has two dependents | The page shows the rendered body, the dependency list, and both dependents |
+| FR-19 | Ask what cites a requirement | A requirement cited by three documents | The browser lists those three |
+| FR-20 | Ask what is stale | One stamped document behind its upstream and one never stamped | The first is listed as behind, the second as unstamped |
+| FR-21 | Run without Truss | Truss unavailable (refused to start, or `--no-truss`) | `ddx doc graph` output is identical; the browser syncs without it and says why |
+| FR-22 | Hostile document | A document with a script tag and a `javascript:` link | Nothing runs; the page shows inert text |
+| FR-23 | Duplicate id | Two files with one `ddx.id` | The browser lists both and names the conflict |
+
 FR-15 through FR-18 are demoted and have no P0 sketch.
 
 ## Technical Context
 
 - **Language/Runtime**: Go for the CLI
 - **Key Libraries**: Cobra. The embedded UI, when present, is SvelteKit
-- **Data/Storage**: Files in the git checkout. Beads in `.ddx/beads.jsonl`. Attempt evidence in `.ddx/executions/<attempt-id>/`
-- **APIs**: Fizeau CONTRACT-003 is the session boundary. No DDx network API is P0
-- **Platform Targets**: macOS, Linux, and Windows for the CLI
+- **Data/Storage**: Files in the git checkout. Beads in `.ddx/beads.jsonl`. Attempt evidence in `.ddx/executions/<attempt-id>/`. The document browser keeps derived, rebuildable copies in browser storage and outside the repository (ADR-030)
+- **APIs**: Fizeau CONTRACT-003 is the session boundary. No DDx network API is P0. The document browser has its own read-only loopback listener, P1 (FEAT-030)
+- **Platform Targets**: macOS, Linux, and Windows for the CLI. The document-browser index needs Truss and its private PostgreSQL, carried in the binary and tested on Linux and macOS only; on Windows and Intel Macs the CLI is unchanged and the browser runs without Truss
 
 Stack choices are recorded in ADR-001 and ADR-002.
 
@@ -519,6 +553,7 @@ Stack choices are recorded in ADR-001 and ADR-002.
 | DDx/plugin boundary is fuzzy | Medium | High | Feedback stays in beads. `ddx metrics` reads existing stores. Plugins own methodology. FEAT-018's compatibility promise is deferred. |
 | Framework requires its author to explain it | High | High | `ddx init` writes agent guidance. The `ddx` skill is the operator surface. |
 | Agent testing and validation is unsolved industry-wide | Medium | High | DDx gives agents a bead contract and attempt evidence. Comparison workflows stay in skills. |
+| The document browser adds Truss and an embedded PostgreSQL to the binary, and the Truss Go module is not finished | High | Medium | The index is optional, needs no user install, and is never started by the CLI. The browser reads its own copy, synced through a two-operation Go interface that ddx implements first. Packaging is proven first (SD-026 slice 0); the Truss adapter waits for the module (slice 7). |
 | The feature corpus pulls work back into deferred surfaces | High | High | Deferred and demoted specs are not acceptance criteria. Cleanup follows AR-2026-12-03 §5 and does not start from this PRD alone. |
 | Too much structure discourages adoption | Medium | Medium | The active CLI is the whole product. |
 
