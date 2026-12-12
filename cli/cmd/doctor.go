@@ -331,8 +331,9 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 	if projectRoot == "" {
 		projectRoot = f.WorkingDir
 	}
-	marketplaceConfig := loadMarketplaceRequirements(projectRoot, loadBakedInDDxPackageManifest)
-	marketplaceIssues := checkPluginMarketplaceSkills(cmd.OutOrStdout(), projectRoot, marketplaceConfig)
+	out := cmd.OutOrStdout()
+	marketplaceConfig := loadMarketplaceRequirements(out, projectRoot, loadBakedInDDxPackageManifest)
+	marketplaceIssues := checkPluginMarketplaceSkills(out, projectRoot, marketplaceConfig)
 	issues = append(issues, marketplaceIssues...)
 
 	// Check 11: Installed Package Launchers

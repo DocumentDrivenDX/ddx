@@ -129,7 +129,7 @@ func inspectMarketplacePlugins(projectRoot string, reqs []registry.MarketplacePl
 // loadMarketplaceRequirements walks project → global → baked-in DDx package
 // layers for the active manifest. The first readable manifest supplies the
 // requirements, including an empty list when the package declares none.
-func loadMarketplaceRequirements(projectRoot string, loadBakedIn func() (*registry.Package, error)) marketplaceRequirements {
+func loadMarketplaceRequirements(out io.Writer, projectRoot string, loadBakedIn func() (*registry.Package, error)) marketplaceRequirements {
 	type candidate struct {
 		layer string
 		load  func() (*registry.Package, error)
@@ -143,7 +143,11 @@ func loadMarketplaceRequirements(projectRoot string, loadBakedIn func() (*regist
 				if !ok {
 					return nil, os.ErrNotExist
 				}
-				return loadPackageManifestIfPresent(filepath.Join(existing, "plugins", "ddx"))
+				pkg, issues, err := registry.LoadPackageManifest(filepath.Join(existing, "plugins", "ddx"))
+				if err != nil && len(issues) > 0 {
+					fmt.Fprintln(out, "⚠️  Could not parse the project DDx package.yaml. Checking other layers.")
+				}
+				return pkg, err
 			},
 		},
 		{

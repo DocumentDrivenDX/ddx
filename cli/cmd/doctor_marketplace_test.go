@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/DocumentDrivenDX/ddx/internal/registry"
@@ -131,11 +132,11 @@ doctor:
 func TestDoctor_UsesVisibleFallbackWhenMarketplaceConfigMissing(t *testing.T) {
 	isolateDoctorHome(t)
 	workDir := t.TempDir()
-	config := loadMarketplaceRequirements(workDir, func() (*registry.Package, error) {
+	var output bytes.Buffer
+	config := loadMarketplaceRequirements(&output, workDir, func() (*registry.Package, error) {
 		return nil, os.ErrNotExist
 	})
 
-	var output bytes.Buffer
 	issues := checkPluginMarketplaceSkills(&output, workDir, config)
 	require.Contains(t, output.String(), "Plugin Marketplace Skills")
 	require.Contains(t, output.String(), "could not read a DDx package manifest; checking the default plugin list")
@@ -149,6 +150,17 @@ func TestDoctor_SkipsMarketplaceSkillsWithoutRequirements(t *testing.T) {
 	isolateDoctorHome(t)
 	workDir := t.TempDir()
 	writeProjectDDxPackageYAML(t, workDir, "")
+	writeGlobalMarketplaceFixture(t)
+
+	output, err := executeWithStdoutCapture(t, NewCommandFactory(workDir).NewRootCommand(), "doctor")
+	require.NoError(t, err)
+	require.NotContains(t, output, "Plugin Marketplace Skills")
+	require.NotContains(t, output, "default plugin list")
+	assertNoLegacyTopology(t, output)
+}
+
+func writeGlobalMarketplaceFixture(t *testing.T) {
+	t.Helper()
 	global := registry.GlobalPluginDir("ddx")
 	require.NoError(t, os.MkdirAll(global, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(global, "package.yaml"), []byte(`name: ddx
@@ -162,10 +174,31 @@ doctor:
     - marketplace: test.example/library
       plugin: global-fixture
 `), 0o644))
+}
 
-	output, err := executeWithStdoutCapture(t, NewCommandFactory(workDir).NewRootCommand(), "doctor")
-	require.NoError(t, err)
-	require.NotContains(t, output, "Plugin Marketplace Skills")
-	require.NotContains(t, output, "default plugin list")
-	assertNoLegacyTopology(t, output)
+func TestDoctor_WarnsOnceForMalformedProjectMarketplaceManifest(t *testing.T) {
+	const warning = "Could not parse the project DDx package.yaml"
+	for _, tc := range []struct {
+		name      string
+		malformed bool
+		warnings  int
+	}{
+		{name: "malformed project manifest", malformed: true, warnings: 1},
+		{name: "absent project manifest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateDoctorHome(t)
+			workDir := t.TempDir()
+			writeGlobalMarketplaceFixture(t)
+			if tc.malformed {
+				writeProjectDDxPackageYAML(t, workDir, "doctor: [\n")
+			}
+
+			output, err := executeWithStdoutCapture(t, NewCommandFactory(workDir).NewRootCommand(), "doctor")
+			require.NoError(t, err)
+			require.Equal(t, tc.warnings, strings.Count(output, warning), output)
+			require.Contains(t, output, "global-fixture — missing")
+			require.NotContains(t, output, "default plugin list")
+		})
+	}
 }
