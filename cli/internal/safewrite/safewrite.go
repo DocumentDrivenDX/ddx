@@ -168,13 +168,17 @@ func (w *Writer) Lock() error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	// Creating never follows a link, and opening never creates a file.
+	// Neither call follows a link, and the second never creates a file.
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if errors.Is(err, fs.ErrExist) {
-		f, err = os.OpenFile(path, os.O_RDWR, 0)
+		f, err = os.OpenFile(path, os.O_RDWR|jsonl.NoFollow, 0)
 	}
 	if err != nil {
 		return err
+	}
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return errors.Join(fmt.Errorf("refusing to use the lock %s: it is not a regular file", path), err)
 	}
 	for deadline := time.Now().Add(lockWait); ; time.Sleep(50 * time.Millisecond) {
 		held, err := jsonl.TryLock(f)

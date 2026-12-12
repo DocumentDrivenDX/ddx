@@ -9,6 +9,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// NoFollow has no effect on Windows.
+const NoFollow = 0
+
 func tryLockFile(f *os.File) error {
 	handle := windows.Handle(f.Fd())
 	var overlapped windows.Overlapped

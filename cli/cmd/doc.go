@@ -359,7 +359,12 @@ func (f *CommandFactory) newDocMigrateCommand() *cobra.Command {
 
 Examples:
   ddx doc migrate
-  ddx doc migrate docs/`,
+  ddx doc migrate docs/
+
+Links and other repositories below the path are left alone, with a warning. If
+one document cannot be read or parsed, nothing is changed.
+
+` + backupHelp,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target := f.docRoot()
@@ -367,12 +372,27 @@ Examples:
 				target = args[0]
 			}
 
-			_, err := os.Stat(target)
+			info, err := os.Stat(target)
 			if err != nil {
 				return fmt.Errorf("path not found: %s", target)
 			}
+			root := target
+			if !info.IsDir() {
+				root = filepath.Dir(target)
+			}
 
-			convertCount := 0
+			// Lock before reading the documents that will be rewritten.
+			w, err := safewrite.New(root)
+			if err != nil {
+				return err
+			}
+			w.Notice = cmd.ErrOrStderr()
+			if err := w.Lock(); err != nil {
+				return err
+			}
+			defer w.Close()
+
+			var files []safewrite.File
 			skipCount := 0
 
 			err = filepath.WalkDir(target, func(path string, d fs.DirEntry, walkErr error) error {
@@ -380,9 +400,21 @@ Examples:
 					return walkErr
 				}
 				if d.IsDir() {
+					if d.Name() == ".git" {
+						return fs.SkipDir
+					}
+					if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil && path != target {
+						fmt.Fprintf(cmd.ErrOrStderr(), "warning: skipped %s: it is another repository\n", path)
+						return fs.SkipDir
+					}
 					return nil
 				}
 				if !strings.HasSuffix(d.Name(), ".md") {
+					return nil
+				}
+				if !d.Type().IsRegular() {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: skipped %s: it is a link or a special file\n", path)
+					skipCount++
 					return nil
 				}
 
@@ -412,17 +444,17 @@ Examples:
 				}
 
 				updated := []byte(fmt.Sprintf("---\n%s\n---\n%s", frontmatterText, body))
-				if err := os.WriteFile(path, updated, 0644); err != nil {
-					return err
-				}
-				convertCount++
+				files = append(files, safewrite.File{Path: path, Data: updated})
 				return nil
 			})
 			if err != nil {
 				return err
 			}
+			if err := w.Write(files); err != nil {
+				return err
+			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "migrated %d files, skipped %d files\n", convertCount, skipCount)
+			fmt.Fprintf(cmd.OutOrStdout(), "migrated %d files, skipped %d files\n", len(files), skipCount)
 			return nil
 		},
 	}

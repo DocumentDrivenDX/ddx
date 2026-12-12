@@ -583,9 +583,9 @@ func TestInitForce_KeepsOtherSettings(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// TestInitAndStamp_UnderAFileSizeLimit runs the real program with a limit that
+// TestInitStampAndMigrate_UnderAFileSizeLimit runs the real program with a limit that
 // the new file exceeds. The original must stay whole.
-func TestInitAndStamp_UnderAFileSizeLimit(t *testing.T) {
+func TestInitStampAndMigrate_UnderAFileSizeLimit(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no file size limit")
 	}
@@ -596,6 +596,7 @@ func TestInitAndStamp_UnderAFileSizeLimit(t *testing.T) {
 	tests := []struct{ name, file, content, args string }{
 		{"init", ".gitignore", big, "init"},
 		{"stamp", "docs/prd.md", "---\nddx:\n  id: helix.prd\n---\n" + big, "doc stamp docs/prd.md"},
+		{"migrate", "docs/prd.md", fmt.Sprintf("%-2048s", "---\ndun:\n id: helix.prd\n---\n"+big), "doc migrate"}, // the new indent adds a byte
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

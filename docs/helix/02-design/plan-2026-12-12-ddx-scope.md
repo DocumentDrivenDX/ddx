@@ -70,7 +70,7 @@ counts are production/test Go.
 | --- | --- | ---: | --- | --- |
 | **A** | Record the decision | specifications only | – | Large |
 | **B** | Take the run records out of the checkout | −9,723 files | A | Small |
-| **C** | DDx stops writing to git when it sets up, installs, updates or stamps. **Running now** | about +650/−470 so far | – | Large |
+| **C** | DDx stops writing to git when it sets up, installs, updates or stamps. **Built, not merged yet** | about +1,740/−2,100 | – | Large |
 | **D** | Give the document browser its own folder | 18 files moved, about 200 lines | pull request 72 | Medium |
 | **E** | Delete the server, its pages and the work loop commands | −98,700/−58,900 and −38,700 web lines | C, D | Medium |
 | **F** | Delete the agent package and the remaining commands around it | −69,400/−109,400 | E, and the skills have stopped calling `bead review` | Medium |
@@ -107,14 +107,20 @@ folders and is checked by a file list and a build.
 
 ### C. No git writes on set-up, install, update and stamp
 
-- **Files:** `cli/cmd/init.go`, `install.go`, `update.go`, the stamp commit in `doc.go`,
-  `cli/internal/registry`, settings loading and saving; FEAT-012, FEAT-015, SD-012.
-- **Scope:** preview and refuse before overwriting; no commits and no
-  `extensions.worktreeConfig`; settings round trip for retired keys. Tracker commits stay
-  until G (rule 4).
+- **Files:** the new writer `cli/internal/safewrite`; `cli/cmd/init.go`, `install.go`,
+  `update.go`, stamp and migrate in `doc.go`, `cli/internal/registry`, settings loading and saving; FEAT-012, FEAT-015, SD-012.
+- **Rule:** never ask git, always back up, one writer. These commands do not ask git
+  whether a file may be replaced, and git never stops them. One writer makes every
+  change under one lock. It copies the old file to a backup folder outside the project
+  before it replaces or removes it. FEAT-015, Safe Writes, has the details.
+- **Scope:** no commits and no `extensions.worktreeConfig`; settings round trip for
+  retired keys. Tracker commits stay until G (rule 4). The server's own plugin and
+  document actions do not use the writer; E deletes them in the same release.
 - **Proof:** in a test repository, each command leaves `HEAD`, branches, tags and
-  `.git/config` unchanged. Tests cover untracked and ignored files, a git error, a failed
-  backup, and a settings file with every retired key, loaded and saved.
+  `.git/config` unchanged. Every replaced file has a whole backup, whatever git knows
+  about it. A failed backup, a failed write or a kill at any step leaves the old file
+  whole, and two runs at once do not mix. A settings file with every retired key is
+  loaded and saved.
 
 ### D. Document browser in its own folder
 

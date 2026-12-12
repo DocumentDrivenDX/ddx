@@ -192,7 +192,7 @@ Desired behavior:
    - Cleanup must use `os.Lstat` and must not follow symlinked plugin roots into
      a developer checkout
 
-5d. **Safe Writes (`ddx init`, `ddx update`, `ddx plugin install`, `ddx doc stamp`, `ddx config`)**
+5d. **Safe Writes (`ddx init`, `ddx update`, `ddx plugin install`, `ddx doc stamp`, `ddx doc migrate`, `ddx config`)**
    - One writer (`cli/internal/safewrite`) changes every file, with and without
      `--global`. It never asks git, never stops because of git, and never commits
    - It protects against an ordinary user's mistakes, two ddx commands at once, and
@@ -201,8 +201,8 @@ Desired behavior:
      hostile local process that swaps folders during the run
    - Downloads packages first, without the lock, so a slow download blocks nobody and
      a failed one changes nothing. Then takes the lock, reads what the write depends
-     on, checks every destination, and writes. If another run has installed a
-     different version meanwhile, the command stops
+     on, checks every destination, and writes. If another run has changed the install
+     meanwhile, the command stops only when that run installed a different version
    - Writes only the files that the package or binary ships. Removes a file only
      when the install record names its exact path and the new package drops it.
      Other files in the same folders stay, and no folder is deleted or replaced
@@ -222,7 +222,8 @@ Desired behavior:
      in the last moment before the rename is lost. Extended attributes are not kept.
      A rename that changes only upper and lower case keeps the old spelling when the
      content is the same. A line break in a file name also breaks the displayed
-     line. A disk without hard links cannot take new files, and the command stops
+     line. A disk without hard links cannot take new regular files, and the command
+     stops
    - Resolves the project root, or the global and home skill folders, to real paths.
      Refuses a root or target inside `.git`, and below the root any link, nested
      repository, folder where a file belongs, or the reverse. A project may be
@@ -236,9 +237,11 @@ Desired behavior:
      `~/.local/share/ddx/backups/`). Only the user can read them, and they stay until
      the user deletes them. The command prints the folder when the first copy is
      done, so also when it fails later
-   - One lock serves every ddx write of a user: `~/.local/share/ddx/write.lock`,
-     also when `XDG_DATA_HOME` is set. It must be a regular file, never a link. A run
-     waits up to 30 seconds
+   - One lock serves every ddx command of a user that is listed above:
+     `~/.local/share/ddx/write.lock`, also when `XDG_DATA_HOME` is set. It must be a
+     regular file, never a link. A run waits up to 30 seconds
+   - The exception is the server (`ddx server`): its plugin and document actions do not take the
+     lock. Until the server is removed, do not use them while a ddx command runs
    - Refuses a backup folder or lock inside `.git` or inside a folder that the
      command writes to, also in `--check`. The home folder itself can therefore not
      be a DDx project
