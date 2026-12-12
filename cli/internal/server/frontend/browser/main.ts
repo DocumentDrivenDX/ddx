@@ -1,4 +1,5 @@
 import './style.css';
+import { clearOffline, enableOffline } from './offline';
 import { openCopyWorker } from '../src/browse/db/client';
 import {
 	post,
@@ -6,7 +7,14 @@ import {
 	RequestTimeoutError,
 	withRequestTimeout
 } from '../src/browse/db/network';
-import type { Key } from '../src/browse/db/queries';
+import type { Key, copyStatus } from '../src/browse/db/queries';
+import {
+	copyChannel,
+	copyLock,
+	CopyStorageError,
+	deleteSavedCopy,
+	readSavedCopy
+} from '../src/browse/db/storage';
 import { createMarkdownParser, renderDocument } from '../src/browse/sanitize';
 
 function element<T extends HTMLElement>(id: string): T {
@@ -23,6 +31,7 @@ function text<K extends keyof HTMLElementTagNameMap>(tag: K, value = '', css?: s
 const status = element('status');
 const consent = element('consent');
 const copyButton = element<HTMLButtonElement>('copy');
+const clearButton = element<HTMLButtonElement>('clear');
 const refreshButton = element<HTMLButtonElement>('refresh');
 const searchForm = element<HTMLFormElement>('search-form');
 const searchInput = element<HTMLInputElement>('search');
@@ -31,12 +40,17 @@ const project = element<HTMLSelectElement>('project');
 const navigation = element('documents');
 const view = element('view');
 const signInHint = 'Not signed in. Open a new link from the ddx terminal.';
-const offline =
-	'ddx is not running or the connection was lost. You can still read this tab’s copy.';
+const offline = 'ddx is not running or the connection was lost.';
+const copies = new BroadcastChannel(copyChannel);
 
 let database: ReturnType<typeof openCopyWorker> | undefined;
 let catalog: Awaited<ReturnType<ReturnType<typeof openCopyWorker>['list']>> | undefined;
 let token: string | undefined;
+let copy: Awaited<ReturnType<typeof copyStatus>> | undefined;
+let shellReady = false;
+let copyEpoch = 0;
+let clearing = false;
+let syncAbort: AbortController | undefined;
 let exchange = 0;
 let pending: Promise<void> | undefined;
 let viewID = 0;
@@ -50,15 +64,35 @@ const searches = new Map<string, string>();
 const blobs = new Set<string>();
 const parseMarkdown = createMarkdownParser();
 
+function age() {
+	if (!copy) return '';
+	const minutes = Math.max(
+		0,
+		Math.floor((Date.now() - new Date(copy.synced_at).getTime()) / 60_000)
+	);
+	if (minutes < 1) return 'Saved copy from less than a minute ago.';
+	const [count, unit] =
+		minutes < 60
+			? [minutes, 'minute']
+			: minutes < 24 * 60
+				? [Math.floor(minutes / 60), 'hour']
+				: [Math.floor(minutes / (24 * 60)), 'day'];
+	return 'Saved copy from ' + count + ' ' + unit + (count === 1 ? '' : 's') + ' ago.';
+}
+
 function displayError(err: unknown) {
-	if (err instanceof RequestTimeoutError) {
+	if (err instanceof CopyStorageError) {
+		status.textContent = copy
+			? err.message + ' You can still read the saved copy. ' + age()
+			: err.message;
+	} else if (err instanceof RequestTimeoutError) {
 		status.textContent = catalog
-			? 'ddx took too long to respond. You can still read this tab’s copy. Try Refresh.'
+			? 'ddx took too long to respond. Try Refresh. ' + age()
 			: 'ddx took too long to respond. Try loading the documents again.';
 	} else if (err instanceof RequestError) {
 		if (err.status === 401) {
 			token = undefined;
-			status.textContent = signInHint;
+			status.textContent = copy ? age() + ' ' + signInHint : signInHint;
 		} else if (err.status === 503) status.textContent = 'ddx is preparing the copy. Try Refresh.';
 		else if (err.status === 409 && err.message === 'format')
 			status.textContent = 'ddx was updated. Open a new sign-in link.';
@@ -67,7 +101,7 @@ function displayError(err: unknown) {
 		else status.textContent = err.message || 'ddx could not complete the request.';
 	} else if (err instanceof TypeError) {
 		status.textContent = catalog
-			? offline
+			? offline + ' You can still read the saved copy. ' + age()
 			: 'Could not reach ddx. Start it and open a new sign-in link.';
 	} else {
 		status.textContent = catalog
@@ -91,10 +125,11 @@ async function signIn() {
 		if (current !== exchange) return;
 		if (typeof session.token !== 'string' || !session.token)
 			throw new Error('Missing session token');
+		await initialCopy;
 		if (pending) await pending;
 		if (current !== exchange) return;
 		token = session.token;
-		status.textContent = 'Signed in. The copy stays in this tab while it is open.';
+		status.textContent = 'Signed in. Load the documents to save a copy for offline reading.';
 		if (confirmed) await synchronize(false);
 		else consent.hidden = false;
 	} catch (err) {
@@ -376,80 +411,210 @@ async function showRoute(preserve = false) {
 	else showLibrary();
 }
 
+function worker() {
+	return (database ??= openCopyWorker(() => (database = undefined)));
+}
+
+async function displayCopy() {
+	if (!database) return;
+	const epoch = copyEpoch;
+	const next = await database.list();
+	if (epoch !== copyEpoch) return;
+	catalog = next;
+	catalog.documents.sort(
+		(a, b) =>
+			a.key[0].localeCompare(b.key[0]) ||
+			a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) ||
+			a.key[1].localeCompare(b.key[1])
+	);
+	const previous = project.value;
+	project.replaceChildren(
+		...catalog.projects.map((item) => {
+			const option = text('option', item.name);
+			option.value = item.name;
+			return option;
+		})
+	);
+	if (catalog.projects.some((item) => item.name === previous)) project.value = previous;
+	element('failures').replaceChildren(
+		...catalog.failures.map((issue) =>
+			text(
+				'li',
+				[issue.project, issue.path === '.' ? '' : issue.path, issue.message]
+					.filter(Boolean)
+					.join(' · ')
+			)
+		)
+	);
+	library.hidden = searchForm.hidden = refreshButton.hidden = clearButton.hidden = false;
+	refreshButton.disabled = !token;
+	consent.hidden = true;
+	await showRoute(true);
+}
+
+async function restoreCopy() {
+	const epoch = copyEpoch;
+	// Do not start the worker or fetch PGlite before consent on a fresh profile.
+	if (!(await readSavedCopy()) || epoch !== copyEpoch || clearing) return;
+	const result = await worker().restore();
+	if (epoch !== copyEpoch) return;
+	if (result.incompatible) {
+		clearButton.hidden = false;
+		status.textContent = 'The saved copy used a different format and was cleared. ' + signInHint;
+		return;
+	}
+	if (!result.copy) return;
+	copy = result.copy;
+	confirmed = true;
+	shellReady = Boolean(await navigator.serviceWorker.getRegistration('/'));
+	await displayCopy();
+	if (epoch === copyEpoch) status.textContent = token ? age() : age() + ' ' + signInHint;
+}
+
 async function synchronize(refresh: boolean) {
-	if (!token || !confirmed || pending) return pending;
+	if (!token || !confirmed || pending || clearing) return pending;
 	const credential = token;
+	const epoch = copyEpoch;
+	const abort = new AbortController();
+	syncAbort = abort;
 	refreshButton.disabled = true;
 	pending = (async () => {
 		try {
 			status.textContent = refresh ? 'Refreshing…' : (lastRefreshFailure ?? 'Syncing documents…');
-			database ??= openCopyWorker(() => (database = undefined));
+			if (!shellReady) {
+				clearButton.hidden = false;
+				await navigator.locks.request(copyLock, { signal: abort.signal }, enableOffline);
+				if (epoch !== copyEpoch) return;
+				shellReady = true;
+			}
 			if (refresh) {
 				try {
-					await withRequestTimeout((signal) => post('/api/refresh', credential, undefined, signal));
+					await withRequestTimeout(
+						(signal) => post('/api/refresh', credential, undefined, signal),
+						abort.signal
+					);
 				} catch (err) {
-					if (err instanceof RequestError && (err.status === 500 || err.status === 504)) {
+					if (
+						epoch === copyEpoch &&
+						err instanceof RequestError &&
+						(err.status === 500 || err.status === 504)
+					) {
 						lastRefreshFailure = 'Refresh failed. ' + err.message;
 					}
 					throw err;
 				}
 			}
-			const { reset, copy } = await database.sync(credential);
-			if (reset) {
-				catalog = await database.list();
-				catalog.documents.sort(
-					(a, b) =>
-						a.key[0].localeCompare(b.key[0]) ||
-						a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) ||
-						a.key[1].localeCompare(b.key[1])
-				);
-				const previous = project.value;
-				project.replaceChildren(
-					...catalog.projects.map((item) => {
-						const option = text('option', item.name);
-						option.value = item.name;
-						return option;
-					})
-				);
-				if (catalog.projects.some((item) => item.name === previous)) project.value = previous;
-				element('failures').replaceChildren(
-					...catalog.failures.map((issue) =>
-						text(
-							'li',
-							[issue.project, issue.path === '.' ? '' : issue.path, issue.message]
-								.filter(Boolean)
-								.join(' · ')
-						)
-					)
-				);
-				library.hidden = searchForm.hidden = refreshButton.hidden = false;
-				consent.hidden = true;
-				await showRoute(true);
-			}
-			if (refresh || reset) lastRefreshFailure = undefined;
+			if (epoch !== copyEpoch) return;
+			const result = await worker().sync(credential);
+			if (epoch !== copyEpoch) return;
+			copy = result.copy;
+			if (result.reset || !catalog) await displayCopy();
+			if (epoch !== copyEpoch) return;
+			if (result.reset) copies.postMessage('updated');
+			if (refresh || result.reset) lastRefreshFailure = undefined;
 			status.textContent =
 				lastRefreshFailure ??
 				(copy
-					? 'Synced ' +
-						new Date(copy.synced_at).toLocaleTimeString() +
-						' · ' +
-						copy.source +
-						' · In this tab only'
+					? 'Synced ' + new Date(copy.synced_at).toLocaleTimeString() + ' · ' + copy.source
 					: 'No copy yet');
 		} catch (err) {
+			if (epoch !== copyEpoch) return;
 			displayError(err);
 			if (lastRefreshFailure) status.textContent = lastRefreshFailure;
 		} finally {
-			refreshButton.disabled = !token;
-			copyButton.disabled = false;
+			if (epoch === copyEpoch) {
+				refreshButton.disabled = !token;
+				copyButton.disabled = false;
+			}
 		}
 	})();
 	try {
 		await pending;
 	} finally {
 		pending = undefined;
+		syncAbort = undefined;
 	}
 }
+
+function forgetCopy() {
+	++copyEpoch;
+	++exchange;
+	syncAbort?.abort();
+	database?.close();
+	database = undefined;
+	copy = catalog = token = undefined;
+	confirmed = shellReady = false;
+	requestedRoute = '';
+	lastRefreshFailure = undefined;
+	searches.clear();
+	searchInput.value = '';
+	clearView();
+	selected = undefined;
+	view.replaceChildren();
+	document.title = 'DDx Document Browser';
+	element('project-info').textContent = '';
+	project.replaceChildren();
+	navigation.replaceChildren();
+	element('failures').replaceChildren();
+	library.hidden = searchForm.hidden = refreshButton.hidden = consent.hidden = true;
+	copyButton.disabled = false;
+	history.replaceState(null, '', location.pathname);
+}
+
+function beginClear() {
+	clearing = true;
+	forgetCopy();
+	clearButton.disabled = true;
+	status.textContent = 'Clearing the saved copy…';
+}
+
+function endClear() {
+	forgetCopy();
+	clearing = false;
+	clearButton.hidden = true;
+	clearButton.disabled = false;
+	status.textContent = 'Saved copy cleared. ' + signInHint;
+}
+
+clearButton.addEventListener('click', async () => {
+	if (clearing) return;
+	beginClear();
+	copies.postMessage('clearing');
+	try {
+		await navigator.locks.request(copyLock, async () => {
+			await deleteSavedCopy();
+			await clearOffline();
+		});
+		endClear();
+		copies.postMessage('cleared');
+	} catch {
+		clearing = false;
+		clearButton.disabled = false;
+		status.textContent = 'Could not clear all saved data. Try Clear the copy again.';
+		copies.postMessage('clear failed');
+	}
+});
+
+copies.onmessage = ({ data }) => {
+	switch (data) {
+		case 'clearing':
+			beginClear();
+			break;
+		case 'cleared':
+			endClear();
+			break;
+		case 'clear failed':
+			clearing = false;
+			clearButton.disabled = false;
+			status.textContent = 'Could not clear all saved data. Try Clear the copy again.';
+			break;
+		case 'updated':
+			if (!pending && !clearing && catalog) {
+				void restoreCopy().catch(displayError);
+			}
+			break;
+	}
+};
 
 copyButton.addEventListener('click', () => {
 	confirmed = true;
@@ -477,4 +642,5 @@ window.setInterval(() => {
 	if (!document.hidden && database) void synchronize(false);
 }, 30_000);
 status.textContent = signInHint;
+const initialCopy = restoreCopy().catch(displayError);
 void signIn();

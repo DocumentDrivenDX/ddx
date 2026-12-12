@@ -38,8 +38,8 @@ function headerOf(value: unknown): Header {
 	return header;
 }
 
-export async function openWeftDatabase(run: Run) {
-	const db = await openDocumentDatabase();
+export async function openWeftDatabase(run: Run, archive?: Blob) {
+	const db = await openDocumentDatabase(archive);
 	try {
 		await db.exec(localSchema);
 		await db.transaction(async (tx) => {
@@ -119,6 +119,10 @@ async function replaceLocal(
 }
 
 export async function syncWeft(db: PGlite, run: Run, credential: string) {
+	return (await prepareWeftSync(db, run, credential))();
+}
+
+export async function prepareWeftSync(db: PGlite, run: Run, credential: string) {
 	const after = await db.transaction(async (tx) => (await run(tx, 'position')) as string | null);
 	const body = await withRequestTimeout(async (signal) => {
 		const response = await post('/api/sync', credential, { format, position: after ?? '' }, signal);
@@ -126,16 +130,18 @@ export async function syncWeft(db: PGlite, run: Run, credential: string) {
 			throw new Error('Invalid copy response');
 		return new Uint8Array(await response.arrayBuffer());
 	});
-	return db.transaction(async (tx) => {
-		if ((await run(tx, 'position')) !== after) throw new Error('Document copy changed during sync');
-		const stream = new ReadableStream<Uint8Array>({
-			start(controller) {
-				controller.enqueue(body);
-				controller.close();
-			}
+	return () =>
+		db.transaction(async (tx) => {
+			if ((await run(tx, 'position')) !== after)
+				throw new Error('Document copy changed during sync');
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(body);
+					controller.close();
+				}
+			});
+			return applyWeftResponse(tx, run, stream, after);
 		});
-		return applyWeftResponse(tx, run, stream, after);
-	});
 }
 
 export async function applyWeftResponse(

@@ -148,7 +148,7 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		expect(requests).not.toContain('/api/sync');
 		await stop(server);
 		await page.getByRole('button', { name: 'Load documents' }).click();
-		await expect(page.getByRole('status')).toContainText(/Could not .*open a new sign-in link\./);
+		await expect(page.getByRole('status')).toContainText('Could not save the offline page');
 		server = start();
 		const retry = new URL(await server.url);
 		await page.evaluate((hash) => {
@@ -250,6 +250,7 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		await stop(server);
 		await page.getByRole('button', { name: 'Refresh' }).click();
 		await expect(page.getByRole('status')).toContainText('ddx is not running');
+		await expect(page.getByRole('status')).toContainText('Saved copy from');
 		await main.getByRole('link', { name: 'Guide' }).click();
 		await expect(main.getByRole('heading', { name: 'Guide' })).toBeVisible();
 		await expect(main.getByText('Updated searchable text.')).toBeVisible();
@@ -261,7 +262,7 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 			location.hash = hash;
 		}, url.hash);
 		await expect(page.getByText('document root does not exist', { exact: false })).toBeVisible();
-		if (weft) await expect(page.getByRole('status')).toContainText('· ddx ·');
+		if (weft) await expect(page.getByRole('status')).toHaveText(/· ddx$/);
 		await page.getByLabel('Project', { exact: true }).selectOption('a');
 		await page.getByRole('navigation').getByRole('link', { name: 'Introduction' }).click();
 		await expect(
@@ -278,10 +279,10 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 				local: localStorage.length,
 				workers: (await navigator.serviceWorker.getRegistrations()).length
 			}))
-		).toEqual({ db: 0, cache: 0, local: 0, workers: 0 });
+		).toEqual({ db: 1, cache: 1, local: 0, workers: 1 });
 		await page.reload();
 		await expect(page.getByRole('status')).toContainText('Not signed in');
-		await expect(page.getByRole('main')).toBeHidden();
+		await expect(page.getByRole('main')).toBeVisible();
 		const nextLink = new Promise<string>((resolve) => {
 			server.proc.stdout.on('data', (chunk) => {
 				const token = String(chunk).match(/http:\/\/127\.0\.0\.1:\d+\/#t=[^\s]+/);

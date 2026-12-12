@@ -4,11 +4,14 @@ const requestTimeoutMs = 60_000;
 
 export class RequestTimeoutError extends Error {}
 
-export async function withRequestTimeout<T>(read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+export async function withRequestTimeout<T>(
+	read: (signal: AbortSignal) => Promise<T>,
+	cancel?: AbortSignal
+): Promise<T> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
 	try {
-		return await read(controller.signal);
+		return await read(cancel ? AbortSignal.any([controller.signal, cancel]) : controller.signal);
 	} catch (err) {
 		if (controller.signal.aborted) throw new RequestTimeoutError('ddx took too long to respond.');
 		throw err;

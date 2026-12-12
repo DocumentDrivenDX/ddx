@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
 	access,
 	copyFile,
@@ -33,3 +34,26 @@ for (const entry of await readdir(outDir, { recursive: true, withFileTypes: true
 	await writeFile(path + '.gz', gzipSync(await readFile(path)));
 	await unlink(path);
 }
+
+const shell = ['/'];
+const version = createHash('sha256');
+for (const entry of (await readdir(outDir, { recursive: true, withFileTypes: true })).sort((a, b) =>
+	join(a.parentPath, a.name).localeCompare(join(b.parentPath, b.name))
+)) {
+	if (!entry.isFile()) continue;
+	const path = join(entry.parentPath, entry.name);
+	if (entry.name !== 'index.html') shell.push('/' + path.slice(outDir.length).replace(/\.gz$/, ''));
+	version.update(path.slice(outDir.length));
+	version.update(await readFile(path));
+}
+const offline = await readFile(new URL('./offline-worker.js', import.meta.url), 'utf8');
+version.update(offline);
+await writeFile(
+	join(outDir, 'offline-worker.js'),
+	offline
+		.replace('const shell = [];', 'const shell = ' + JSON.stringify(shell) + ';')
+		.replace(
+			"const version = '';",
+			'const version = ' + JSON.stringify(version.digest('hex')) + ';'
+		)
+);

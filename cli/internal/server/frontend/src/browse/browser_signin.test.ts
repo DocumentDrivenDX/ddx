@@ -3,6 +3,11 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { expect, it, vi } from 'vitest';
 
+vi.mock('./db/storage', async (load) => ({
+	...(await load<typeof import('./db/storage')>()),
+	readSavedCopy: async () => undefined
+}));
+
 it('signs in when a fresh launch fragment opens in the same tab', async () => {
 	const dom = new JSDOM(
 		readFileSync(new URL('../../browser/index.html', import.meta.url), 'utf8'),

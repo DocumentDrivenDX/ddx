@@ -415,16 +415,22 @@ opens an empty format-2 database for Weft.
 
 ## Local Copy
 
-Slice 3 currently keeps the copy only in the open tab, pending the storage
-decision. `openDocumentDatabase` in `src/browse/db/schema.ts` opens PGlite in
-memory. The page asks before downloading documents, keeps that copy readable
-if ddx stops, and loses it when the tab closes or reloads. IndexedDB, the
-service worker, and the stored-data clear action wait for that decision.
+On 2026-12-12 the owner accepted an unencrypted document copy in the browser
+profile. Before downloading, the page tells the reader that anyone who can
+use that profile can read the copy. Sign-in still gates downloads and refresh.
+An existing copy opens and can be searched with ddx stopped, including in a
+new tab or after closing the browser.
+
+`openDocumentDatabase()` in `src/browse/db/schema.ts` opens a new PGlite
+instance or restores the last complete archive. The worker saves that archive
+as one IndexedDB record in `ddx-docs`. It replaces the record only after SQL
+commits and a complete archive is available. If storage refuses the write,
+the record remains intact and the worker restores the previous copy.
 
 - **What it holds.** For every loaded project: all documents with frontmatter and
   body, requirements, links, issues, referenced images, and freshness. It is
   derived, never edited, and can always be copied again.
-- **Schema.** In `idb://ddx-docs`:
+- **Schema.** In the ordinary PGlite copy:
 
 ```sql
 node(type text, key jsonb, fields jsonb, primary key (type, key))
@@ -438,22 +444,22 @@ issue(project text, path text, kind text, message text)
 asset(project text, path text, data bytea, documents jsonb, primary key (project, path))
 ```
 
-- **One tab.** A tab takes the Web Lock `ddx-copy` when it loads and holds it
-  until closed. A tab without it says "open in another tab" and opens nothing.
-  Sync, replacement, and clear therefore never overlap. Several tabs come in
-  slice 4, taking the same lock around each of those operations.
-- **Versions.** A page never changes a copy whose `sync.format` differs, except
-  by a full answer, which recreates the tables in its transaction. The first
-  release that changes the format adds the migration that keeps the old copy
-  readable offline.
-- **Offline.** A service worker serves one complete version of the app, so a new
-  tab works with the server stopped (job C).
+- **Tabs.** Each tab owns one PGlite worker. Browser lock `ddx-copy`
+  serializes publication and clear across tabs. Each tab can read the last
+  valid generation while another tab waits for ddx. Successful updates and
+  clear are announced to the other tabs for this origin.
+- **Versions.** The archive records the copy format. A fresh page discards
+  an incompatible archive and loads a full copy after sign-in. It never
+  opens the incompatible archive as the current format.
+- **Offline.** A service worker caches one complete build of the app and
+  its static assets. It leaves the current build cached if installing a new
+  build fails. API and sign-in requests pass through to ddx.
 - **Freshness.** The header shows, per project, commit, dirty flag, and scan
   time, `sync.source` (`ddx`; slice 7: `truss <version>` or `ddx (truss
   unavailable: <reason>)`), and one of:
   - `not signed in, updates paused`: the page has no session (none yet, or a
     401). It says nothing about whether `ddx` runs, and makes no request.
-  - `offline`: a request the page made got no answer.
+  - `offline`: a request the page made got no answer. The page shows the age of the saved copy.
   - `synced <time>`, `ddx not ready` (503), `ddx updated: close all its tabs and
     open a new link` (409 `format`), or `no copy yet`.
 - **Needs the server:** refresh, and slice 6's changes-since-revision, history,
@@ -553,8 +559,8 @@ browser profile.
 - **Before the first copy** the page says that it will store the full text of
   these projects in this browser, readable without signing in, also by a later
   program using this port, and asks.
-- **Clearing.** "Clear local copy" aborts a sync in flight, forgets the token,
-  closes and deletes the database, deletes the cached app, and unregisters the
+- **Clearing.** "Clear the copy" aborts a sync in flight, forgets the token,
+  closes the copy workers in all open tabs, deletes the database and cached app, and unregisters the
   service worker, server running or not. Nothing is copied again until a new link
   is opened and confirmed. It clears this origin only: a copy made on another
   port is cleared in the browser's site data settings. No method erases the disk
@@ -938,8 +944,9 @@ Acceptance:
    inert; no request while reading; with the server stopped, a new tab reads,
    searches, shows an image, and says `not signed in, updates paused`; a
    signed-in tab says `offline` after its next request fails; with it running, a
-   reload says not signed in; a second tab says it is open elsewhere; an upgrade with one asset
-   failing keeps the old app working; "Clear local copy", offline, with a second
+   reload says not signed in; a second tab reads the last complete copy during
+   a refresh; an upgrade with one asset failing keeps the old app working;
+   "Clear the copy", offline, with a second
    tab open and with a delayed sync response, leaves no database, cache, or
    worker.
 4. Report first-copy, reopen, refresh, and search times in Chromium on HELIX and
@@ -981,8 +988,6 @@ decision record is ADR-030.
 ## Open Choices for the Owner
 
 1. **Candidate references.** Approve any of the five in §Candidate references.
-2. **Unencrypted copy.** Decide whether ddx may save an unencrypted document
-   copy to disk for offline reading. The current copy lives only in tab memory.
-3. **Document titles in Chrome.** Chrome records the titles of opened documents
+2. **Document titles in Chrome.** Chrome records the titles of opened documents
    in its session files. Decide whether to keep document-specific tab titles
    or use a fixed title to keep document titles out of those files.

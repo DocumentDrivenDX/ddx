@@ -1,6 +1,7 @@
 import type { Command, CopyMethods } from './copy.worker';
 import type { Key } from './queries';
 import { RequestError, RequestTimeoutError } from './network';
+import { CopyStorageError } from './storage';
 
 type WorkerResult = {
 	id: number;
@@ -8,7 +9,7 @@ type WorkerResult = {
 	error?: { message: string; status?: number; name: string };
 };
 
-export function openCopyWorker(onStopped: () => void): CopyMethods {
+export function openCopyWorker(onStopped: () => void): CopyMethods & { close: () => void } {
 	const worker = new Worker(new URL('./copy.worker.ts', import.meta.url), { type: 'module' });
 	let sequence = 0;
 	const pending = new Map<
@@ -29,11 +30,13 @@ export function openCopyWorker(onStopped: () => void): CopyMethods {
 						? new TypeError(message)
 						: name === 'RequestTimeoutError'
 							? new RequestTimeoutError(message)
-							: new Error(message)
+							: name === 'CopyStorageError'
+								? new CopyStorageError(message)
+								: new Error(message)
 			);
 		} else request.resolve(data.value);
 	};
-	worker.onerror = () => {
+	const close = () => {
 		if (dead) return;
 		dead = true;
 		worker.terminate();
@@ -42,6 +45,7 @@ export function openCopyWorker(onStopped: () => void): CopyMethods {
 			request.reject(new Error('The document copy worker stopped'));
 		pending.clear();
 	};
+	worker.onerror = close;
 	function call<M extends keyof CopyMethods>(
 		command: Command & { method: M }
 	): ReturnType<CopyMethods[M]> {
@@ -53,6 +57,8 @@ export function openCopyWorker(onStopped: () => void): CopyMethods {
 		}) as ReturnType<CopyMethods[M]>;
 	}
 	return {
+		close,
+		restore: () => call({ method: 'restore' }),
 		sync: (argument: string) => call({ method: 'sync', argument }),
 		list: () => call({ method: 'list' }),
 		document: (argument: Key) => call({ method: 'document', argument }),

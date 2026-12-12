@@ -2,9 +2,10 @@ import { PGlite } from '@electric-sql/pglite';
 
 export const format = 1;
 
-export function openDocumentDatabase(): Promise<PGlite> {
+export function openDocumentDatabase(archive?: Blob): Promise<PGlite> {
 	return PGlite.create('memory://', {
-		startParams: [...PGlite.defaultStartParams, '-c', 'shared_buffers=16MB']
+		startParams: [...PGlite.defaultStartParams, '-c', 'shared_buffers=16MB'],
+		...(archive ? { loadDataDir: archive } : {})
 	});
 }
 
