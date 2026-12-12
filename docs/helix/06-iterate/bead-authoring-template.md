@@ -6,7 +6,7 @@
 
 This document is the canonical template + rubric for creating beads in
 this repository. It exists because the 2026-05-03 bead-quality audit
-(`.ddx/executions/20260503T155638-bead57f0cb9e/bead-quality-audit-2026-05-03.md`)
+([`.ddx/executions/20260503T155638-bead57f0cb9e/bead-quality-audit-2026-05-03.md`](https://github.com/DocumentDrivenDX/ddx/blob/d367772b9c7d3f008e28c6bc04f82715c61d88ad/.ddx/executions/20260503T155638-bead57f0cb9e/bead-quality-audit-2026-05-03.md))
 found that only **1 of 20** representative open beads scored 8/8 on
 the sufficient-sub-agent-prompt rubric. The most common failure modes
 were: no specific test names in AC (80 % miss), no `go test` +
@@ -253,5 +253,5 @@ does not query catalogs, profiles, providers, models, or route viability.
 ## 8. References
 
 - `docs/helix/06-iterate/reliability-principles.md` — P7 source.
-- `.ddx/executions/20260503T155638-bead57f0cb9e/bead-quality-audit-2026-05-03.md` — the audit that produced this template.
+- [`.ddx/executions/20260503T155638-bead57f0cb9e/bead-quality-audit-2026-05-03.md`](https://github.com/DocumentDrivenDX/ddx/blob/d367772b9c7d3f008e28c6bc04f82715c61d88ad/.ddx/executions/20260503T155638-bead57f0cb9e/bead-quality-audit-2026-05-03.md) — the audit that produced this template.
 - `.agents/skills/ddx/reference/beads.md` and `.claude/skills/ddx/reference/beads.md` — operational guidance on creating beads via `ddx bead create`.
