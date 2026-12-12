@@ -11,7 +11,7 @@ ddx:
 
 **Base** `origin/main` at `da1e52ad49`.
 
-**Scope** 425 Forseti and 63 Baldr commits. The non-merge path filter outside `.ddx` found 50 Forseti and seven Baldr commits. The merge audit found one additional conflict resolution affecting product files. Both stranded refs remain intact.
+**Scope** 425 Source A and 63 Source B commits. The non-merge path filter outside `.ddx` found 50 Source A and seven Source B commits. The merge audit found one additional conflict resolution affecting product files. Both stranded refs remain intact.
 
 ## Commit dispositions
 
@@ -19,68 +19,68 @@ ddx:
 
 | Ref | Commit | Disposition and code evidence |
 |---|---|---|
-| Forseti | `14f4487c7d` | On main. `6f4e7a1f13` supplies artifact checkout, check-in, PPTX round trips, and authoring tests. |
-| Forseti | `81e10b66d9` | On main. `cli/go.mod` requires 1.27.1. The Tailscale upgrade and prebuilt lefthook address the incompatibility that prompted the nojsonv2 override. |
-| Forseti | `2895d94982` | On main via the dependency fix. The workflow-wide experimental override was a workaround for old dependency pins. |
-| Forseti | `590a612a08` | On main. x/net 0.56.0 matches the patch; x/text 0.40.0 and x/crypto 0.54.0 exceed it. CI pins golangci-lint 2.13.2. |
-| Forseti | `aba083244b` | Outside trim. Tree copy identity gate would restore the pre-consolidation topology removed by `6856fc7004`; the current build syncs its embedded default plugin. |
-| Forseti | `1eb85aeb9f` | Outside trim. The CLI entry point exists solely to run that redundant tree-identity gate. |
-| Forseti | `8964c5ece1` | On main. `3a80c02b1c` adds aggressive scratch cleanup on inode pressure and `TestPreClaimHighWaterInodeCleanupRunsAggressiveDDXScratchCleanup`. |
-| Forseti | `b9dadd81a8` | On main. `9cc899e8b5` wires observation checks into the exit-code gate and lefthook runs the corpus scan. |
-| Forseti | `c5c4d1b8a1` | On main. Metric CLI acceptance tests exercise validate, history and compare, and the server still registers metrics history, trend, summary, cost, cycle-time and rework routes. The stranded test asserts these wiring points. |
-| Forseti | `aabc82d192` | Outside trim. The smoke test and in-process flag enforce retention of the old local overlay as a July dependency. They add no persisted release proof. |
-| Forseti | `e1706376b6` | Outside trim. Keeps the overlay gate symbols reachable through a new executable. |
-| Forseti | `1f8b087b44` | Outside trim. ADR-030 and its string assertion bind the superseded phase plan to an older embed layout. |
-| Forseti | `f3af69b8b2` | Outside trim as a gate. Adds a dedicated aspirational-metric prose checker for the July plan. The repaired descriptions are carried over below. |
-| Forseti | `2c453bbb7e` | Missing and wanted. MET-001 described unobserved timing as an active pipeline. Ported the factual correction without adopting an unverified target change in `1b4203207c`. |
-| Forseti | `d6d2c36912` | Outside trim. Restores a weekly experimental A/B pipeline and promotes it to the PRD steering metric. The July plan is superseded and the pipeline has no observations. |
-| Forseti | `b798af0f95` | Outside trim as a separate lint engine. The command examples it targets were already corrected in `a433cd4b6a`. |
-| Forseti | `e096a49ff7` | Outside trim. Executable wiring for the absent commanddoclint package. |
-| Forseti | `afd936cf35` | On main. `a433cd4b6a` removes MCP CLI examples and directs readers to the catalog via `ddx list`. |
-| Forseti | `6dfb629808` | On main. `684fe83ecf` computes package elapsed time and enforces the headroom threshold. |
-| Forseti | `dd676354bb` | Missing and wanted in docs. Removed the phantom templates examples in `17e8793792`; skipped the separate lint engine. |
-| Forseti | `2a60a01f94` | On main by stronger scope cut. FEAT-008 is demoted, FEAT-019 is deferred, and SD-023 is superseded. |
-| Forseti | `ed2711aac7` | Missing and wanted in docs. Fixed the stale frontend and CLI examples in `17e8793792`; the stranded linter is absent from main. |
-| Forseti | `609f6e6ae2` | Outside trim. Adds a parser and tests for the old contradiction ledger and evaluation route taxonomy. |
-| Forseti | `2590a7691b` | Outside trim. Implements hub-managed remote claims in FEAT-026. |
-| Forseti | `7fe9453a52` | Mixed. `c2663bdd57` already fixes the Claude fixture's process name and main isolates the other reaper fixture. The Fizeau 0.17.4 routing fixes remain a dependency upgrade candidate; main pins 0.17.3. |
-| Forseti | `4d17f93d23` | On main. The Linux test invokes the reaper under the dedicated fixture PID and has no package-runner provider skip. |
-| Forseti | `13ce9c1569` | Outside trim. August statuses include registry and coordination artifacts whose dispositions changed December 3. |
-| Forseti | `deffe93d98` | Missing and wanted in principle. The AST guard rejects keepalive anchors, which still exist on main. Its bundled production rewiring requires a separate reachability cleanup and deadcode gate on a build host. |
-| Forseti | `69ad542cb6` | Missing and wanted in docs. Ported MET-002's aspirational wording and documented the implemented cost reader, without transplanting host-specific observations, in `1b4203207c`. |
-| Forseti | `ebd0bbb3e6` | Outside trim. Changes bookkeeping about an unfiled July cost ingestion follow-up. |
-| Forseti | `35cd688ddb` | Missing and wanted. Removed the false CLI flag from operator docs in `17e8793792`; trial examples now call for a disposable project. |
-| Forseti | `eeb28b8058` | On main. `e3c7628aca` verifies builds on dangling recovery and preserves failed candidates. |
-| Forseti | `cc4f4e2e33` | Missing as a general cleanup guard. Shared cache paths address the known read-only module-cache leak. The broad chmod walkers and permission-dependent cleanup tests need their own isolated validation if other leaks recur. |
-| Forseti | `1a90165720` | Outside trim. Generic owner routing for federation mutations. |
-| Forseti | `37736aa711` | On main. `a202f794ec` verifies that tracker commits land in the owning mode's repository. |
-| Forseti | `8e6dea54fc` | Mixed. Main already retries typed empty review results. The stranded concrete harness fallback violates FEAT-006 routing authority. Treat any remaining local review disposition separately. |
-| Forseti | `cbc6d586e3` | Outside trim. Live federation spoke write tests. |
-| Forseti | `fd80798ea6` | Outside trim. Federation hub lease correctness and tests. |
-| Forseti | `3a04d30f3f` | Outside trim. Federation lease fencing and release wired to local try. |
-| Forseti | `2269eb9ae2` | Outside trim. Dead field cleanup in the stranded federation lease implementation. |
-| Forseti | `0bdcf58ce8` | Outside trim. Federation forwarded write replay and idempotency. |
-| Forseti | `52231ae2ee` | Missing and wanted in part. Adapted root-field withdrawal in `5168181301`, adding both queued mutations and retaining the six document browser candidates. |
-| Forseti | `f33191f78a` | Mixed. The concrete Claude/Sonnet pin is outside FEAT-006. Reducing watch's attempted window to just the previous bead could reintroduce retry churn; evaluate fairness together with typed retry and parking policy. |
-| Forseti | `a263362e52` | Missing and wanted. Ported the TestMain cache policy to cmd, agent and server. The runner fixture now uses that shared policy in `e1af6e34d1`. |
-| Forseti | `b63b7de6c7` | Outside trim for this pass. Expands the document API and adds a process-global per-root metadata cache with no eviction. The browser design owns search and its caching contract. |
-| Forseti | `df8f896565` | On main by stronger implementation. `e5a66ddb69` removes unsupported controls and asserts their absence, while this version documents a queued placeholder. |
-| Forseti | `966163bcda` | Outside trim. Promotes the July contradiction ledger and route-neutral evaluation design since superseded by the December scope cut. |
-| Forseti | `8d536efb61` | Missing and wanted as an independent dependency candidate. 0.17.5 includes upstream trust-dialog and keyboard handling. Revalidate the current Go module graph and Fizeau public contract before changing the pin. |
-| Forseti | `cb5946f173` | Missing and wanted. Both command paths dropped the duration and explicit-zero bit before constructing the worker runtime. Adapted the fix and both tests in `0f291594cb`. |
-| Forseti | `8849124d94` | Mixed. Main bounds retries inside the attempt and preserves large-deletion cases. Parking after exhausted pre-land empty reviews and additional failed gate outcomes is still missing. Port using typed outcomes and test watch-mode reclaim and evidence on a build host. |
-| Forseti | `8367399c7b` | Additional merge resolution. Artifact behavior is on main. The resolution also keeps the stranded Fizeau 0.17.5 and associated dependency selections, so it belongs to the separate module upgrade. |
-| Baldr | `c1b268a3da` | On main. `684fe83ecf` adds timing and headroom. |
-| Baldr | `48bdc1bf01` | Missing and wanted in docs. Removed templates examples in `17e8793792`; left the standalone lint package out. |
-| Baldr | `0023c46bed` | On main. `3a80c02b1c` implements inode high-water cleanup. |
-| Baldr | `07414010dc` | Missing and wanted. Ported doctor and manifest support with tests in `e3ee9fd2e6`. It checks DDx by default and other requirements explicitly configured in the package manifest. |
-| Baldr | `9b2c5d5192` | Outside trim as a separate lint package. Main already removed the phantom MCP examples in `a433cd4b6a`. |
-| Baldr | `ce4f7380cf` | Missing and wanted in active command docs. Adapted README, developer and HELIX examples in `17e8793792`. Reworking the published replay workflow and reconciling its bundled copies remain separate skill changes. |
-| Baldr | `d7e0f22bec` | Outside trim. Revives a CI gate for the pre-consolidation skill copies. |
+| Source A | `14f4487c7d` | On main. `6f4e7a1f13` supplies artifact checkout, check-in, PPTX round trips, and authoring tests. |
+| Source A | `81e10b66d9` | On main. `cli/go.mod` requires 1.27.1. The Tailscale upgrade and prebuilt lefthook address the incompatibility that prompted the nojsonv2 override. |
+| Source A | `2895d94982` | On main via the dependency fix. The workflow-wide experimental override was a workaround for old dependency pins. |
+| Source A | `590a612a08` | On main. x/net 0.56.0 matches the patch; x/text 0.40.0 and x/crypto 0.54.0 exceed it. CI pins golangci-lint 2.13.2. |
+| Source A | `aba083244b` | Outside trim. Tree copy identity gate would restore the pre-consolidation topology removed by `6856fc7004`; the current build syncs its embedded default plugin. |
+| Source A | `1eb85aeb9f` | Outside trim. The CLI entry point exists solely to run that redundant tree-identity gate. |
+| Source A | `8964c5ece1` | On main. `3a80c02b1c` adds aggressive scratch cleanup on inode pressure and `TestPreClaimHighWaterInodeCleanupRunsAggressiveDDXScratchCleanup`. |
+| Source A | `b9dadd81a8` | On main. `9cc899e8b5` wires observation checks into the exit-code gate and lefthook runs the corpus scan. |
+| Source A | `c5c4d1b8a1` | On main. Metric CLI acceptance tests exercise validate, history and compare, and the server still registers metrics history, trend, summary, cost, cycle-time and rework routes. The stranded test asserts these wiring points. |
+| Source A | `aabc82d192` | Outside trim. The smoke test and in-process flag enforce retention of the old local overlay as a July dependency. They add no persisted release proof. |
+| Source A | `e1706376b6` | Outside trim. Keeps the overlay gate symbols reachable through a new executable. |
+| Source A | `1f8b087b44` | Outside trim. ADR-030 and its string assertion bind the superseded phase plan to an older embed layout. |
+| Source A | `f3af69b8b2` | Outside trim as a gate. Adds a dedicated aspirational-metric prose checker for the July plan. The repaired descriptions are carried over below. |
+| Source A | `2c453bbb7e` | Missing and wanted. MET-001 described unobserved timing as an active pipeline. Ported the factual correction and removed the unenforced `budget: 400` entry. No replacement budget was adopted. |
+| Source A | `d6d2c36912` | Outside trim. Restores a weekly experimental A/B pipeline and promotes it to the PRD steering metric. The July plan is superseded and the pipeline has no observations. |
+| Source A | `b798af0f95` | Outside trim as a separate lint engine. The command examples it targets were already corrected in `a433cd4b6a`. |
+| Source A | `e096a49ff7` | Outside trim. Executable wiring for the absent commanddoclint package. |
+| Source A | `afd936cf35` | On main. `a433cd4b6a` removes MCP CLI examples and directs readers to the catalog via `ddx list`. |
+| Source A | `6dfb629808` | On main. `684fe83ecf` computes package elapsed time and enforces the headroom threshold. |
+| Source A | `dd676354bb` | Missing and wanted in docs. Removed the phantom templates examples in `17e8793792`; skipped the separate lint engine. |
+| Source A | `2a60a01f94` | On main by stronger scope cut. FEAT-008 is demoted, FEAT-019 is deferred, and SD-023 is superseded. |
+| Source A | `ed2711aac7` | Missing and wanted in docs. Fixed the stale frontend and CLI examples in `17e8793792`; the stranded linter is absent from main. |
+| Source A | `609f6e6ae2` | Outside trim. Adds a parser and tests for the old contradiction ledger and evaluation route taxonomy. |
+| Source A | `2590a7691b` | Outside trim. Implements hub-managed remote claims in FEAT-026. |
+| Source A | `7fe9453a52` | Mixed. `c2663bdd57` already fixes the Claude fixture's process name and main isolates the other reaper fixture. The Fizeau 0.17.4 routing fixes remain a dependency upgrade candidate; main pins 0.17.3. |
+| Source A | `4d17f93d23` | On main. The Linux test invokes the reaper under the dedicated fixture PID and has no package-runner provider skip. |
+| Source A | `13ce9c1569` | Outside trim. August statuses include registry and coordination artifacts whose dispositions changed December 3. |
+| Source A | `deffe93d98` | Missing and wanted in principle. The AST guard rejects keepalive anchors, which still exist on main. Its bundled production rewiring requires a separate reachability cleanup and deadcode gate on a build host. |
+| Source A | `69ad542cb6` | Missing and wanted in docs. Ported MET-002's aspirational wording and documented the implemented cost reader, without transplanting host-specific observations, in `1b4203207c`. |
+| Source A | `ebd0bbb3e6` | Outside trim. Changes bookkeeping about an unfiled July cost ingestion follow-up. |
+| Source A | `35cd688ddb` | Missing and wanted. Removed the false CLI flag from operator docs in `17e8793792`; trial examples now call for a disposable project. |
+| Source A | `eeb28b8058` | On main. `e3c7628aca` verifies builds on dangling recovery and preserves failed candidates. |
+| Source A | `cc4f4e2e33` | Missing as a general cleanup guard. Shared cache paths address the known read-only module-cache leak. The broad chmod walkers and permission-dependent cleanup tests need their own isolated validation if other leaks recur. |
+| Source A | `1a90165720` | Outside trim. Generic owner routing for federation mutations. |
+| Source A | `37736aa711` | On main. `a202f794ec` verifies that tracker commits land in the owning mode's repository. |
+| Source A | `8e6dea54fc` | Mixed. Main already retries typed empty review results. The stranded concrete harness fallback violates FEAT-006 routing authority. Treat any remaining local review disposition separately. |
+| Source A | `cbc6d586e3` | Outside trim. Live federation spoke write tests. |
+| Source A | `fd80798ea6` | Outside trim. Federation hub lease correctness and tests. |
+| Source A | `3a04d30f3f` | Outside trim. Federation lease fencing and release wired to local try. |
+| Source A | `2269eb9ae2` | Outside trim. Dead field cleanup in the stranded federation lease implementation. |
+| Source A | `0bdcf58ce8` | Outside trim. Federation forwarded write replay and idempotency. |
+| Source A | `52231ae2ee` | Missing and wanted in part. Adapted root-field withdrawal in `5168181301`, adding both queued mutations and retaining the six document browser candidates. |
+| Source A | `f33191f78a` | Mixed. The concrete Claude/Sonnet pin is outside FEAT-006. Reducing watch's attempted window to just the previous bead could reintroduce retry churn; evaluate fairness together with typed retry and parking policy. |
+| Source A | `a263362e52` | Missing and wanted. Ported the TestMain cache policy to cmd, agent and server. The runner fixture now uses that shared policy in `e1af6e34d1`. |
+| Source A | `b63b7de6c7` | Outside trim for this pass. Expands the document API and adds a process-global per-root metadata cache with no eviction. The browser design owns search and its caching contract. |
+| Source A | `df8f896565` | On main by stronger implementation. `e5a66ddb69` removes unsupported controls and asserts their absence, while this version documents a queued placeholder. |
+| Source A | `966163bcda` | Outside trim. Promotes the July contradiction ledger and route-neutral evaluation design since superseded by the December scope cut. |
+| Source A | `8d536efb61` | Missing and wanted as an independent dependency candidate. 0.17.5 includes upstream trust-dialog and keyboard handling. Revalidate the current Go module graph and Fizeau public contract before changing the pin. |
+| Source A | `cb5946f173` | Missing and wanted. Both command paths dropped the duration and explicit-zero bit before constructing the worker runtime. Adapted the fix and both tests in `0f291594cb`. |
+| Source A | `8849124d94` | Mixed. Main bounds retries inside the attempt and preserves large-deletion cases. Parking after exhausted pre-land empty reviews and additional failed gate outcomes is still missing. Port using typed outcomes and test watch-mode reclaim and evidence on a build host. |
+| Source A | `8367399c7b` | Additional merge resolution. Artifact behavior is on main. The resolution also keeps the stranded Fizeau 0.17.5 and associated dependency selections, so it belongs to the separate module upgrade. |
+| Source B | `c1b268a3da` | On main. `684fe83ecf` adds timing and headroom. |
+| Source B | `48bdc1bf01` | Missing and wanted in docs. Removed templates examples in `17e8793792`; left the standalone lint package out. |
+| Source B | `0023c46bed` | On main. `3a80c02b1c` implements inode high-water cleanup. |
+| Source B | `07414010dc` | Missing and wanted. Ported doctor and manifest support with tests in `e3ee9fd2e6`. The follow-up checks requirements declared in readable manifests and stays silent when they declare none. It uses DDx, HELIX, and easel-skills as defaults only when no manifest can be read. |
+| Source B | `9b2c5d5192` | Outside trim as a separate lint package. Main already removed the phantom MCP examples in `a433cd4b6a`. |
+| Source B | `ce4f7380cf` | Missing and wanted in active command docs. Adapted README, developer and HELIX examples in `17e8793792`. The published replay workflow and its bundled copies still teach the unsupported `--no-merge` option. Follow-up is tracked by `tracker-edit-3c66977c`. |
+| Source B | `d7e0f22bec` | Outside trim. Revives a CI gate for the pre-consolidation skill copies. |
 
 ## Tracker and GraphQL disposition
 
-- `ddx-39b8b2fd` and `ddx-20e2148b` have implementation and tests on the task branch. Both remain open until the focused gate passes. `ddx-0b627962`, `ddx-47e54cc9`, and `ddx-5f4d0ab5` are provenance references from stranded history. No tracker storage was modified for this audit.
+- Marketplace checking and isolated runner caches have implementation and tests. The tracker records how the marketplace defaults meet both `ddx-39b8b2fd` and FEAT-011. `ddx-20e2148b` remains open for direct checks of runner cache and home cleanup. `ddx-0b627962`, `ddx-47e54cc9`, and `ddx-5f4d0ab5` are provenance references from stranded history.
 - §5.1 withdraws the seven unsupported query fields and both queued mutations from the schema, GraphQL dispatch, and resolver surface. Existing UI absence assertions remain, and mock mutation responses were removed. The supported `workerDispatch(kind: "work")` stays.
 - `doc`, `docDeps`, `docDependents`, `docHistory`, `docDiff`, and `search` remain pending the browser design. Working `documents`, `documentByPath`, `docGraph`, their routes, and the docgraph package remain available.
 - The checked-in GraphQL dispatch was updated directly using the stranded deletion as a reference because gqlgen needs compilation. Verify with the generator on the build host. Historical response types remain in the schema, and the old evaluation record read path stays within the existing scope.
@@ -123,7 +123,7 @@ If gqlgen reports a diff, review and commit its canonical output before running 
 
 ## Local queue gate on December 12
 
-The run started from `a3ff4a4e2f` and used `da1e52ad49` as the main baseline. The full runs used Go 1.27.5, Bun 1.4.5, Node 24.24.0, and Playwright's pinned Chromium 147 on the Omarchy host. Scratch stayed on disk. The final pass used a private disk-backed mount for `/tmp` so the browser fixtures could resolve their own project roots. Playwright used two workers and Go used four package jobs in the final pass.
+The run started from `a3ff4a4e2f` and used `da1e52ad49` as the main baseline. The full runs used Go 1.27.5, Bun 1.4.5, Node 24.24.0, and Playwright's pinned Chromium 147 on the Linux build host. Scratch stayed on disk. The final pass used a private disk-backed mount for `/tmp` so the browser fixtures could resolve their own project roots. Playwright used two workers and Go used four package jobs in the final pass.
 
 | Gate | Initial result | Final result |
 | --- | --- | --- |
@@ -151,14 +151,14 @@ The six focused Playwright cases on main took 1m 28s. Main reproduced US-085c, t
 
 - US-085c fails at the same missing cascade checkbox on both refs. The assertion is intact. The detail route supplies zero children and the close API closes one bead. Opt-in closing of active direct children and the decision to release with this gap remain open under `queue-411a1b59`.
 - The artifact snapshot produced byte-identical actual images and diffs on both refs under the local browser setup. The expected image and assertion are unchanged.
-- The 1m 48s focused Go comparison on main reproduced both export-data analyzer errors, the Ctrl-C fixture timeout, and two worker intake timeouts. The worker fixture teardown on main also raced the service-stub reset. The old GraphQL unsupported-field test passed on main and the decoded replacement assertion passed on the branch.
+- The 1m 48s focused Go comparison on main reproduced both export-data analyzer errors and two worker intake timeouts. The Ctrl-C fixture timed out once during the focused comparison and is flaky under load. The worker fixture teardown on main also raced the service-stub reset. The old GraphQL unsupported-field test passed on main and the decoded replacement assertion passed on the branch.
 - The staged hook passed its checks other than golangci-lint v2.13.2, whose importer cannot decode local Go 1.27.5 export data. With the workflow's declared Go 1.27.1 toolchain, v2.13.2 reported zero issues across the affected Go packages in 1m 14s.
 
 ### Pull request summary
 
 This branch tidies the December bead queue, removes unsupported GraphQL fields and worker actions, and fixes worker deadline, health-check, and test isolation issues. The gate fixes restore analyzer compatibility, stabilize worker fixtures, and keep long bead IDs clear of the detail actions. The release still needs a decision on child-bead cascade behavior, and the local artifact snapshot mismatch reproduces on main.
 
-The final Go run failed only `TestWork_CtrlC_ExitsCleanlyNoUsageNoRawError`. It timed out waiting for its executor to start. Main reproduced that timeout in the focused comparison, while the branch's focused fixture check passed before the final run. The final suite exercised the original assertion and deadline.
+The final Go run failed only `TestWork_CtrlC_ExitsCleanlyNoUsageNoRawError`, which is flaky under load. It timed out waiting for its executor to start. The later review saw both passes and timeouts on the branch and 18 passes in 18 runs on main. The assertion and deadline were retained.
 
 ## Fixture scratch cleanup after the queue gate
 

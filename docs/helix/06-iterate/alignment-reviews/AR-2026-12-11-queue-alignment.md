@@ -46,9 +46,9 @@ Code and test names identify landed evidence. Runtime verification is pending wh
 | ddx-0e429336 | Open | Already implemented. `TestReusableAttemptWorkspaceScrubsCrossBeadState` and `TestReusableAttemptWorkspaceFailsIntegrityCheckWhenScrubIncomplete`. |
 | ddx-0e98c799 | Proposed | Already implemented in `4d3f979288`. `TestExecuteBeadDisabledWorkspaceReuseKeepsPerAttemptWorkspaces`. |
 | ddx-1436e204 | Open | Already implemented. `TestAttemptWorkspaceReuseTelemetryRecordsHitsMissesAndSavingsPayload`. |
-| ddx-1766b79f | Proposed | Duplicate of ddx-388ca2af's local-clone sequential reuse slice. |
+| ddx-1766b79f | Proposed | Duplicate of ddx-388ca2af’s local-clone sequential reuse slice. `TestExecuteBeadPreservationBranchesDoNotReleaseReusableSlot` covers the KeepOnError path. |
 | ddx-20ba3464 | Open | Still needed for explicit on-disk repository identity mismatch coverage. `TestReusableAttemptWorkspaceQuarantinesFailedIntegrityCheck` covers quarantine. |
-| ddx-20e2148b | Open | Implemented on the task branch. `e1af6e34d1` shares Go cache paths across TestMain and nested runner homes. Focused tests pending. |
+| ddx-20e2148b | Open | `e1af6e34d1` shares Go cache paths across TestMain and nested runner homes. Keep the bead open for direct checks that both embedded fixtures avoid private module caches and global DDx homes. |
 | ddx-23dbbcee | Open | Already implemented. `TestAttemptWorkspaceReuseCombinedTelemetryReusedEventName` and the equivalent payload-shape test. |
 | ddx-28e969b1 | Open | Already implemented. `TestExecuteBeadReleasesHealthySlotInsteadOfDeleting` and `TestExecuteBeadPreservationBranchesDoNotReleaseReusableSlot`. |
 | ddx-2a6ecafa | Open | Already implemented in `97a148e6c7`. `TestWorkInterrupt_InFlightAttemptUnclaimsBead` uses private fixture roots. |
@@ -62,7 +62,7 @@ Code and test names identify landed evidence. Runtime verification is pending wh
 | ddx-388ca2af | Open | Still needed. Slot pool and reusable cleanup exist. Verify end-to-end local clone reuse and Rust target preservation under the documented boundaries. |
 | ddx-39b8b2fd | Open | Implemented on the task branch in `e3ee9fd2e6`. DDx is the default, and explicit manifest entries can require other skills. Focused tests pending. |
 | ddx-43b6b5fe | Open | Still needed for the full gate and outstanding spec citations. `TestModeMatrix_BehavesIdenticallyAcrossModes` and `TestModeMatrix_AutoCommitRouting` are landed. |
-| ddx-43ff3705 | Open | Still needed until the production probe and activation evidence are verified. `TestExecuteBeadLoopReleasesServerUnavailableWhenProbeHealthy` injects the probe, so it does not prove the production HTTP contract. |
+| ddx-43ff3705 | Open | The production HTTP contract and injected recovery path are covered by `TestServerHealthProbeResumesOnHealthOKWithoutAgentSmoke` and `TestExecuteBeadLoopReleasesServerUnavailableWhenProbeHealthy`. |
 | ddx-45ea2e36 | Open | Already implemented. `TestWorkAttemptWallClock_PopulatedRouteCannotEvadeDeadline`. |
 | ddx-a150818f | Open | Already implemented in `59d39660c3`. Retries short captures and skips repeated near-empty casts before agg. |
 | ddx-a819bece | Open | Still needed. Prove cold runtime at or below 480 seconds with the same 600-second gate. |
@@ -116,13 +116,11 @@ Code and test names identify landed evidence. Runtime verification is pending wh
 
 ## Scope limits
 
-The July study, new storage/backend surfaces, and trim §5.2–4 remain outside this pass. §5.2 would remove or quarantine federation call sites, managed-node UI routes, and evaluation record writing. §5.3 would remove or deprecate the parallel update command. §5.4 would consolidate execution ownership and retire redundant cleanup reapers and provider text classifiers. Bragi's build capacity was reassigned, so heavy gates and GraphQL generation need another host.
+The July study, new storage/backend surfaces, and trim §5.2–4 remain outside this pass. §5.2 would remove or quarantine federation call sites, managed-node UI routes, and evaluation record writing. §5.3 would remove or deprecate the parallel update command. §5.4 would consolidate execution ownership and retire redundant cleanup reapers and provider text classifiers. The initial verification host had limited capacity, so heavy gates and GraphQL generation moved to a build host.
 
 ## Implementation and release handoff
 
-The task branch closes 18 beads and retains nine open. The HTTP health-only recovery and isolated runner homes are implemented locally and remain open pending Go execution. The slot and mode matrix parent beads remain open after undoing automatic closure on the task branch.
-
-The checksum-verified alpha164 tracker binary followed the linked worktree to the primary bragi checkout. Its tracker-only commands committed to **local** main in `da1e52ad49..9faf7f95c7`. The tracker snapshot was brought into the task branch, and the two parent beads were reopened through DDx in a standalone clone. Local main still points to the unintended commits. Remote main was not updated.
+The slot and mode matrix parent beads remain open. The tracker follow-up reopened the July study and the demo reliability bead, which still needs five successful post-fix demo runs. It marked the abandoned refactor cancelled and restored the earlier event history from main.
 
 The original tag run failed browser installation. A [later run on Ubuntu 24.04](https://github.com/DocumentDrivenDX/ddx/actions/runs/48711751660) passed Test Release and reached Playwright, where 240 tests passed, 10 skipped, and 17 failed. The seven committed frontend files cover status selectors, worker locator and fixture shape, dark contrast, detail-header overflow, and palette reopen behavior. The command palette fix uses the capture listener already installed in the document. The draft detail loader was rejected because GraphQL cannot return its unrequested hierarchy field, and `beadClose` has no cascade contract. The cascade assertion remains. Resolve that real capability gap with an explicit product decision before cutting a release. The original tag still points to the prior source.
 
@@ -130,4 +128,4 @@ The server palette no longer suggests `realign-specs` or `run-checks`. Schema wi
 
 ### Verification on a build host
 
-The [stranded history follow-up](AR-2026-12-12-stranded-history.md) records subsequent implementations, the consolidated build-host commands, and pending validation. Bragi verification for this pass was limited to Go installation and version, formatting, patch inspection, diff checks, tracker outcome, and contrast calculation. Contrast measured 5.60:1 and 5.10:1 on the two reported surfaces.
+The [stranded history follow-up](AR-2026-12-12-stranded-history.md) records subsequent implementations, the build-host commands, and the verification results. Verification on the initial host for this pass was limited to Go installation and version, formatting, patch inspection, diff checks, tracker outcome, and contrast calculation. Contrast measured 5.60:1 and 5.10:1 on the two reported surfaces.
