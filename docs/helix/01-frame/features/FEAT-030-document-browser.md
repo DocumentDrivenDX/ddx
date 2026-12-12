@@ -11,7 +11,7 @@ ddx:
 # Feature Specification: FEAT-030 — Document Browser
 
 **ID:** FEAT-030
-**Status:** Proposed, revised 2026-12-12 after review. No tracker work is filed.
+**Status:** Proposed, revised 2026-12-12. No tracker work is filed.
 **Priority:** P1
 **Owner:** DDx Team
 
@@ -30,8 +30,8 @@ what depends on it, what
 cites a requirement, what is stale, what changed, and where a phrase appears. It
 targets projects whose documents carry a `ddx:` header, such as HELIX and Stemma
 projects. Git is the source of truth. Truss, embedded in the `ddx` binary with its own
-private PostgreSQL, serves graph queries; the user installs nothing. The browser
-says plainly when it runs without it.
+private PostgreSQL, holds a copy of the graph; the user installs nothing. Every
+answer also works from memory, and the browser says when it runs without Truss.
 
 ## Ideal Future State
 
@@ -102,21 +102,25 @@ to the document that defines it.
    document in that project. A bare id is looked up in its own project only. The
    page shows the target project, commit, and whether it was uncommitted. One
    refresh scans every listed project and produces one snapshot across all of
-   them.
+   them. A project's documents are those under the roots its configuration
+   declares (`.ddx/graphs` roots and `.helix.yml` flow roots), never the whole
+   repository. An unresolved reference is shown, with "did you mean
+   `project:id`" when another loaded project defines the id; it is never linked
+   by guess.
 4. **Requirement links (FR-19).** A requirement page must show where it is defined
    and which documents cite it. A requirement is identified by its defining
    document. A table row is a reference, not a definition. A reference that
-   cannot be resolved to one definition is listed and not linked. This needs
-   Truss; without it the page says so.
+   cannot be resolved to one definition is listed and not linked. Sections are
+   not citation targets in this version.
 5. **Stale (FR-20).** The browser must show three states: stamped and matching,
    stamped and behind, unstamped. Unstamped is never shown as fresh. A stamp over
    an upstream in another project is shown as not checked.
 6. **Changes (FR-20).** For a chosen revision the browser must list changed
    documents, including deleted and moved ones, using that revision's tree, and
-   the dependents that did not change. The revision is resolved to a commit id
-   before use.
-7. **Search (FR-20).** A text query must return matching documents with a
-   snippet and its heading. Matching is case-insensitive substring.
+   the dependents that did not change. The revision belongs to one project; other
+   projects are taken as scanned. It is resolved to a commit id before use.
+7. **Search (FR-20).** A text query over every loaded project must return
+   matching documents with a snippet and its heading. Matching is case-insensitive substring.
 8. **Integrity (FR-23).** Links to an undefined id, duplicate ids (all files
    listed), unresolved references, and files outside the project root must be
    shown as issues, never dropped or guessed. A reference to a project that is
@@ -127,20 +131,23 @@ to the document that defines it.
    its snapshot id and commit; no response mixes two snapshots. A failed refresh
    must keep the previous snapshot.
 10. **Truss status (FR-21).** The page must always show whether Truss is ready,
-    starting, unavailable (with the reason), or off, and must show documents
-    from the Go reader when it is not ready. The user installs nothing: the
+    loading, unavailable (with the reason), or off, and every answer
+    must still work when it is not ready. The user installs nothing: the
     database is private to DDx, on a Unix socket. No CLI command may start or
     read the index; `ddx doc` output must be the same with or without it. DDx
     must not delete index files and must not keep them in a repository.
 11. **Exposure (FR-22).** The listener must bind loopback only, have no Tailscale
-    path, serve only an allowlist of read routes, require a one-use token
-    exchanged for a cookie, check `Host` and `Origin`, treat every document as
+    path, serve only an allowlist of read routes, require a one-use launch token
+    exchanged for a token held in page memory and sent as a header (no cookie),
+    check `Host` and `Origin`, treat every document as
     untrusted (sanitized, CSP, no remote loads), and read only inside the opened
-    project root after resolving symlinks.
+    project's roots (and images its documents reference inside the project) after
+    resolving symlinks.
 
-Non-functional: Stemma-sized corpora (about 200 documents, 2 MB) first snapshot
-in under 60 seconds with Truss (including first-use database start) and under 2
-seconds without; a page in under 200 ms. Truss needs Linux or macOS; Windows runs
+Non-functional: a refresh of Stemma-sized corpora (about 200 documents, 2 MB)
+shows in the page within 2 seconds and never waits for Truss; the Truss copy of
+such a project is replaced within 10 seconds, in the background; a page in under
+200 ms. Truss needs Linux or macOS; Windows runs
 without it.
 
 ## User Stories
@@ -177,25 +184,26 @@ as inert text; no write route exists; a symlink out of the root is not read.
 - A rename keeps the id and changes the path; a changed id breaks links to the old id.
 - A document over 2 MiB is listed and not rendered.
 - Uncommitted edits are shown, flagged as uncommitted.
-- Truss start refused (another process holds the directory, a `postmaster.pid`
-  exists, wrong version, running as root): reported as unavailable; files are
-  left alone.
-- A project fails to scan: the refresh fails and the previous snapshot stays.
+- Truss cannot start or load (another process owns the database, incompatible
+  version, running as root): reported as unavailable; files are left alone.
+- A project fails to scan, or changes twice while being scanned: the refresh
+  fails and the previous snapshot stays.
+- A project declares no document root: it does not load, and the message names
+  the two configuration files.
 - A cross-project target moved to another commit: the next refresh shows the new
   commit; a snapshot never mixes the two.
-- A refresh that fails halfway leaves the previous snapshot in place.
 
 ## Success Metrics
 
 Learning indicators: a maintainer answers Q1 to Q7 on Stemma and HELIX from the browser;
-the Truss answers and the Go reader agree on direct links.
+the Truss answers and the memory answers agree.
 
 ## Constraints and Assumptions
 
 - Git is authoritative; the index holds nothing the files do not.
 - Truss is experimental and supports PostgreSQL 18.6. Its graph interface runs
   in its Python host today; the owner requires a Go module with no user install,
-  and DDx works against a fake until it exists (ADR-030). The owner decided that
+  and DDx answers from memory until it exists (ADR-030). The owner decided that
   links between projects are in the first version.
 
 ## Dependencies
@@ -209,4 +217,4 @@ Editing, stamping, or any write; beads, runs, workers, and node pages; live
 updating; qualified body links and requirement citations across projects;
 external PostgreSQL; remote or multi-user access;
 per-commit history backfill; ranked or semantic search; user-written graph
-queries; MCP; non-markdown artifact pages; section-level citation targets.
+queries; MCP; non-markdown artifact pages; sections as citation targets (later).

@@ -11,7 +11,7 @@ ddx:
 ---
 # ADR-030: Truss as the Document Graph Index, Embedded as a Go Module
 
-**Status:** Proposed, revised 2026-12-12 after review and owner answers.
+**Status:** Proposed, revised 2026-12-12.
 **Date:** 2026-12-12
 
 ## Problem
@@ -39,70 +39,60 @@ Truss today (0.0.58, read 2026-12-12):
 1. **Derived index.** The index holds nothing the files do not. No CLI command
    reads or starts it. Git stays the source of truth. This is the one allowed
    exception to "not a database" (vision).
-2. **Go owns everything but graph storage.** Go parses documents, resolves links
-   across projects, keeps an immutable snapshot, serves a separate read-only
-   loopback listener, and guards access (SD-026). Truss stores edges and
-   answers neighborhood questions.
+2. **Go owns everything but the Truss copy of the graph.** Go parses, resolves
+   links across projects, keeps one immutable snapshot with the graph in memory
+   and one traversal, serves a separate read-only loopback listener, and guards
+   access (SD-026).
 3. **Truss is a Go module inside the `ddx` binary.** No child process, no
-   interpreter, no install step. DDx depends on one Go interface,
-   `docbrowser/graphstore` (SD-026 §Store interface), implemented by a fake and
-   by an adapter over the Truss module. Work starts against the fake.
-4. **A private PostgreSQL arrives inside the binary.** The Truss module carries
-   the tested PostgreSQL 18.6 server tree for the build's OS and architecture.
-   On first use DDx unpacks it, checks its digest, runs `initdb`, and starts the
-   server on a Unix socket in a private `0700` directory: no TCP, no external DSN,
-   no password prompt, nothing for the user to do. It stops with the browser.
-   Without Truss's local runtime, there is no database and the browser runs on
-   the Go reader. Windows has none.
-5. **Truss is optional and visible.** The page header always says whether Truss
-   is ready, starting, unavailable (with the reason), or off. When it is not
-   ready the Go reader shows documents and direct links, including links across
-   projects, with a notice. Closure and requirement citation pages need Truss.
-6. **One complete snapshot per refresh, across every loaded project.** Records
-   carry the set-snapshot id; one final write publishes it; readers use only the
-   id they were told. Old snapshots are deleted through Truss groups.
-7. **Never delete on refusal.** A start refusal (directory leased, an existing
-   `postmaster.pid`, version mismatch, running as root) means "Truss
-   unavailable". DDx keeps the files and never removes a data directory. State
-   lives in `$XDG_STATE_HOME/ddx/doc-index/` and the unpacked server in
-   `$XDG_DATA_HOME/ddx/postgres/`, never in `ddxroot.Path` (which prefers an
-   in-repo `.ddx/`) and never inside a checkout.
+   interpreter, no install step. DDx depends on one interface with two
+   operations: replace a project's snapshot, and read the neighbours of a node
+   (SD-026 §Store Interface). The in-memory fake and the Truss adapter implement
+   it. Persistence, batching, cleanup after interruption, and PostgreSQL
+   ownership are on the Truss side.
+4. **A private PostgreSQL arrives inside the binary.** The server tree for the
+   build's OS and architecture, a Unix socket in a private directory, no TCP, no
+   external DSN, nothing for the user to do. Signing, Linux compatibility, size,
+   and licence notices are proven first (SD-026 slice 0). Windows has none.
+5. **Truss is optional and visible.** The page header says whether Truss is
+   loading, ready, unavailable (with the reason), or off. Every first-version
+   answer, including closure and requirement citations, works from memory.
+6. **ddx publishes one set snapshot; Truss is a copy.** Readers use Truss only
+   when it holds the set they are reading; otherwise memory. So Truss needs no
+   atomicity across projects, and a slow load blocks nothing.
+7. **ddx deletes nothing on failure.** Any Truss error means "unavailable". The
+   one directory ddx gives Truss is under `$XDG_STATE_HOME/ddx/doc-index/`, never
+   in `ddxroot.Path` (which prefers an in-repo `.ddx/`) or a checkout.
 
 ## What DDx needs from the Truss module
 
-These are requirements on Truss, to be agreed with its maintainers; none is
-decided here.
+Requirements on Truss, to be agreed with its maintainers.
 
-1. A public Go API for the graph interface (CONTRACT-016): group writes
-   (`put_object`, `put_edge`, `delete_object`, `delete_edge`), `object` and
-   `edge` reads by key, and `edges.neighborhood`, on `truss-host/0.2`.
-2. Catalog install and accept from Go (today only `installation.inspect`).
-3. A local PostgreSQL package with the lifecycle of Python's `LocalPostgres`
-   (private socket directory, directory lease, refusal on an existing
-   `postmaster.pid`, never deletes), carrying the server binaries.
-4. A build that does not need a Rust toolchain or cgo in a DDx build. DDx
-   releases are cross-compiled with `GOOS`/`GOARCH` from one runner (`release.yml`).
-   The route named in ADR-010's reversal conditions, Weft as WASM under a pure-Go
-   runtime, would satisfy this; prebuilt per-platform static libraries would
-   still need a C toolchain.
-5. An exported API (no internal packages) and a stable version pin.
-
-The adapter is small: DDx supplies catalog data and Truss supplies everything
-else. The interface in SD-026 is the whole surface DDx uses.
+1. A Go package that opens on a directory, replaces one project's nodes and edges,
+   returns a node's incoming or outgoing edges, and closes (CONTRACT-016 on the
+   Go host). Edges may cross projects, and projects are replaced in any order.
+2. Neighbour reads that work on the catalog used. CONTRACT-016 limits them to
+   association edges, and 0.0.58 refused every one in the trial.
+3. Speed: a Stemma-sized project (300 nodes, 1,603 edges) replaced within 10 s
+   (today's load is 35 to 40 s) and a neighbour read within 1 ms.
+4. The PostgreSQL lifecycle: atomic unpacking per digest; one owning process per
+   cluster, a second refused; the server ends when its owner ends, even if
+   killed; a new directory, rebuilt from the next replace, when the PostgreSQL
+   major version or catalog is incompatible (the index is derived, so no
+   `pg_upgrade`); no deletion on refusal.
+5. A build with no Rust toolchain or cgo in a DDx build, for example Weft as WASM
+   under a pure-Go runtime. Release targets are cross-built for Linux and Windows
+   and built on macOS runners for macOS (`release.yml`).
+6. An exported API and a stable version pin.
 
 ## Why We Chose This
 
 ### What Truss adds over an in-memory Go graph
 
-For a few hundred documents, little today. Stemma is 190 documents, 300 nodes,
-and 1,713 edges; an in-memory graph answers every first-version question in
-milliseconds. Text search and stale state are not Truss capabilities and stay in
-Go.
-
-What a store gives and a snapshot does not: edge history with actor and time,
-one key space across projects, queries as data rather than Go code, and a common
-substrate with the rest of the family. The in-memory snapshot remains the source
-for the fallback and the check on Truss's answers.
+For a few hundred documents, nothing the first version needs: memory answers
+every question in milliseconds. Truss is included because the owner requires it.
+What it can add later is edge history with actor and time, queries as data, and a
+common substrate with the rest of the family. Meanwhile the memory answers check
+its answers.
 
 ### Over a pinned Python child
 
@@ -128,35 +118,27 @@ All deferred. Each adds failure modes the first version does not need.
 
 **Cost**
 
-- The `ddx` binary grows by the PostgreSQL server tree. The Python wheel's
-  installed tree measures 37 MB (17 MB `bin`); the compressed embedded size is
-  not measured. Every user pays it, browser or not.
-- First use runs `initdb`: seconds to a minute, shown as "starting".
-- DDx gains Truss, `pgx`, and (by Truss's route) Weft as dependencies. Truss is
-  experimental and tested on Linux and macOS.
-- PostgreSQL 18.6 is the tested server. `initdb` refuses to run as root, which
-  reports "unavailable".
-- Group writers are serialized and a group takes at most 1,000 operations; an
-  edge put is two operations.
-- A refresh rewrites the whole snapshot. Fine at this size; the trial measures it.
+- The `ddx` binary grows by the PostgreSQL server tree (37 MB unpacked in the
+  Python wheel; compressed size measured in slice 0). Every user pays it.
+- DDx gains Truss and its dependencies. Truss is experimental and tested on Linux
+  and macOS.
+- The graph is held twice, in memory and in PostgreSQL, and each refresh rewrites
+  the Truss copy.
 
-**Good:** typed catalog and enforced keys; one key space across projects; the CLI
-and the Go reader are unchanged; no user setup.
+**Good:** one key space across projects; the CLI and the browser's answers do not
+depend on Truss; no user setup.
 
-**Drift signals:** a CLI command that reads the index; graph logic growing in the
-adapter; a second document parser; Truss files inside a repository; a DDx build
-step that needs Rust.
+**Drift signals:** a CLI command that reads the index; a second traversal or
+graph model; persistence or recovery code in `docbrowser`; Truss files inside a
+repository; a DDx build step that needs Rust.
 
 ## Assumptions
 
-- Truss delivers the needs above. Until it does, the browser runs on the fake and
-  the Go reader.
-- A Stemma snapshot loads in 60 s or less and a 200-node closure takes 200 ms or
-  less. If not: plain relationships, a different batch size, or Go only.
+- Truss delivers the needs above. Until it does, the browser answers from memory.
 
 ## Validation
 
-**Result:** not tested. A trial of the data model and queries is running through
-Truss's Python host on another machine (SD-026 §Trial); it does not test the Go
-module, embedding, or PostgreSQL packaging. Switching from the fake to Truss
-needs the trial result and the Truss module.
+**Result:** partly tested. Truss 0.0.58 through its Python host accepted the real
+nodes and edges, including links across projects, refused every neighbour read,
+and loaded Stemma in 35 to 40 s (SD-026 §Trial). The Go module, embedding, and
+packaging are untested.
