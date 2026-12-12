@@ -15,16 +15,15 @@ ddx:
 
 A one-project browser waits on an honest read API (FEAT-002). Node routes,
 queued `artifactRegenerate`, and `comparisonDispatch` are not acceptance
-criteria. The body below is history, except the document pages (library,
-document view, graph), which FEAT-030 makes active as a read-only browser
-under `/projects/:projectId/...`. The editor, WYSIWYG, and document-write
-stories (US-083, US-083a) are withdrawn.
+criteria. The body is history. FEAT-030 reuses this UI's markdown view and graph
+components in its own read-only listener; the editor, WYSIWYG, and
+document-write stories (US-083, US-083a) are withdrawn.
 See `docs/helix/06-iterate/alignment-reviews/AR-2026-12-03-feature-trim.md`.
 **Priority:** P1
 **Owner:** DDx Team
 
 **Covered PRD Subsystem(s)**: One-project browser
-**Covered PRD Requirements**: FR-17 (document pages: FR-19 to FR-23, owned by FEAT-030)
+**Covered PRD Requirements**: FR-17
 **Cross-Subsystem Rationale**: None — single subsystem. Demoted; not P0.
 
 ## Overview

@@ -8,487 +8,366 @@ ddx:
     - FEAT-007
     - FEAT-012
     - ADR-030
-    - ADR-006
 ---
 # Solution Design: Document Browser
 
-**Status:** Proposed (2026-12-12). Awaiting review. Slice 0 (the trial) has not
-run; its results are recorded in §Trial and gate the build.
+**Status:** Proposed, revised 2026-12-12 after review. The Slice 0 trial has not
+run; its results go in §Trial and gate the build.
 
 ## Scope
 
-Feature scope: FEAT-030 (this record is SD-026-document-browser). Design for FEAT-030: a read-only, one-project browser over a rebuildable graph
-index powered by Truss (ADR-030). It covers the graph model, data flow, how Go
-reaches Truss, where the UI lives, exposure and safety, and the ordered build
-slices. The user questions and their real examples are in FEAT-030 and are not
-repeated here. The decision to use Truss, its cost, and the options compared
-are in ADR-030.
+Feature scope: FEAT-030 (this record is SD-026-document-browser). A local,
+read-only browser for one person's checkouts. Questions and real examples are in
+FEAT-030; the Truss decision, its cost, and the rejected options are in ADR-030.
+This design is deliberately small: one Go listener, one Go reader, one pinned
+Truss child process.
 
 ## Requirements Mapping
 
-| Requirement | Where designed |
-|---|---|
-| FR-19 browse, relationships | §Domain Model, §UI, slices 1, 4, 7 |
-| FR-20 stale, change, search | §Questions to queries, slices 5, 6 |
-| FR-21 rebuildable index, CLI unaffected | §Data flow, §Index lifecycle, slices 1, 3 |
-| FR-22 exposure | §Safety, slice 2 |
-| FR-23 broken, duplicate, cross-project | §Graph model, slices 4, 8 |
+| Requirement | Designed in | Slice |
+|---|---|---|
+| FR-19 browse, typed links | §Reader, §Listener | 1 |
+| FR-19 requirement links | §Domain Model | 2 |
+| FR-20 stale, changes, search | §Slice 3 | 3 |
+| FR-21 index is derived and optional | §Snapshots, §Truss process | 1 |
+| FR-22 exposure | §Listener, §Safety | 1 |
+| FR-23 broken, duplicate, unloaded-project links | §Domain Model | 1 |
 
 ## Solution Approaches
 
-1. **Truss through a Python sidecar, with an in-memory fallback (chosen).** Works
-   with the Truss that exists, keeps the CLI database-free, and leaves a seam
-   for a Go-native host.
-2. **In-memory graph only.** The better fit for the corpus size, and the
-   fallback here. Not chosen as the whole answer because the owner chose Truss
-   (ADR-030 states what Truss adds and costs).
-3. **A Go host over cgo, the Rust CLI, or direct SQL.** Rejected in ADR-030 for
-   missing graph operations, build cost, and bypassing Truss's write path.
-
-## Questions to Queries
-
-| Question | Answered by | Source of truth for the answer |
-|---|---|---|
-| Q1 depends on, depended on by | Index neighborhood and bounded closure (sidecar), fallback `docgraph` | Index (fallback: memory) |
-| Q2 stale | Go, with `docgraph`'s rule, from stored hashes of a document and its upstream | Go over index properties |
-| Q3 cites a requirement or section | Index neighborhood on `Cites` | Index (no fallback; reports unavailable) |
-| Q4 changed | Git (`ddx doc history`, `diff`, `changed` code paths) plus index for untouched dependents | Git, then index |
-| Q5 text | Go in-memory text index built at load | Go |
-| Q6 broken, duplicate | Issue nodes; fallback `docgraph` issues | Index (fallback: memory) |
-
-Text search and staleness are deliberately not in Truss: no capability in the
-interfaces read supports full-text, and staleness is a pure function of hashes
-Go already holds.
-
-## Domain Model
-
-One UMF catalog document, `ddx-docs`, in one module. Every node kind is a record
-keyed by a required string field `id`. Every edge kind is a relationship with an
-association record keyed by a required string `id` (ADR-030 D5), directed,
-independent, with 0..* multiplicity at both ends.
-
-### Node kinds
-
-| Kind | Id | Properties |
-|---|---|---|
-| Project | `<project>` | `flow_root`, `indexed_commit`, `indexed_at`, `schema_version`, `dirty` |
-| Document | `<project>:doc:<ddx.id>` | `path`, `title`, `status`, `type`, `content_hash`, `review_self_hash`, `review_deps` (JSON text), `reviewed_at`, `state` (`defined`, `missing`), `parse_state` |
-| Section | `<document id>#<slug>` | `heading`, `level` (2 or 3), `line` |
-| Requirement | `<document id>#<FR-n>` | `label`, `line` |
-| Issue | `<project>:issue:<kind>:<12 hex of sha1(path\|detail)>` | `kind`, `path`, `related_path`, `message` |
-
-`<project>` is the registered project name (the server's project registry), not
-a path. A requirement belongs to the document that defines it, so `FR-61` of
-`stemma.prd` is `stemma:doc:stemma.prd#FR-61`. Eight Stemma requirement ids are
-defined in more than one document; the document prefix keeps them apart. Each
-document has a section `#top` for text before its first h2 or h3 heading. Slugs
-follow GitHub's rule; repeats get `-2`, `-3`. No document body is stored in the
-index.
-
-### Edge kinds
-
-| Kind | From → To | Properties | Edge `id` |
-|---|---|---|---|
-| DependsOn | Document → Document | `origin` (`depends_on`, `inputs`, `links`, `body`), `kind` (a `ddx.links` kind, else empty), `ambiguous`, `cross_project` | `sha1(from\|origin\|kind\|to)` |
-| Contains | Document → Section | none | `sha1(from\|to)` |
-| Defines | Document → Requirement | none | `sha1(from\|to)` |
-| Cites | Section → Requirement | none | `sha1(from\|to)` |
-| InProject | Document → Project | none | `sha1(from\|to)` |
-| Raises | Issue → Document | none | `sha1(from\|to)` |
-
-Edge ids are deterministic, so a reload puts the same keys and unchanged puts
-keep their version.
-
-### Resolution rules
-
-- **Link to a document id.** Resolve within the project by `ddx.id`. If the id
-  is defined: edge to that document. If undefined: edge to a placeholder
-  Document with `state=missing` and an Issue `missing_dep` on the source. A
-  placeholder is replaced when a document defines the id. If another registered
-  project defines it and this project does not: edge to that project's document
-  with `cross_project=true`. If it is defined in several projects: a placeholder
-  and an Issue; nothing is guessed.
-- **Duplicate ids.** The first path in sorted order keeps `<project>:doc:<id>`.
-  Each other file is `<project>:doc:<id>~<8 hex of sha1(path)>`, as
-  `docgraph.SuggestUniqueID` does. An Issue `duplicate_id` names both paths and
-  links to the id are `ambiguous=true`. No file is dropped.
-- **Citation of `FR-n`.** A mention in a section resolves to the requirement
-  defined in the same document; else the single definer among the document's
-  upstream closure; else the single definer in the project; else it is not an
-  edge and counts as an unresolved mention (reported, not guessed). On the
-  Stemma corpus 36 mentions are unresolved this way; on HELIX 7.
-- **What is a definition.** `FR-n` at the start of a heading, list item, bold
-  list item, or table cell. A mention elsewhere is a citation.
-- **Scope.** Indexed files are those with a `ddx:` header under the project's
-  flow roots (`.helix.yml` `flows[].root`, else configured roots). Fixtures,
-  examples, and nested project trees are excluded unless configured: in the
-  HELIX repository 29 ids repeat across such trees.
-- **Revision.** The index reflects the working tree. `indexed_commit` is HEAD
-  when the index last synced; `dirty` is true when files differ from HEAD. Truss
-  journals every property change with an actor and a time; DDx puts the commit id
-  in the asserted origin so a change can be tied to a commit. Per-document
-  history of content comes from git, not the journal.
-
-### Size, measured by mapping the two corpora (no database)
-
-| Project | Documents | Requirements | Sections | Nodes | Edges (all kinds) | DependsOn | Cites |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| HELIX `docs/helix/` | 66 (+6 placeholders) | 59 | 894 | 1,025 | 1,126 | 92 | 81 |
-| Stemma `docs/stemma/` | 190 | 118 | 2,301 | 2,609 | 4,622 | 660 | 1,543 |
-
-A Python prototype of this mapping ran in 0.1 s and 0.3 s. These are the
-numbers an in-memory graph also handles; see ADR-030.
-
-## Data Flow
-
-```
-files in git ──parse (Go, docgraph)──▶ desired subgraph per document
-                                         │ content_hash per document
-                          ┌──────────────┴───────────────┐
-                          ▼                               ▼
-                 in-memory DocIndex              docindex sidecar ──▶ Truss ──▶ private PostgreSQL
-                 (always, oracle + fallback)     (optional, JSON lines)        (Unix socket, data dir under ddxroot)
-```
-
-Git and the files are authoritative. Go parses every document with one parser
-shared with `ddx doc` and keeps the parsed model in memory. The index is a
-persisted mirror of that model.
-
-**Load.** On server start Go sends the sidecar a `sync` with, for each
-document, its node id and `content_hash`. The sidecar compares them with the
-stored Documents and returns the ids to add, replace, and delete. Go sends
-each changed document's full subgraph (the document, its sections, requirements,
-and out-edges) in `apply` batches of at most 1,000 operations. A group is atomic
-and writers are serialized, so readers see whole updates. The first load is a
-full put; later starts send only what differs.
-
-**Update.** A watcher on the flow roots (debounced 300 ms) plus a 2 s check of
-`HEAD` and the index file picks up edits and branch switches. For each changed
-file Go reparses and sends `replace_document`: the sidecar reads the document's
-current owned nodes and out-edges, and one group puts the new set and deletes
-the rest. A deleted document first deletes its owned nodes and out-edges
-(Truss refuses a node delete that still has edges), and each document that linked
-to it is re-mapped so its edge points at a placeholder. A rename is a delete and
-a put under the same id.
-
-**Recover.** Every start runs the full `sync`, so a missed watcher event heals.
-The index is discarded and rebuilt, never repaired, when: Truss or the catalog
-digest differs from the recorded one; the data directory is unreadable or the
-private server will not start; the recorded `indexed_commit` is not an ancestor
-of HEAD; or any group fails with an error that is not `busy`. A sidecar that
-exits is restarted up to three times with backoff, then the server serves the
-in-memory fallback and reports "index unavailable".
-
-**Honesty of answers.** Every index response carries `indexedCommit`,
-`indexedAt`, and `lagging` (a change was seen and not yet applied). The UI shows
-a banner when `lagging` or `dirty` is true.
-
-**Index lifecycle commands.** None. The index directory lives under the DDx
-per-project data root. Deleting it is the reset; `ddx doctor` reports its
-presence, the sidecar environment, and the Truss and PostgreSQL versions.
+1. **Go reader plus a pinned Truss child (chosen).** Go parses, serves, and
+   guards. Truss answers graph questions. When Truss is absent or down the Go
+   reader still lists and renders documents and shows direct links from the
+   parsed headers, with a notice.
+2. **Go only.** Fits the corpus size best and is what the fallback already is.
+   Not the whole answer because the owner chose Truss.
+3. **Python HTTP server, Go FFI, direct SQL, extending `ddx server`.** Rejected in
+   ADR-030.
 
 ## System Decomposition
 
-Components: the Go parser and mapper (`internal/docgraph`, `internal/docindex`),
-the `DocIndex` interface with two backends, the docindex sidecar
-(`tools/docindex-sidecar`), the private PostgreSQL, the server resolvers and
-routes (`internal/server`), and the SvelteKit pages. How Go reaches Truss:
-
-Options and the reasons for the choice are in ADR-030 (sidecar chosen; cgo Go
-host, Rust CLI, and direct SQL rejected). The design points:
-
-**Go interface** (`cli/internal/docindex`):
-
-```go
-type DocIndex interface {
-    Status(ctx) (Status, error)                       // backend, indexedCommit, lagging
-    Neighbors(ctx, id string, dir Direction, kinds []EdgeKind) ([]Edge, error)
-    Closure(ctx, id string, dir Direction, kinds []EdgeKind, maxDepth int) ([]string, error)
-    Cites(ctx, requirementOrSectionID string) ([]Edge, error)
-    Issues(ctx) ([]Issue, error)
-    // Stale, History, Diff, Search and Changed are served by Go over these.
-}
+```
+browser ──HTTP──▶ docbrowser listener (Go, 127.0.0.1, allowlisted mux)
+                      │ reads
+                      ├─ Snapshot (immutable: documents, links, requirements, issues, bodies, search text)
+                      └─ truss child (Python, pinned, stdio JSON) ──▶ private PostgreSQL (Unix socket)
 ```
 
-Two implementations: `memory` (wraps `internal/docgraph`; answers Neighbors,
-Closure, Issues; reports Cites as unavailable) and `sidecar`. The CLI does not
-import this package.
+- `cli/internal/docbrowser`: the listener, the project list, the scanner, the
+  `Snapshot` type, and the Truss client. New package. It does not touch
+  `internal/server`, GraphQL, or the existing routes.
+- `cli/cmd/doc_browse.go`: `ddx doc browse [--project name=path ...]`.
+- `cli/internal/docbrowser/truss/`: the embedded Python program and its protocol.
+- Frontend: a new route group served by the new listener. The markdown view and
+  `D3Graph` components are reused; the data loading is new JSON calls, not GraphQL.
+  The document editor, `documentWrite`, and the integrity repair actions are not
+  used.
 
-**Sidecar protocol.** One JSON object per line on stdin and stdout, UTF-8, one
-request in flight per writer, lines limited to 4 MiB, stderr is log only.
+## Reader
 
-```json
-{"id":7,"op":"neighbors","args":{"node":"stemma:doc:stemma.prd","dir":"in","kinds":["DependsOn"],"limit":1000}}
-{"id":7,"ok":true,"value":{"edges":[{"id":"…","from":"…","to":"…","props":{"origin":"depends_on"}}],"next":null,"indexedCommit":"871a4ad"}}
-{"id":8,"ok":false,"error":{"code":"busy","message":"…","retry":true}}
-```
+The scanner reuses `docgraph.ParseDocument` per file, not `BuildGraph`, because
+`BuildGraph` drops the second file of a duplicate id, drops unresolved
+wikilinks, merges `inputs` and body links into `depends_on`, and treats a missing
+review hash as stale. The scanner keeps what it needs:
 
-Operations: `hello` (protocol, truss, PostgreSQL versions), `install` (idempotent
-install and catalog acceptance), `sync`, `apply`, `replace_document`,
-`neighbors`, `closure` (breadth-first over neighborhood reads, bounded by depth
-and 5,000 nodes), `cites`, `issues`, `reset`, `shutdown`. Errors carry Truss's
-refusal codes (`busy`, `version_conflict`, `has_edges`, `request_conflict`,
-`history_unavailable`) so the Go side decides retry or rebuild. A request that
-exceeds 10 s is cancelled and counted as a failure.
+- every file with a `ddx:` header, including duplicates;
+- each link with its origin (`depends_on`, `inputs`, `links` with kind, `body`);
+- links that do not resolve, as issues;
+- review stamps as three states: **stamped and matching**, **stamped and
+  behind**, **unstamped**. `ddx doc stale` reports every unstamped document with
+  dependencies as stale ("missing review hash"; 185 of Stemma's 190 documents).
+  The browser shows those as "unstamped", not as fresh and not as stale.
 
-**Who runs PostgreSQL.** The sidecar, through `truss.LocalPostgres`: a private
-PostgreSQL 18 on a Unix socket, data directory `0700` under the DDx data root,
-no TCP listener, stopped when the sidecar exits. With `--doc-index-dsn` the
-operator supplies PostgreSQL 18.6 or later and DDx only installs and uses the
-Truss schema in the named database. The server never auto-installs Python,
-`uv`, or packages: when the sidecar environment is missing it logs the one
-command to create it and runs in memory.
+`typed links` (`ddx.links` with kinds) are added to `docgraph.ParseDocument`
+once, so the CLI and the browser read the same fields (FEAT-007).
 
-**Truss setup cost.** Installing Truss and a consumer takes several steps in
-Python: install the schema as an administrator, create reader, writer, and
-person roles, register the catalog, grant module access, then open a transaction
-per operation through an adopted host. The sidecar owns all of it; the Go side
-sees only the protocol. The trial records how long first-time setup takes.
+## Snapshots
 
-## UI
+A refresh scans once and produces one immutable `Snapshot`: id, project, commit,
+dirty flag, documents (with bodies and search text), links, requirements,
+citations, issues. Every response is rendered from one snapshot and says its id.
+A refresh is manual (a button and `POST /refresh`); there is no watcher.
 
-The UI is the existing SvelteKit app in `cli/internal/server/frontend`. Read-only
-first; no new framework.
+The Truss index is published the same way, one complete snapshot at a time:
 
-| Existing | Verdict | Change |
+1. Go sends the snapshot's nodes and edges to Truss in groups, with ids prefixed
+   by the snapshot id (`<snap>:<project>:doc:<ddx.id>`). The sidecar budgets
+   operations after expansion: a put of an edge is two group operations, and a
+   group takes at most 1,000.
+2. One last group writes the project's `Snapshot` record naming the new id. That
+   single write is the publish. Readers ask Truss for the id Go holds; a
+   mismatch is "Truss not ready", never mixed data.
+3. Older snapshot ids are deleted by the sidecar through groups (edges before
+   nodes), keeping the last one. An interrupted load leaves unreferenced records
+   that the next refresh deletes.
+
+The Go snapshot and the Truss snapshot are built from the same scan, so they
+cannot disagree about content. If Truss fails, the Go snapshot still serves.
+
+## Domain Model
+
+One UMF catalog, `ddx-docs`. Records keyed by a string `id`: **Document**,
+**Requirement**, **Snapshot**. Edges are association relationships so they have
+keys; each edge record's key is a hash of snapshot, endpoints, origin, and kind.
+Whether association edges or plain relationships serve closure better is a trial
+question (Truss queries refuse association edges today).
+
+| Kind | Id | Properties |
 |---|---|---|
-| `documents/+page.svelte` (library list, 58 lines) | Reuse | Add status, issue count; move under `/projects/:projectId/documents` (slice 7) |
-| `documents/[...path]/+page.svelte` (document view, 742 lines; renders with `marked` and `DOMPurify`) | Reuse the render and metadata view | Delete the editor, WYSIWYG, and `documentWrite` path (US-083, US-083a withdrawn); replace the sanitizer call with one tested `sanitizeDocument()`; add panels: depends on, depended on by, sections, requirements, cited by, history and diff, issues |
-| `graph/+page.svelte` with `D3Graph` and `IntegrityPanel` (184 lines) | Reuse | Bound to a neighborhood of the selected document with kind filters; the integrity panel's repair actions write files and are removed |
-| Command palette `PaletteDocumentResult` | Reuse | Backed by the `search` resolver (slice 6) |
-| Routes under `nodes/[nodeId]/projects/[projectId]/` | Do not extend | The node grammar was cut by AR-2026-12-03. New routes are `/projects/:projectId/...` |
-| Beads, runs, workers, federation, personas pages | Out | Unchanged and not linked from the browser |
+| Document | `<snap>:<project>:doc:<ddx.id>` | `ddx_id`, `path`, `state` (`defined`, `missing`) |
+| Requirement | `<document id>#<FR-n>` | `label` |
+| Snapshot | `<project>` | `snapshot_id`, `commit`, `indexed_at` |
 
-GraphQL: implement `docDeps`, `docDependents`, `docHistory`, `docDiff`, `doc`,
-and `search` over `DocIndex` and git, and add `docCites` and `docIssues`. These
-resolvers panic today and another agent is removing the dead ones on its own
-branch; this design adds resolvers after that branch lands (slice 1 depends on
-it) and does not edit `resolver.go` before. No doc-browser mutation exists; the
-schema subset served in browser mode has none of `documentWrite`, graph repair,
-or `artifactRegenerate`.
+| Edge | From → To | Properties |
+|---|---|---|
+| DependsOn | Document → Document | `origin`, `kind`, `ambiguous` |
+| Defines | Document → Requirement | none |
+| Cites | Document → Requirement | `lines` (up to three short excerpts) |
+
+Cut from the first design: Section nodes, Issue nodes, Project nodes, and
+InProject, Contains, and Raises edges. Headings and issues are served by Go from
+the snapshot.
+
+Rules:
+
+- **Document ids.** Unique within a project by `ddx.id`. For a duplicate, the
+  first path in sorted order keeps the id and the others get `~<8 hex of
+  sha1(path)>`; each duplicate is listed as an issue with both paths. Links to a
+  duplicated id are `ambiguous`.
+- **Missing target.** A link to an id no document defines points at a placeholder
+  Document with `state=missing` and is an issue. The page says the target may be
+  in another project, which is not loaded.
+- **Other projects.** Links between HELIX and Stemma are not resolved in the
+  first version. The id is looked up in this project only; there is no join
+  between stores. Cross-project resolution is a later design (§Later).
+- **Requirement definitions.** `FR-n` at the start of a heading or list item
+  (bold allowed). A table row, such as an acceptance table, is a reference. The
+  definition is `<document>#FR-n`, so a requirement id defined in two documents
+  stays two requirements (Stemma has eight).
+- **Citations.** A reference resolves to the requirement defined in the same
+  document; else the single definer among the document's upstream; else the
+  single definer in the project; else it is an unresolved reference, listed and
+  not linked. A citation points at a requirement only; a section is never a
+  target.
+- **Revision.** A snapshot is the working tree at scan time. Committed history is
+  read from Git on demand (slice 3).
+
+Measured by mapping the corpora with a throwaway script (no database), pinned
+at HELIX v0.28.0 (`eb3ba50`, `docs/helix/`) and Stemma 0.0.29 (`871a4ad`,
+`docs/stemma/`):
+
+| Project | Documents | Requirements | DependsOn | Defines | Cites | Nodes | Edges | Unresolved references |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| HELIX | 66 (+6 placeholders) | 45 | 92 | 45 | 10 | 117 | 192 | 32 |
+| Stemma | 190 | 110 | 660 | 110 | 833 | 300 | 1,713 | 0 |
+
+A full Stemma snapshot is about 3,400 expanded group operations, four groups.
+
+## Truss Process
+
+- **Install.** One time, by the user: DDx prints the exact pinned commands
+  (§Trial step 1) and does not download or run them. The environment lives under
+  `$XDG_DATA_HOME/ddx/doc-index/` and Python is never started from a checkout.
+- **Start.** `ddx doc browse` starts one child: the pinned interpreter running
+  the embedded program, which DDx writes to the external state directory first.
+  The child's environment is scrubbed of `PG*`, `PYTHON*`, and `UV_*`. Messages
+  are one JSON object per line on stdin and stdout, at most 4 MiB. Cold start
+  (PostgreSQL initialization, install, catalog accept) has its own limit of 120 s
+  and is reported as "starting"; a single request has 10 s.
+- **Storage.** `$XDG_STATE_HOME/ddx/doc-index/<sha256 of the canonical worktree
+  path>/`, mode `0700`, never `ddxroot.Path` (it prefers an in-repo `.ddx/`) and
+  never inside any checkout. `ddx doc browse` refuses to start the child if the
+  resolved path is inside a project root.
+- **Failures.** Truss's local runtime refuses to start when another process holds
+  the directory or a `postmaster.pid` exists. DDx treats every refusal and every
+  start failure as "Truss unavailable" with the reason, keeps the files, and
+  serves from Go. DDx never deletes a data directory; the user removes it, and
+  `ddx doc browse --status` prints its path.
+- **Status.** The page header always shows one of: `Truss 0.0.58 ready (snapshot
+  S)`, `Truss starting`, `Truss not installed (commands)`, `Truss unavailable:
+  <reason>`, `Truss not used (--no-truss)`.
+- **Windows** runs without Truss.
+
+Protocol operations: `hello`, `load` (batches of a snapshot, then publish),
+`neighbors`, `closure` (bounded breadth-first reads, 5,000 nodes), `cites`,
+`gc`, `shutdown`. Responses carry the snapshot id.
+
+## Listener
+
+A separate `http.Server` with its own mux and an allowlist of routes. It shares
+no mux with `ddx server`, so the existing REST write routes
+(`PUT /api/documents/...`, `PUT /api/docs/{id}`), dispatch routes
+(`/api/exec/run`, `/api/agent/...`), GraphQL, MCP, and the CSRF endpoint are
+unreachable by construction.
+
+Routes: `GET /` and static assets, `POST /session`, `GET /api/projects`,
+`POST /api/projects/{name}/open`, `POST /api/projects/{name}/refresh`,
+`GET /api/projects/{name}/{documents, documents/{id}, links, requirements/{id},
+assets/{path}}` and, in later slices, `stale`, `changes`, `search`.
+
+The project list is `--project name=path` flags or a user config file; the UI
+cannot open an arbitrary path.
 
 ## Safety
 
-A local server showing private repositories. The existing server already treats
-any loopback process or Tailscale peer as a full operator (ADR-006), binds
-`127.0.0.1` by default, has no `Host` or `Origin` check, and starts the tsnet
-listener by default (`cmd/server.go`, `tc := &config.TsnetConfig{Enabled: true}`).
-
 | Threat | Control |
 |---|---|
-| Network reach | Browser endpoints bind loopback. tsnet and any non-loopback `--addr` need an explicit flag, and the server prints that the project's documents are then readable by every peer. Default for browser mode: tsnet off (open choice 3) |
-| A web page in the user's browser reading documents through the listener (DNS rebinding, cross-site requests) | Refuse requests whose `Host` is not the bound address or `localhost`; refuse non-GET GraphQL without a same-origin `Origin`; send no CORS headers |
-| Another local user on a shared machine | Per-start random token printed in the URL, exchanged for an `HttpOnly`, `SameSite=Strict` cookie; documents are not served without it (open choice 4, recommended) |
-| Hostile markdown or HTML in a document | One `sanitizeDocument()`: DOMPurify with scripts, event handlers, `style`, `form`, `input`, `iframe`, `object`, `embed`, `link`, `meta`, `base`, and SVG forbidden; links limited to project-relative paths, `#`, and `http(s)` with `rel="noopener noreferrer"`; `javascript:` and `data:` links removed. Frontmatter is rendered as escaped text. A response CSP: `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, with `nosniff` and `Referrer-Policy: no-referrer` |
-| Remote resources loaded by a document (tracking, exfiltration of the fact of viewing) | Images are rewritten to a project-asset URL or replaced by their alt text; remote images are never fetched |
-| Path escape through links or the asset route | The asset route serves only files inside the project root after `EvalSymlinks`, denies `.git/` and `.ddx/`, allows an image extension list, serves SVG as an attachment, and caps size |
-| Huge or malformed input | Documents over 2 MiB are not rendered (largest measured: 257 KB). Parse errors become an Issue |
-| Execution definitions in documents (`ddx.execution`) | The browser displays them as text and never runs them |
-| Supply chain of the sidecar | Pinned and hashed environment; never auto-installed at server start |
-| Index contents | Metadata and paths only, no bodies, in a `0700` directory on a Unix socket |
+| Network reach | Bind `127.0.0.1` only; no flag accepts another address; no tsnet code path; the port is chosen at start and printed |
+| Another site reading documents through the listener | Exact `Host` match including the port; `POST` needs `Origin` equal to the listener; no CORS headers; GET answers carry `Cache-Control: no-store` |
+| Another local user | One-use token printed in the URL fragment (`#t=…`, not sent to any server or log); the page `POST`s it once to `/session` for an `HttpOnly`, `SameSite=Strict` cookie; every read and asset needs the cookie |
+| Hostile markdown or HTML | `sanitizeDocument()` (DOMPurify; scripts, handlers, `style`, `form`, `input`, `iframe`, `object`, `embed`, `link`, `meta`, `base`, SVG removed; links limited to project paths, `#`, `http(s)` with `noopener noreferrer`) plus a CSP `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `nosniff`, `no-referrer`. Frontmatter is escaped text. Remote images are not fetched |
+| Reading outside the project | At open time resolve the project root and every configured root with `EvalSymlinks`; the scanner does not follow symlinked directories; a file whose resolved path leaves the root is skipped and listed as an issue; assets are served only from paths the snapshot recorded, never from a request path; `.git/` and `.ddx/` are denied; no library fallback (`resolver_documents.go` is not used) |
+| Git argument injection (later slices) | A revision is resolved with `git rev-parse --verify --end-of-options <input>^{commit}` to a 40-hex id before any diff or tree read; the existing `ddx doc diff` pass-through is not used |
+| Oversize or malformed files | Over 2 MiB: listed, not rendered; parse errors become issues |
+| Executable documents | `ddx.execution` is shown as text and never run |
 
-Residual: a local process of the same user is an operator and can read the
-documents anyway; the token is for other users and other origins.
+Residual: a process of the same user can read the files anyway.
 
-## Traceability
+## Slices
 
-FR-19 to FR-23 map to slices as in Requirements Mapping. Each slice's
-acceptance criteria name the TP-022 tests that verify them. FEAT-030's six
-questions map to queries in Questions to Queries. The decision record is
-ADR-030.
-
-## Index Lifecycle and Failure Behavior
-
-| Failure | Behavior |
-|---|---|
-| Python or the sidecar environment absent | In-memory fallback; `docCites` reports unavailable; one log line |
-| PostgreSQL will not start | Same, plus the reason in `ddx doctor` |
-| Sidecar crash | Restart with backoff (3 tries), then fallback |
-| Group refused `busy` | Retry with backoff; the sidecar is the only writer |
-| Any other group error | Discard the data directory, rebuild once; a second failure falls back |
-| Disk full or unwritable | Fallback |
-| History rewritten | Rebuild |
-| Windows | Fallback only |
-
-## Out of Scope for the First Version
-
-Editing and stamping; beads, runs, and workers pages; remote or multi-user
-hosting and real authentication beyond the token; per-commit backfill of graph
-history and the "when did this link appear" view; cross-project resolution (the
-rules are designed, the build is slice 8); user-written graph queries and Weft
-queries from the UI; ranked or semantic search; non-markdown artifact pages;
-Windows index; the Go-native Truss host; MCP; a managed PostgreSQL.
-
-## Build Slices
-
-Ordered. A slice is complete when its acceptance criteria pass and the tests it
-names (TP-022) are green. Tracker items are not filed until this design is
-reviewed. Every slice ends with `cd cli && go test ./internal/docindex/...
-./internal/server/...` green (plus `bun run test` when the frontend changes) and
-`lefthook run pre-commit` passing.
+Ordered. Each ends with the TP-022 tests it names green. No tracker items yet.
 
 ### Slice 0: Trial gate
 
-Run the throwaway trial (§Trial) on a machine with the needed tools and record
-the numbers here. No product code.
-1. Load time and query times for both corpora are recorded in §Trial results.
-2. The truss-gap list is recorded and each gap is marked blocking or not.
-3. Proceed only if: first load of Stemma is at most 60 s, a 200-node closure
-   at most 200 ms, and no gap blocks D5. A miss goes to the owner with a
-   recommendation (switch edges to plain relationships, change batch size, or
-   build the memory backend only).
+Run §Trial and record results here. Proceed only if a Stemma snapshot loads in
+60 s or less, a 200-node closure takes 200 ms or less, and no gap in the list
+blocks the model; otherwise bring the numbers to the owner with a recommendation
+(plain relationships, or Go only).
 
-### Slice 1: Thin end-to-end — dependents of a document, through Truss
+### Slice 1: Safe listener, projects, typed links, refresh, Truss status
 
-Depends on the dead-resolver cleanup landing and on Truss exporting a graph API
-(or a pinned internal import, open choice 2).
-1. `cli/internal/docindex` defines `DocIndex`, with the memory implementation
-   over `docgraph` for `Neighbors`, `Closure`, `Issues`.
-2. `tools/docindex-sidecar` implements `hello`, `install`, `sync`, `apply`,
-   `neighbors`, `closure`, `shutdown` for Project, Document, `DependsOn`, and
-   `InProject` only, on the private PostgreSQL.
-3. `ddx server --doc-index=auto|off` and `--doc-index-dsn` exist; `auto` uses
-   the sidecar when its environment is present, else memory.
-4. `docDeps` and `docDependents` return their answers from `DocIndex`.
-5. The document page shows "Depends on" and "Depended on by" lists with edge
-   kinds. The page still renders; nothing else changes.
-6. With the sidecar, the fixture project's dependents equal the memory
-   implementation's (TP-022 T-CONF, both backends).
-7. `ddx doc graph` and `ddx doc deps` output is identical with no Python on
-   PATH and no index directory (T-CLI).
-8. T-UI-1 passes against a real server.
+1. `ddx doc browse` starts the listener on loopback with the allowlisted mux; the
+   legacy write and dispatch routes return 404 (T-SEC-ROUTES).
+2. Host, Origin, token, cookie, and confinement behave as in §Safety (T-SEC-EDGE,
+   T-SEC-FS).
+3. The project list shows the configured projects; open scans one into a snapshot.
+4. A document page renders through `sanitizeDocument()` under the CSP and shows
+   its dependencies and dependents with origin and kind, from the Go snapshot,
+   with unresolved and duplicate issues (T-SCAN, T-UI-1).
+5. `ddx.links` kinds are read by `docgraph.ParseDocument`; `ddx doc deps` output
+   includes them (T-SCAN).
+6. Refresh rebuilds the snapshot; two requests during a refresh each see one whole
+   snapshot (T-SNAP).
+7. The Truss child starts, loads the snapshot, publishes it, and serves
+   neighbors; the header shows its status in each state; with Truss absent the
+   page still works and says so (T-TRUSS-PROTO, T-TRUSS-REAL).
+8. `ddx doc graph`, `deps`, `dependents`, `stale` are byte-identical with and
+   without a Truss environment (T-CLI).
+9. One Linux job runs the real-Truss test (T-TRUSS-REAL). The owner approves the
+   job before it is added.
 
-### Slice 2: Exposure safety
+### Slice 2: Requirement links
 
-Lands before any release note mentions the browser.
-1. Browser mode binds loopback and does not start tsnet without a flag (T-SEC-1).
-2. Host and Origin checks refuse the cases in T-SEC-2.
-3. Responses carry the CSP and headers above (T-SEC-3).
-4. `sanitizeDocument()` passes the payload table (T-SAN); the editor,
-   `documentWrite`, and graph-repair mutations are absent from the browser
-   schema subset (T-HTTP).
-5. The asset route refuses traversal, symlink escape, dotted directories, and
-   oversize files (T-SEC-5).
-6. One hostile-document page renders inert end to end (T-UI-2); no edit control
-   exists (T-UI-3).
-7. If open choice 4 is accepted: the token flow works and a request without it
-   gets 401 (T-SEC-6).
+1. Requirements are defined only from headings and list items; a table row is a
+   reference (T-SCAN).
+2. A requirement page shows its definition and the documents that cite it, from
+   Truss; Stemma `FR-61` lists its 21 citing documents (T-TRUSS-REAL, T-UI-1).
+3. An unresolved reference is listed, not linked.
 
-### Slice 3: Index lifecycle
+### Slice 3: Stale, changes, search
 
-1. Start performs `sync`: an unchanged project sends no document subgraphs.
-2. Editing a document is visible in answers within 2 s; `lagging` is true until
-   then (T-LIFE-1).
-3. Deleting the data directory and starting rebuilds an index equal to the
-   previous one (T-LIFE-2).
-4. Each rebuild trigger in §Data Flow rebuilds; killing the sidecar falls back,
-   then recovers (T-LIFE-3, T-PROTO).
-5. Responses carry `indexedCommit`, `indexedAt`, `lagging`; the UI banner shows
-   for `lagging` and `dirty`.
+1. Stale shows the three states; the "unstamped" count is displayed.
+2. Changes since a revision parses that revision's Git tree on demand, so
+   deleted and moved documents are included; the revision is resolved to a commit
+   id first; the list shows changed documents and their untouched dependents.
+3. Search is a case-insensitive substring over the snapshot's text, with the
+   heading found by Go.
+4. Document history and diff use resolved commit ids.
 
-### Slice 4: Typed links, requirements, sections, issues
+### Later
 
-1. The shared parser reads `ddx.links` with kinds (T-PARSE); `ddx doc deps`
-   output includes them, documented in FEAT-007.
-2. The mapper emits Section, Requirement, `Contains`, `Defines`, `Cites`, Issue,
-   `Raises` with the resolution rules above (T-MODEL).
-3. `docCites` and `docIssues` exist; a requirement page and an issue list render.
-4. The Stemma fixture's `FR-61` citing set and the HELIX dangling-link set
-   match the independent scan (T-CONF).
-
-### Slice 5: Freshness and change
-
-1. Stale uses the `docgraph` rule over stored hashes and reports "no review
-   stamps" when none exist (T-CONF).
-2. `docHistory` and `docDiff` return git results equal to `ddx doc history` and
-   `diff` (T-HTTP).
-3. A changed-since view lists changed documents and untouched dependents
-   (T-CONF).
-
-### Slice 6: Text search
-
-1. `search` returns documents and sections containing a query, with snippets,
-   case-insensitive, in stable order, from a Go in-memory text index (T-CONF).
-2. The command palette uses it.
-
-### Slice 7: Project-scoped routes and graph view
-
-1. Document and graph pages are served under `/projects/:projectId/...` and the
-   node grammar is not reachable for them.
-2. The graph view shows a bounded neighborhood with node and edge kind filters;
-   above the size limit it asks for a document first.
-3. Budgets in FEAT-030 are met on a generated 500-document corpus (T-PERF).
-
-Slices 0 to 7 are the first version. Slice 8 follows.
-
-### Slice 8: Beyond the first version
-
-Multi-project registration and cross-project resolution (FR-23 third clause);
-"when did this link appear" from the journal and a backfill from `git log`; the
-Go-native host if Truss ships graph operations for it.
+Live updating; cross-project links (needs a join between two stores or one store
+for both, and registration of both projects); external PostgreSQL; incremental
+per-file updates; edge history from the Truss journal; the Go-native host.
 
 ## Trial
 
-A throwaway load of the HELIX and Stemma documents into a disposable
-PostgreSQL through Truss, then the six questions. The trial code is not
-committed.
+A throwaway load of the HELIX and Stemma documents into a disposable PostgreSQL
+through Truss, then the questions. The trial code is not committed.
 
-**Status:** not run. The build machine was reassigned before the database step,
-so the model-to-JSON extraction is done and the database steps are handed over
-with exact commands. Nothing below is a measurement of Truss yet.
+**Status:** not run (no database on the build computer). Inputs are ready.
 
-**Done:** the corpora were mapped to the §Domain Model in Python with no database
-(counts in §Domain Model). Mapping and parsing took 0.1 s (HELIX) and 0.3 s
-(Stemma), which is the in-memory baseline a database load must be compared with.
-Expected answers for the questions are in the extracted JSON for checking:
-`stemma:doc:stemma.prd` has 79 direct and 183 transitive dependents; FR-61 of
-`stemma.prd` is cited from 33 sections of 21 documents; `helix:doc:helix.prd`
-has 33 direct and 42 transitive dependents in this model (32 and 41 from
-`depends_on` and `ddx.links` alone, the rest from a body link); the upstream
-closure of Stemma `SD-009` is 45 documents; HELIX has 8 missing-dependency
-issues.
+**Inputs** (copy the directory `/home/erik/orca-handoff/ddx-doc-browser-trial/`
+to the trial computer): `extract.py`, `gen_catalog.py`, `loader.py` (an untested
+draft written without a database; record every fix as a gap), `ddx-docs.umf.json`,
+`ddx-docs-plain.umf.json`, and the extracted `helix.json` and `stemma.json`.
+Corpora: HELIX tag v0.28.0 (`eb3ba50909be9a019eaaa4e85c14ceb4981a28e9`) and
+Stemma `871a4addd1a2c3ac3f3d338d900c2b47d6713d37`. Pins: `umf-truss==0.0.58`
+(brings `umf-weft==0.4.59`, `psycopg==3.3.7`, `pgserver-pg18==18.6.1`), Python
+3.11 or newer, PostgreSQL 18.6.
 
-**To run** (needs: Python 3.11+, `uv`, network access to PyPI and GitHub release
-assets, about 1 GB disk, 2 cores, no root, no containers; roughly 15 minutes
-plus download):
+**Needs:** Linux or macOS, `uv`, `git`, network to PyPI and GitHub, 1 GB disk,
+2 cores, no root, no containers; about 15 minutes.
 
-1. `uv venv trial-venv && uv pip install --python trial-venv/bin/python "umf-truss[local,native,query]" --find-links https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2`
-2. Start the disposable server: `trial-venv/bin/truss-local-postgres --data-dir ./trial-pg --install` (prints the connection URI; keep it running).
-3. Register a UMF catalog for §Domain Model (association variant), then load the nodes and edges from the extracted JSON in groups of at most 1,000 operations through `truss.graph.GraphInterface`. Time: install, catalog accept, load per corpus.
-4. Repeat with plain relationships (no association record) loaded through group `CreateEdge`, to compare Weft relationship queries with neighborhood reads.
-5. Run and time, five runs each, warm and cold: dependents and dependencies of `stemma:doc:stemma.prd` (direct and closure), closure of `SD-009` upstream (45 expected), citations of FR-61, the HELIX issue list, and one document replace (`replace_document`) after a one-line edit. Run `history.revisions` on one edge after the replace. Probe for any full-text operator.
-6. Record load time, query times, row counts against the expected answers, and the gap list.
-7. Clean up only what the trial created: stop the server (Ctrl-C), `rm -rf trial-pg trial-venv`.
+**Commands**
+
+```bash
+cd ~/ddx-doc-browser-trial                       # the copied inputs
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python 'umf-truss[local,native,query]==0.0.58' \
+  --find-links https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2
+.venv/bin/python -c 'import truss, sys; print(sys.version)'        # record versions
+# Optional: regenerate the inputs (they are pinned below)
+git clone https://github.com/DocumentDrivenDX/helix helix-src && git -C helix-src checkout eb3ba50909be9a019eaaa4e85c14ceb4981a28e9
+git clone https://github.com/DocumentDrivenDX/stemma stemma-src && git -C stemma-src checkout 871a4addd1a2c3ac3f3d338d900c2b47d6713d37
+python3 -I extract.py helix-src docs/helix/ helix helix.json
+python3 -I extract.py stemma-src docs/stemma/ stemma stemma.json
+python3 -I gen_catalog.py > ddx-docs.umf.json
+# Run: starts a private PostgreSQL under ./work, installs Truss, loads, queries, prints timings
+/usr/bin/time -v .venv/bin/python loader.py ./work ddx-docs.umf.json stemma.json helix.json 2>&1 | tee trial-output.txt
+```
+
+The loader times: install, catalog accept, load per corpus (groups of at most
+1,000 expanded operations, then the publish write), and five runs each of the
+closure reads below. Cold start (first `LocalPostgres` start) is the difference
+between wall time and the sum of the printed parts; record it separately.
+
+Expected answers (from `extract.py`): Stemma 300 nodes, 1,713 edges;
+`stemma.prd` has 79 direct and 183 transitive dependents; `SD-009` has an
+upstream closure of 45; `FR-61` is cited by 21 documents; HELIX has 117 nodes,
+192 edges, 8 missing dependencies, and `helix.prd` has 33 direct and 42
+transitive dependents.
+
+By hand, after the loader (use the same venv): list `FR-61` citations
+(`list_incident_edges(direction='in', edge_type=CIT)` on its Requirement);
+replace one document (put its edges again with one changed value) and time it;
+read `entity_revisions` for one edge; try the plain catalog
+(`gen_catalog.py --plain`) and a Weft relationship query as in
+`packages/python/examples/quickstart.py` to compare with the closure reads;
+probe for any full-text operator. Kill the loader mid-load once and confirm the
+`Snapshot` record still names no incomplete snapshot.
+
+**Clean up** only what the trial created: stop any leftover server with the
+`pg_ctl` inside the venv's `pgserver` package (`.venv/lib/python3.12/site-packages/pgserver/pginstall/bin/pg_ctl -D ./work/postgres stop`), then
+`rm -rf work .venv helix-src stemma-src`.
 
 ### Trial results
 
-Pending. Fill in: environment (CPU, disk, PostgreSQL, Truss versions); load
-time per corpus and variant; query times; gap list with blocking marks.
+Pending. Record: machine, versions printed above, cold start, install, accept,
+load time per corpus, closure times and read counts against the expected sizes,
+the gap list (each marked blocking or not for §Domain Model), and anything the
+loader draft needed fixed.
 
 ## Risks
 
 | Risk | Mitigation |
 |---|---|
-| Truss graph API stays unexported and shifts | Pin the version; the sidecar is the only importer; request a stable export (open choice 2) |
-| Association edges cannot be queried, so closure is many reads | Trial step 4 compares; plain relationships are a sidecar and catalog change only |
-| Heuristic requirement citation resolves wrongly | Unresolved is reported, never guessed; the unresolved count is shown on the project page |
-| The in-memory fallback and the index diverge | One conformance test over both (T-CONF) |
-| Python and PostgreSQL friction deters use | Optional; the fallback answers most questions; no new dependency for the CLI |
-| Server surface grows back into the cut features | The browser schema subset has no mutations and no beads or runs pages |
+| Truss graph API is internal (`truss.graph` is not exported) and shifts | Pin 0.0.58; the embedded program is the only importer; ask Truss to export it |
+| Closure by repeated reads is slow | Trial; plain relationships are a catalog change in the embedded program only |
+| Full rewrite per refresh is slow | Trial measures it; refresh is manual; incremental updates are Later |
+| Python and PostgreSQL friction | One-time install, optional, Go reader always works |
+
+## Traceability
+
+FR-19 to FR-23 map to slices in Requirements Mapping. Tests are in TP-022. The
+decision record is ADR-030.
 
 ## Open Choices for the Owner
 
-1. **Accept Python, `uv` and PostgreSQL 18 as an optional dependency for the
-   index, on Linux and macOS only?** Recommendation: yes, optional, because the
-   in-memory fallback answers most questions without it. Proceed only if the
-   trial passes.
-2. **Ask Truss to export a stable Python graph API (and publish the pgserver
-   wheel on PyPI).** Recommendation: file the request now; until it ships, pin
-   an exact `umf-truss` version and accept the internal import for slice 1 only.
-3. **tsnet off by default for the browser.** `ddx server` starts tsnet unless
-   disabled (ADR-006 chose it). Recommendation: browser mode starts loopback
-   only and tsnet needs `--tsnet`. This narrows ADR-006's default for this
-   surface.
-4. **Per-start access token on loopback.** Recommendation: yes, in slice 2,
-   because private repositories on a shared machine are readable by any local
-   user otherwise.
+Assumed until answered, each easy to change:
+
+1. **Is a one-time local Truss install acceptable for full browsing?** Assumed
+   yes. If no: slice 1 ships the Go reader only and slice 2 waits.
+2. **Must HELIX and Stemma link across checkouts on day one?** Assumed no: such
+   links show as "not found here; may be in another project". If yes: a join
+   design is needed before slice 2.

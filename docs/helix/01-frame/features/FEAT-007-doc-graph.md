@@ -13,7 +13,8 @@ ddx:
 
 Active scope (2026-12-03): `ddx doc` (graph, stale, deps, history, diff).
 HTTP and MCP coverage in this spec is deferred with FEAT-002 and is not
-acceptance criteria, except the document browser endpoints that FEAT-030 owns.
+acceptance criteria. The document browser (FEAT-030) reads this graph through
+its own listener.
 The graph model gains typed links: HELIX v0.26 and later documents declare
 relationships under `ddx.links` (`id` and `kind`, for example `informed_by`),
 and the parser reads them as edges with that kind alongside `depends_on`,

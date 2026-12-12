@@ -33,14 +33,13 @@ feature covers.
 | FEAT-022 | Evidence caps | Size limits with a lint | P0 | DDx Team | FR-12 | 2026-12-03 |
 | FEAT-023 | Sync | Managed-file allowlist sync | P1 | DDx Team | FR-13 | 2026-12-03 |
 | FEAT-027 | Prose | `ddx doc prose` | P1 | DDx Team | FR-14 | 2026-12-03 |
-| FEAT-030 | Document browser | Read-only one-project browser over a rebuildable graph index | P1 | DDx Team | FR-19 to FR-23 | 2026-12-12 |
+| FEAT-030 | Document browser | Read-only local document browser over a derived Truss index | P1 | DDx Team | FR-19 to FR-23 | 2026-12-12 |
 
 ## Product Lifecycle
 
 PRD 4.4.0 (2026-12-03) cut the active product down to the local CLI. PRD 4.5.0
 (2026-12-12) added the read-only document browser (FEAT-030); FEAT-002 and
-FEAT-008 stay demoted except for the document endpoints and pages FEAT-030
-owns. Demoted
+FEAT-008 stay demoted; FEAT-030 runs its own listener. Demoted
 features stay specified and are not current acceptance criteria. Deferred
 features are not acceptance criteria. Implementation progress belongs in
 AR-2026-12-03, not in this table.
@@ -56,7 +55,7 @@ AR-2026-12-03, not in this table.
 | FEAT-014 | FEAT-006 | Required | Usage comes from the Fizeau result |
 | FEAT-016 | FEAT-004, FEAT-014 | Required | Reports read beads and stored usage |
 | FEAT-023 | FEAT-004 | Required | Sync includes the tracker allowlist |
-| FEAT-030 | FEAT-007, FEAT-012, FEAT-002, FEAT-008 | Required | Graph parser, git history, and the existing server and page shells |
+| FEAT-030 | FEAT-007, FEAT-012 | Required | Graph parser and git history |
 
 ## Relevant References
 

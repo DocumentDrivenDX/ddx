@@ -7,272 +7,173 @@ ddx:
     - helix.prd
     - FEAT-007
     - FEAT-012
-    - FEAT-002
-    - FEAT-008
 ---
 # Feature Specification: FEAT-030 — Document Browser
 
 **ID:** FEAT-030
-**Status:** Proposed (2026-12-12). Design review pending. No tracker work is filed.
+**Status:** Proposed, revised 2026-12-12 after review. No tracker work is filed.
 **Priority:** P1
 **Owner:** DDx Team
 
 **Covered PRD Subsystem(s)**: Document browser
 **Covered PRD Requirements**: FR-19, FR-20, FR-21, FR-22, FR-23
 **Cross-Subsystem Rationale**: The browser reads the artifact graph (FEAT-007)
-and git history (FEAT-012) and is served by the demoted server and UI shells
-(FEAT-002, FEAT-008). The behavior below is stated once here; those specs point
-to it. See [SD-026](../../02-design/solution-designs/SD-026-document-browser.md)
-and [ADR-030](../../02-design/adr/ADR-030-truss-document-graph-index.md).
+and git history (FEAT-012). It does not extend `ddx server`; it runs its own
+read-only listener. Design: [SD-026](../../02-design/solution-designs/SD-026-document-browser.md);
+decision: [ADR-030](../../02-design/adr/ADR-030-truss-document-graph-index.md).
 
 ## Overview
 
-A read-only, local browser for the governed documents of one project. It
-answers the questions a person asks of a HELIX or Stemma document set: what
-this depends on, what depends on it, what cites this requirement, what is
-stale, what changed, and where a phrase appears. It is for projects whose
-documents carry a `ddx:` header. Git stays the source of truth. The browser's
-graph index is derived from the checkout and can be deleted and rebuilt.
+A local, read-only browser for the governed documents of a few checkouts, for
+one person. It answers what a document depends on, what depends on it, what
+cites a requirement, what is stale, what changed, and where a phrase appears. It
+targets projects whose documents carry a `ddx:` header, such as HELIX and Stemma
+projects. Git is the source of truth. Truss, when installed, serves graph
+queries; the browser says plainly when it runs without it.
 
 ## Ideal Future State
 
-A developer opens a project and sees its documents as a connected record, not
-a folder of files. From any document they reach its upstream authority, its
-downstream designs and tests, and the exact requirement or section a link
-points at. Broken and duplicate links are visible in the same view. Opening
-the browser needs no setup beyond starting the server, and the plain CLI works
-the same with no browser and no index.
+A developer starts one command, opens a project, and moves through its documents
+as a connected record: upstream authority, downstream designs and tests, the
+requirement a link points at. Broken, duplicate, and unresolved links are shown
+in place. The plain CLI works the same with no browser and no Truss.
 
 ## Problem Statement
 
-**Current situation:** `ddx doc` answers some of these questions in a
-terminal. The server has documents and graph pages, but the GraphQL resolvers
-`doc`, `docDeps`, `docDependents`, `docHistory`, `docDiff`, and `search`
-panic, the parser ignores typed `ddx.links`, requirements and sections are not
-nodes, and the document page can write files.
+`ddx doc` answers some of these questions in a terminal. The server has document
+and graph pages, but several GraphQL resolvers panic, the parser ignores typed
+`ddx.links`, requirements are not nodes, the document page can write files, and
+the server exposes write and dispatch routes and starts a Tailscale listener by
+default.
 
-**Evidence from two real projects (checked 2026-12-12):**
+Measured on pinned corpora (HELIX v0.28.0 `docs/helix/`; Stemma 0.0.29
+`docs/stemma/`):
 
-| Fact | HELIX `docs/helix/` | Stemma `docs/stemma/` |
+| Fact | HELIX | Stemma |
 |---|---|---|
-| Documents with a `ddx:` header | 66 (336 in the whole repo, of which 29 ids repeat across fixtures, examples, and a nested tool project) | 190 |
+| Documents with a `ddx:` header | 66 (336 in the whole repo; 29 ids repeat across fixtures, examples, and a nested tool) | 190 |
 | Size | 0.67 MB, largest 31 KB | 2.1 MB, largest 257 KB |
-| Declared edges | 82 (`depends_on` and `ddx.links`) | 565 (`depends_on`) |
-| Edges to an id that does not exist | 8, for example `FEAT-004` depends on `FEAT-002` | 0 |
-| Documents with no edge in or out | 14 of 66 | 3 of 190 |
-| Review stamps (`ddx.review`) | 25 | 0 |
-| Typed `ddx.links` | 5 documents, kinds `informed_by`, `evaluates`, `supported_by`, `answers` | 1 |
-| Reach of the root document | `helix.prd` has 32 direct and 41 transitive dependents | `stemma.prd` has 79 direct and 183 transitive dependents |
-| Requirement ids (`FR-n`) in bodies | 6 defined, cited across `FEAT-006` to `FEAT-011` | 110 defined, 842 mentions; 8 ids are defined in more than one document |
+| Declared links | 82 (`depends_on`, `ddx.links`) | 565 |
+| Links to an id no document defines | 8 (`FEAT-004` to `FEAT-002`) | 0 |
+| Review stamps | 25 documents | none |
+| Documents with dependencies and no stamp (`ddx doc stale` calls these stale) | 22 | 185 |
+| Typed `ddx.links` | 5 documents | 1 |
+| Reach of the root | `helix.prd`: 33 direct, 42 transitive dependents | `stemma.prd`: 79 direct, 183 transitive |
+| Requirements (`FR-n`, heading or list definitions) | 45 | 110 (8 ids defined in more than one document) |
 
-Two consequences shape the design. Stemma has no review stamps, so `ddx doc
-stale` finds nothing there and "what changed" has to come from git. Requirement
-ids repeat across documents, so a requirement is identified by the document
-that defines it.
+Consequences: Stemma has no stamps, so "stale" is mostly "unstamped" and must be
+shown as that. Requirement ids repeat across documents, so a requirement belongs
+to the document that defines it.
 
-## Users and Questions
-
-| User | Need |
-|---|---|
-| Maintainer or author of a HELIX or Stemma project | Move through the document record and see the effect of a change |
-| Reviewer of a document change | See what a changed document touches and what may now be stale |
-| Agent (through the existing JSON and GraphQL surfaces) | The same answers as the page, read-only |
+## Questions
 
 | # | Question | Real example |
 |---|---|---|
-| Q1 | What does this depend on, and what depends on it? | Which Stemma documents rest on `SD-009`, whose upstream closure is 45 documents? What breaks if `helix.prd` changes (41 dependents)? |
-| Q2 | What is stale? | HELIX documents whose `review.deps` hash no longer matches an upstream (`ddx doc stale` today). Stemma has no stamps, so the answer is "unknown", and the page says so. |
-| Q3 | What cites this requirement or section? | `FR-61`, defined in `stemma.prd`, is cited by 21 documents including `CONTRACT-002`, `CONTRACT-004`, and `FEAT-002`. |
-| Q4 | What changed? | Documents changed since a revision, the diff of one document, and the dependents of a changed document that were not touched. |
-| Q5 | Where does this phrase appear? | Find "provenance" across Stemma's 190 documents (15 contain it), with the section each sits in. |
-| Q6 | What is broken? | The eight dangling HELIX links, and any duplicate `ddx.id`. |
-
-## Functional Areas
-
-1. **Browse**: list documents, open one, rendered read-only.
-2. **Relationships**: dependencies, dependents, citations, as lists and a graph.
-3. **Freshness and change**: stale report, history, diff, changed-since.
-4. **Search**: text across the project.
-5. **Integrity**: dangling links, duplicate ids, cross-project links.
-6. **Index lifecycle**: build, update, discard, rebuild.
-7. **Exposure**: bind address, access, untrusted content.
+| Q1 | What does this depend on, and what depends on it? | Which Stemma documents rest on `SD-009` (upstream closure 45)? What is affected by `helix.prd` (42 transitive)? |
+| Q2 | What is stale? | Stamped documents whose upstream hash differs, and separately the unstamped ones |
+| Q3 | What cites this requirement? | `FR-61`, defined in `stemma.prd`, is cited by 21 documents |
+| Q4 | What changed? | Documents changed since a revision, and their dependents that did not change |
+| Q5 | Where does this phrase appear? | "provenance" appears in 15 of Stemma's 190 documents |
+| Q6 | What is broken? | The eight dangling HELIX links; duplicate ids |
 
 ## Requirements
 
-### Functional Requirements by Area
+1. **Browse (FR-19).** The browser must list a project's documents and open one
+   rendered, with its frontmatter as structured text. It must offer no operation
+   that writes, stamps, moves, or deletes a file or bead.
+2. **Typed links (FR-19).** A document page must show what it depends on and what
+   depends on it, each with its origin (`depends_on`, `inputs`, a `ddx.links`
+   kind, or a body link). Direct links must work without Truss.
+3. **Requirement links (FR-19).** A requirement page must show where it is defined
+   and which documents cite it. A requirement is identified by its defining
+   document. A table row is a reference, not a definition. A reference that
+   cannot be resolved to one definition is listed and not linked. This needs
+   Truss; without it the page says so.
+4. **Stale (FR-20).** The browser must show three states: stamped and matching,
+   stamped and behind, unstamped. Unstamped is never shown as fresh.
+5. **Changes (FR-20).** For a chosen revision the browser must list changed
+   documents, including deleted and moved ones, using that revision's tree, and
+   the dependents that did not change. The revision is resolved to a commit id
+   before use.
+6. **Search (FR-20).** A text query must return matching documents with a
+   snippet and its heading. Matching is case-insensitive substring.
+7. **Integrity (FR-23).** Links to an undefined id, duplicate ids (all files
+   listed), unresolved references, and files outside the project root must be
+   shown as issues, never dropped or guessed. A link to an id not defined in the
+   project is shown as "not found here; may be in another project, which is not
+   loaded".
+8. **Refresh and snapshot (FR-21).** The index must be derived from the checkout.
+   A manual refresh must produce one complete snapshot; every response states
+   its snapshot id and commit; no response mixes two snapshots. A failed refresh
+   must keep the previous snapshot.
+9. **Truss status (FR-21).** The page must always show whether Truss is ready,
+   starting, not installed, unavailable (with the reason), or off, and must show
+   documents from the Go reader when it is not ready. No CLI command may start or
+   read the index; `ddx doc` output must be the same with or without it. DDx
+   must not delete index files and must not keep them in a repository.
+10. **Exposure (FR-22).** The listener must bind loopback only, have no Tailscale
+    path, serve only an allowlist of read routes, require a one-use token
+    exchanged for a cookie, check `Host` and `Origin`, treat every document as
+    untrusted (sanitized, CSP, no remote loads), and read only inside the opened
+    project root after resolving symlinks.
 
-**Browse (FR-19)**
-
-1. The browser lists every document in the project with its id, title, status,
-   and path, and opens any one rendered as markdown. Frontmatter is shown as
-   structured metadata, not as body text.
-2. The browser must be read-only. It exposes no operation that writes, stamps,
-   moves, or deletes a file or a bead.
-3. Pages are addressed `/projects/:projectId/documents/<path>` and
-   `/projects/:projectId/graph`. The node URL grammar is not used.
-
-**Relationships (FR-19, FR-20)**
-
-4. A document page shows, with links, what it depends on and what depends on
-   it, each with the edge kind (`depends_on`, `inputs`, a `ddx.links` kind, or
-   a body link).
-5. The document model has three node kinds: document, requirement (`FR-n`
-   defined by a document), and section (heading). Citations of a requirement
-   are edges from the citing document or section. ADR-030 fixes ids.
-6. A requirement page lists where it is defined and every document or section
-   that cites it.
-7. The graph view is scoped to one project and filterable by node and edge
-   kind. It shows a bounded neighborhood, not the whole corpus, above a size
-   limit set in the design.
-
-**Freshness and change (FR-20)**
-
-8. The stale report uses the same rule as `ddx doc stale`. Where no document
-   in the project has a review stamp, the report says stamps are absent and
-   does not claim freshness.
-9. For one document the browser shows commit history and a diff against a
-   chosen revision, read from git.
-10. The browser lists documents changed since a revision and, for each, the
-    dependents that were not changed.
-
-**Search (FR-20)**
-
-11. A text query returns documents and sections that contain it, with a
-    snippet, in a stable order. Matching is case-insensitive substring. Ranking
-    beyond that is out of scope.
-
-**Integrity (FR-23)**
-
-12. A link to an id that no document defines appears as a broken link on the
-    source document and in a project issue list. It is never silently dropped
-    and never resolved by guessing.
-13. Two documents with one `ddx.id` are both listed, with the conflict named.
-    Neither is chosen silently as "the" document for links to that id; links
-    to it are marked ambiguous.
-14. A link whose target is defined in another registered project is shown as a
-    cross-project link. When the id exists in no registered project it is
-    broken. Cross-project resolution is off until a second project is
-    registered.
-
-**Index lifecycle (FR-21)**
-
-15. The index is derived from the checkout. Deleting it and starting the server
-    rebuilds it with no loss of any answer.
-16. The browser keeps up with edits to documents while the server runs, and
-    each answer states the revision and time it reflects. When the index is
-    behind the working tree the page says so.
-17. If the index cannot start, the server stays up. The pages that need it show
-    that the index is unavailable and fall back to the in-memory graph for
-    dependencies, dependents, stale, and text search.
-18. No `ddx` command other than the server starts or reads the index. Results
-    of `ddx doc graph`, `stale`, `deps`, `dependents`, `history`, and `diff`
-    are unchanged by its presence or absence.
-
-**Exposure (FR-22)**
-
-19. The browser's listener binds to the loopback interface by default. A
-    non-loopback bind or a Tailscale listener requires an explicit flag, and
-    the server prints that the documents of the project are then readable by
-    anyone who can reach it.
-20. Every document is untrusted content. Markdown and any embedded HTML are
-    sanitized before display; scripts, event handlers, `javascript:` and
-    `data:` URLs, and remote resources do not execute or load. Links to other
-    documents resolve inside the project root only.
-21. Requests with a `Host` header that is not the bound address are refused,
-    so a web page on another origin cannot read documents through the
-    listener.
-
-### Non-Functional Requirements
-
-- **Scale target**: 500 documents, 10 MB of markdown, 20,000 graph nodes
-  (documents, requirements, sections). First build under 60 seconds, a
-  one-document update visible in under 2 seconds, and a dependency query
-  under 200 ms. The trial in SD-026 states the measured values.
-- **No new default dependency**: a machine without Python or PostgreSQL still
-  runs every CLI command and the server's in-memory fallback.
-- **Platforms**: the index runs where Truss does (Linux and macOS). Windows
-  runs the CLI and the in-memory fallback.
+Non-functional: Stemma-sized corpora (about 200 documents, 2 MB) first snapshot
+in under 60 seconds with Truss and under 2 seconds without; a page in under
+200 ms. Truss needs Linux or macOS; Windows runs without it.
 
 ## User Stories
 
 ### US-250: Maintainer Follows a Document to Its Authority and Dependents
-As a maintainer, I open `FEAT-006` and see its upstream documents and the
-designs and tests that depend on it, so I know what to review after I change
-it. *Acceptance*: the page lists both sets with edge kinds; a document with no
-edges says so.
+I open `FEAT-006` and see its upstream documents and the designs and tests that
+depend on it, with link origins. *Acceptance*: both sets are listed; a document
+with none says so.
 
 ### US-251: Reviewer Finds What Cites a Requirement
-As a reviewer, I open `FR-61` of `stemma.prd` and see each citing document and
-section, so I can check each still says the same thing. *Acceptance*: the list
-equals the documents whose body mentions `FR-61`, counted by an independent
-text scan of the fixture.
+I open `FR-61` of `stemma.prd` and see its definition and the documents that cite
+it. *Acceptance*: the citing set equals an independent text scan of the fixture.
 
 ### US-252: Maintainer Sees What Changed and What It Touches
-As a maintainer, I choose a revision and see the changed documents and their
-untouched dependents. *Acceptance*: the untouched dependents equal the
-dependents in the graph at that revision minus the changed set.
+I choose a revision and see the changed documents, including a deleted one, and
+the unchanged dependents. *Acceptance*: results come from that revision's tree.
 
 ### US-253: Maintainer Sees Broken and Duplicate Links
-As a maintainer, I open the issue list and see every dangling link and
-duplicate id with both paths. *Acceptance*: the HELIX fixture's known dangling
-links appear; a duplicate id fixture lists both files.
+The issue list shows each dangling link and each duplicate id with all paths.
 
 ### US-254: Developer Opens a Hostile Repository Safely
-As a developer reviewing an unknown repository, I open its documents in the
-browser and nothing in them can run code, load a remote resource, or write to
-my checkout. *Acceptance*: a document containing script, event-handler, and
-`javascript:` payloads renders as inert text, and no write operation exists.
+A document with script, handler, `javascript:`, and remote-image payloads renders
+as inert text; no write route exists; a symlink out of the root is not read.
 
 ## Edge Cases and Error Handling
 
-- A document with malformed frontmatter is listed with a parse issue and no
-  edges; it never stops the build.
-- A document renamed or moved keeps its id; its path changes. A changed id
-  removes the old node and creates a new one, and links to the old id become
-  broken.
-- A 257 KB document renders with its sections collapsed past a size limit; the
-  parser and index still read all of it.
-- Uncommitted edits are shown (the index follows the working tree) and are
-  flagged as uncommitted. History and diff read committed state.
-- A force-pushed or rewritten history invalidates revision answers; the index
-  rebuilds when the recorded revision is not an ancestor of HEAD.
-- The index data directory is full or unwritable: treated as "index
-  unavailable" (requirement 17).
+- Malformed frontmatter: listed as an issue; the scan continues.
+- A rename keeps the id and changes the path; a changed id breaks links to the old id.
+- A document over 2 MiB is listed and not rendered.
+- Uncommitted edits are shown, flagged as uncommitted.
+- Truss start refused (another process holds the directory, a `postmaster.pid`
+  exists, wrong version): reported as unavailable; files are left alone.
+- A refresh that fails halfway leaves the previous snapshot in place.
 
 ## Success Metrics
 
-Learning indicators, not delivery gates:
-
-- A maintainer answers Q1 to Q6 on the Stemma corpus from the browser with no
-  shell command.
-- The in-memory fallback and the index return the same set for Q1, Q2, Q5 and
-  Q6 on both corpora (SD-026 conformance test).
+Learning indicators: a maintainer answers Q1 to Q6 on Stemma from the browser;
+the Truss answers and the Go reader agree on direct links.
 
 ## Constraints and Assumptions
 
-- Git is the source of truth. The index is never read by a CLI command to
-  decide anything and holds nothing the files do not.
-- Truss is experimental, supports one PostgreSQL major (18.6 and later 18.x),
-  and exposes its graph operations to Python only today. Assumption: that
-  stays true until the build starts; ADR-030 records the consequence.
-- The document set is small (hundreds). Scale beyond the target is not a goal.
+- Git is authoritative; the index holds nothing the files do not.
+- Truss is experimental, supports PostgreSQL 18.6, and exposes its graph
+  interface to Python only. A one-time local install is assumed acceptable;
+  links between separate projects are assumed not needed on day one. Both are
+  owner questions (SD-026) and both are easy to reverse.
 
 ## Dependencies
 
-- FEAT-007 for the parser and staleness rule; FEAT-012 for history.
-- FEAT-002 and FEAT-008 for the server and page shells.
-- Truss (`umf-truss`) and PostgreSQL 18.6 or later for the index.
-- The cleanup of panicking resolvers (AR-2026-12-03 §5 item 1) lands first, so
-  this feature adds resolvers to a server that tells the truth.
+FEAT-007 (parser, stale rule), FEAT-012 (history), Truss `umf-truss==0.0.58`
+(optional).
 
 ## Out of Scope
 
-- Editing, stamping, creating, or deleting documents or beads from the browser.
-- Beads, runs, workers, personas, federation, and node pages (still demoted).
-- Authentication beyond loopback and an explicit opt-in listener; any
-  multi-user or remote-first deployment.
-- Per-commit backfill of graph history; semantic or ranked search; arbitrary
-  user-written graph queries; MCP expansion.
-- Non-markdown artifacts (sidecar `.ddx.yaml`) as rendered pages. They appear
-  as nodes with a download-free metadata view.
-- An index for projects with no `ddx:` headers.
+Editing, stamping, or any write; beads, runs, workers, and node pages; live
+updating; cross-project links; external PostgreSQL; remote or multi-user access;
+per-commit history backfill; ranked or semantic search; user-written graph
+queries; MCP; non-markdown artifact pages; section-level citation targets.

@@ -195,7 +195,7 @@ deliver the artifacts agents produce and consume to build software.
 - **Multi-media artifact graph** — artifact identity, relationships, and content
   hashing across document and non-document media. Any file with a sidecar
   `.ddx.yaml` is a first-class artifact.
-- **Document browser** — a read-only, local, one-project view of the artifact
+- **Document browser** — a read-only, local view of the artifact
   graph for governed document sets such as HELIX and Stemma projects: what a
   document depends on, what cites it, what is stale, what changed, and where a
   phrase appears. Git stays the source of truth (FEAT-030).
