@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DocumentDrivenDX/ddx/internal/docbrowser/internal/testgit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -245,7 +246,7 @@ func TestReleaseBaselineFixtureIgnoresHookGitEnvironment(t *testing.T) {
 	t.Setenv("GIT_CONFIG_VALUE_0", "Outside Fixture")
 
 	fixture := newReleaseBaselineFixture(t)
-	assert.Equal(t, "Release Test", strings.TrimSpace(runGitFixture(
+	assert.Equal(t, "Release Test", strings.TrimSpace(testgit.Run(
 		t, fixture.repo, "log", "-1", "--format=%an",
 	)))
 	baseline, _, err := runReleaseBaselineScript(t, fixture.repo,
@@ -258,18 +259,7 @@ func TestReleaseBaselineFixtureIgnoresHookGitEnvironment(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, configBefore, configAfter)
 	assert.NoFileExists(t, outerIndex)
-	assert.Empty(t, runGitFixture(t, outerRepo, "for-each-ref"))
-}
-
-func TestReleaseFixtureRefusesRepositoryDiscoveredOutsideItsDirectory(t *testing.T) {
-	outer := newReleaseTestRepo(t)
-	nested := filepath.Join(outer, "nested")
-	require.NoError(t, os.Mkdir(nested, 0o755))
-
-	require.ErrorContains(t, checkReleaseGitInit(t, nested), "already resolves to Git repository")
-	require.ErrorContains(t, checkReleaseGitRepo(t, nested), "outside the fixture repository")
-	assert.NoDirExists(t, filepath.Join(nested, ".git"))
-	assert.Empty(t, runGitFixture(t, outer, "for-each-ref"))
+	assert.Empty(t, testgit.Run(t, outerRepo, "for-each-ref"))
 }
 
 func TestReleaseChangelogIncludesCommitsBehindUnpublishedTags(t *testing.T) {
@@ -280,12 +270,12 @@ func TestReleaseChangelogIncludesCommitsBehindUnpublishedTags(t *testing.T) {
 	)
 	require.NoError(t, err)
 	originalBaseline := baseline.Commit
-	runGitFixture(t, fixture.repo, "update-ref", "refs/tags/v0.6.2-alpha102", fixture.commits["alpha104"])
-	assert.Equal(t, fixture.commits["alpha104"], strings.TrimSpace(runGitFixture(
+	testgit.Run(t, fixture.repo, "update-ref", "refs/tags/v0.6.2-alpha102", fixture.commits["alpha104"])
+	assert.Equal(t, fixture.commits["alpha104"], strings.TrimSpace(testgit.Run(
 		t, fixture.repo, "rev-parse", "v0.6.2-alpha102^{commit}",
 	)))
 
-	changelog := runGitFixture(t, fixture.repo, "log", originalBaseline+".."+fixture.commits["alpha105"], "--format=%s", "--no-merges")
+	changelog := testgit.Run(t, fixture.repo, "log", originalBaseline+".."+fixture.commits["alpha105"], "--format=%s", "--no-merges")
 	assert.Contains(t, changelog, "feat: unpublished alpha103")
 	assert.Contains(t, changelog, "fix: unpublished alpha104")
 	assert.Contains(t, changelog, "docs: change after alpha104 without its own tag")
@@ -693,7 +683,7 @@ func verifyFrontendFixture(t *testing.T, frontendDir, browserDir, wantError stri
 	cmd := exec.Command("make", "--no-print-directory", "frontend-verify",
 		"FRONTEND_VERIFY_DIR="+frontendDir, "DOCBROWSER_WEB_VERIFY_DIR="+browserDir)
 	cmd.Dir = filepath.Join(repoRoot(t), "cli")
-	cmd.Env = releaseTestEnv()
+	cmd.Env = testgit.Env()
 	out, err := cmd.CombinedOutput()
 	if wantError == "" {
 		require.NoError(t, err, "%s", out)
@@ -717,21 +707,21 @@ type releaseBaselineSelection struct {
 func newReleaseBaselineFixture(t *testing.T) releaseBaselineFixture {
 	t.Helper()
 	repo := newReleaseTestRepo(t)
-	runGitFixture(t, repo, "config", "user.name", "Release Test")
-	runGitFixture(t, repo, "config", "user.email", "release-test@example.com")
+	testgit.Run(t, repo, "config", "user.name", "Release Test")
+	testgit.Run(t, repo, "config", "user.email", "release-test@example.com")
 
 	commits := map[string]string{}
 	commit := func(key, subject string) {
 		t.Helper()
 		path := filepath.Join(repo, key+".txt")
 		require.NoError(t, os.WriteFile(path, []byte(subject+"\n"), 0o644))
-		runGitFixture(t, repo, "add", filepath.Base(path))
-		runGitFixture(t, repo, "commit", "--quiet", "-m", subject)
-		commits[key] = strings.TrimSpace(runGitFixture(t, repo, "rev-parse", "HEAD"))
+		testgit.Run(t, repo, "add", filepath.Base(path))
+		testgit.Run(t, repo, "commit", "--quiet", "-m", subject)
+		commits[key] = strings.TrimSpace(testgit.Run(t, repo, "rev-parse", "HEAD"))
 	}
 	tag := func(key, name string) {
 		t.Helper()
-		runGitFixture(t, repo, "tag", name, commits[key])
+		testgit.Run(t, repo, "tag", name, commits[key])
 	}
 
 	commit("history", "chore: history before alpha102")
@@ -746,13 +736,13 @@ func newReleaseBaselineFixture(t *testing.T) releaseBaselineFixture {
 	tag("alpha105", "v0.6.2-alpha105")
 	tag("alpha105", "v0.6.2-alpha100")
 
-	unreachableTree := strings.TrimSpace(runGitFixture(t, repo, "rev-parse", commits["history"]+"^{tree}"))
-	commits["unreachable"] = strings.TrimSpace(runGitFixture(
+	unreachableTree := strings.TrimSpace(testgit.Run(t, repo, "rev-parse", commits["history"]+"^{tree}"))
+	commits["unreachable"] = strings.TrimSpace(testgit.Run(
 		t, repo, "commit-tree", unreachableTree, "-m", "chore: unrelated published release",
 	))
-	runGitFixture(t, repo, "update-ref", "refs/tags/v9.9.9", commits["unreachable"])
-	runGitFixture(t, repo, "update-ref", `refs/tags/v0.1.0"$(id)"`, commits["alpha104"])
-	runGitFixture(t, repo, "update-ref", "refs/tags/--format=x", commits["alpha104"])
+	testgit.Run(t, repo, "update-ref", "refs/tags/v9.9.9", commits["unreachable"])
+	testgit.Run(t, repo, "update-ref", `refs/tags/v0.1.0"$(id)"`, commits["alpha104"])
+	testgit.Run(t, repo, "update-ref", "refs/tags/--format=x", commits["alpha104"])
 
 	return releaseBaselineFixture{repo: repo, commits: commits}
 }
@@ -761,7 +751,7 @@ func runReleaseBaselineScript(
 	t *testing.T, repo, releaseTag, releaseCommit, metadata string,
 ) (releaseBaselineSelection, string, error) {
 	t.Helper()
-	require.NoError(t, checkReleaseGitRepo(t, repo))
+	testgit.RequireRepo(t, repo)
 	metadataPath := filepath.Join(t.TempDir(), "github-releases.json")
 	require.NoError(t, os.WriteFile(metadataPath, []byte(metadata), 0o644))
 	cmd := exec.Command(
@@ -773,7 +763,7 @@ func runReleaseBaselineScript(
 		"--releases-json", metadataPath,
 	)
 	cmd.Dir = repo
-	cmd.Env = releaseTestEnv()
+	cmd.Env = testgit.Env()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -790,76 +780,9 @@ func runReleaseBaselineScript(
 	return selection, output, nil
 }
 
-func runGitFixture(t *testing.T, repo string, args ...string) string {
-	t.Helper()
-	require.NoError(t, checkReleaseGitRepo(t, repo))
-	out, err := releaseGitCommand(t, repo, args...).CombinedOutput()
-	require.NoError(t, err, "git %s: %s", strings.Join(args, " "), out)
-	return string(out)
-}
-
 func newReleaseTestRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
-	require.NoError(t, checkReleaseGitInit(t, repo))
-	out, err := releaseGitCommand(t, repo, "init", "--quiet", "--template=").CombinedOutput()
-	require.NoError(t, err, "git init: %s", out)
-	require.NoError(t, checkReleaseGitRepo(t, repo))
+	testgit.Init(t, repo)
 	return repo
-}
-
-func checkReleaseGitInit(t *testing.T, repo string) error {
-	t.Helper()
-	out, err := releaseGitCommand(t, repo, "rev-parse", "--absolute-git-dir").CombinedOutput()
-	if err == nil {
-		return fmt.Errorf("%q already resolves to Git repository %q", repo, strings.TrimSpace(string(out)))
-	}
-	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 128 &&
-		strings.HasPrefix(string(out), "fatal: not a git repository") {
-		return nil
-	}
-	return fmt.Errorf("check Git repository before init in %q: %w: %s", repo, err, out)
-}
-
-func checkReleaseGitRepo(t *testing.T, repo string) error {
-	t.Helper()
-	root, err := filepath.EvalSymlinks(repo)
-	if err != nil {
-		return err
-	}
-	out, err := releaseGitCommand(t, repo, "rev-parse", "--path-format=absolute",
-		"--show-toplevel", "--absolute-git-dir", "--git-common-dir").CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("resolve Git repository in %q: %w: %s", repo, err, out)
-	}
-	paths := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
-	wanted := []string{root, filepath.Join(root, ".git"), filepath.Join(root, ".git")}
-	if len(paths) != len(wanted) {
-		return fmt.Errorf("unexpected Git repository paths in %q: %q", repo, paths)
-	}
-	for i, path := range paths {
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil || resolved != wanted[i] {
-			return fmt.Errorf("Git resolved %q outside the fixture repository %q (expected %q)", path, root, wanted[i])
-		}
-	}
-	return nil
-}
-
-func releaseGitCommand(t *testing.T, repo string, args ...string) *exec.Cmd {
-	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...)
-	cmd.Dir = repo
-	cmd.Env = releaseTestEnv()
-	return cmd
-}
-
-func releaseTestEnv() []string {
-	var env []string
-	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "GIT_") {
-			env = append(env, entry)
-		}
-	}
-	return append(env, "LC_ALL=C")
 }

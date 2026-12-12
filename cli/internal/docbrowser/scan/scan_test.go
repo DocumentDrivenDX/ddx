@@ -10,8 +10,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
+	"github.com/DocumentDrivenDX/ddx/internal/docbrowser/internal/testgit"
 	"github.com/DocumentDrivenDX/ddx/internal/docgraph"
-	internalgit "github.com/DocumentDrivenDX/ddx/internal/git"
 	"github.com/russross/blackfriday/v2"
 	"github.com/stretchr/testify/require"
 )
@@ -346,11 +346,9 @@ func testCorpora(t *testing.T) []Config {
 	for _, name := range []string{"a", "b"} {
 		path := filepath.Join(dir, name)
 		require.NoError(t, os.CopyFS(path, os.DirFS("testdata/.corpora/corpus-"+name)))
-		for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"commit", "-qm", "fixture"}} {
-			cmd := internalgit.Command(t.Context(), path, append([]string{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.com"}, args...)...)
-			out, err := cmd.CombinedOutput()
-			require.NoError(t, err, "%s", out)
-		}
+		testgit.Init(t, path)
+		testgit.Run(t, path, "add", ".")
+		testgit.Run(t, path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "fixture")
 		configs = append(configs, Config{Name: name, Path: path})
 	}
 	return configs
