@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/DocumentDrivenDX/ddx/internal/config"
+	"github.com/DocumentDrivenDX/ddx/internal/git"
 	"github.com/DocumentDrivenDX/ddx/internal/scratchowner"
 )
 
@@ -69,7 +70,7 @@ func NewFixtureRepo(t *testing.T, profile string) string {
 	}
 
 	cmd := exec.Command("bash", script, dest, "--profile", profile)
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(git.CleanEnv(),
 		"DDX_BIN="+bin,
 		"GIT_CONFIG_GLOBAL="+emptyGlobalCfg,
 		"GIT_CONFIG_SYSTEM=/dev/null",
@@ -80,7 +81,7 @@ func NewFixtureRepo(t *testing.T, profile string) string {
 
 	for _, dir := range fixtureProjectDirs(dest, profile) {
 		gc := exec.Command("git", "-C", dir, "config", "commit.gpgsign", "false")
-		gc.Env = append(os.Environ(), "GIT_CONFIG_SYSTEM=/dev/null")
+		gc.Env = append(git.CleanEnv(), "GIT_CONFIG_SYSTEM=/dev/null")
 		if out, err := gc.CombinedOutput(); err != nil {
 			t.Fatalf("disable commit.gpgsign in %s: %v\n%s", dir, err, out)
 		}

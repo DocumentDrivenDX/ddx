@@ -18,6 +18,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestMain clears Git hook settings before tests create temporary repositories.
+func TestMain(m *testing.M) {
+	for _, entry := range os.Environ() {
+		if name, _, ok := strings.Cut(entry, "="); ok && strings.HasPrefix(name, "GIT_") {
+			_ = os.Unsetenv(name)
+		}
+	}
+	os.Exit(m.Run())
+}
+
 const (
 	gitLockHelperEnv = "DDX_GITLOCK_STALE_HELPER"
 	gitLockRootEnv   = "DDX_GITLOCK_STALE_ROOT"
