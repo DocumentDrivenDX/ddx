@@ -17,7 +17,7 @@ run; its results are recorded in §Trial and gate the build.
 
 ## Scope
 
-Design for FEAT-030: a read-only, one-project browser over a rebuildable graph
+Feature scope: FEAT-030 (this record is SD-026-document-browser). Design for FEAT-030: a read-only, one-project browser over a rebuildable graph
 index powered by Truss (ADR-030). It covers the graph model, data flow, how Go
 reaches Truss, where the UI lives, exposure and safety, and the ordered build
 slices. The user questions and their real examples are in FEAT-030 and are not
@@ -28,11 +28,22 @@ are in ADR-030.
 
 | Requirement | Where designed |
 |---|---|
-| FR-19 browse, relationships | §Graph model, §UI, slices 1, 4, 7 |
+| FR-19 browse, relationships | §Domain Model, §UI, slices 1, 4, 7 |
 | FR-20 stale, change, search | §Questions to queries, slices 5, 6 |
 | FR-21 rebuildable index, CLI unaffected | §Data flow, §Index lifecycle, slices 1, 3 |
 | FR-22 exposure | §Safety, slice 2 |
 | FR-23 broken, duplicate, cross-project | §Graph model, slices 4, 8 |
+
+## Solution Approaches
+
+1. **Truss through a Python sidecar, with an in-memory fallback (chosen).** Works
+   with the Truss that exists, keeps the CLI database-free, and leaves a seam
+   for a Go-native host.
+2. **In-memory graph only.** The better fit for the corpus size, and the
+   fallback here. Not chosen as the whole answer because the owner chose Truss
+   (ADR-030 states what Truss adds and costs).
+3. **A Go host over cgo, the Rust CLI, or direct SQL.** Rejected in ADR-030 for
+   missing graph operations, build cost, and bypassing Truss's write path.
 
 ## Questions to Queries
 
@@ -49,7 +60,7 @@ Text search and staleness are deliberately not in Truss: no capability in the
 interfaces read supports full-text, and staleness is a pure function of hashes
 Go already holds.
 
-## Graph Model
+## Domain Model
 
 One UMF catalog document, `ddx-docs`, in one module. Every node kind is a record
 keyed by a required string field `id`. Every edge kind is a relationship with an
@@ -176,7 +187,12 @@ a banner when `lagging` or `dirty` is true.
 per-project data root. Deleting it is the reset; `ddx doctor` reports its
 presence, the sidecar environment, and the Truss and PostgreSQL versions.
 
-## How Go Reaches Truss
+## System Decomposition
+
+Components: the Go parser and mapper (`internal/docgraph`, `internal/docindex`),
+the `DocIndex` interface with two backends, the docindex sidecar
+(`tools/docindex-sidecar`), the private PostgreSQL, the server resolvers and
+routes (`internal/server`), and the SvelteKit pages. How Go reaches Truss:
 
 Options and the reasons for the choice are in ADR-030 (sidecar chosen; cgo Go
 host, Rust CLI, and direct SQL rejected). The design points:
@@ -274,6 +290,13 @@ listener by default (`cmd/server.go`, `tc := &config.TsnetConfig{Enabled: true}`
 Residual: a local process of the same user is an operator and can read the
 documents anyway; the token is for other users and other origins.
 
+## Traceability
+
+FR-19 to FR-23 map to slices as in Requirements Mapping. Each slice's
+acceptance criteria name the TP-022 tests that verify them. FEAT-030's six
+questions map to queries in Questions to Queries. The decision record is
+ADR-030.
+
 ## Index Lifecycle and Failure Behavior
 
 | Failure | Behavior |
@@ -343,7 +366,7 @@ Lands before any release note mentions the browser.
 3. Responses carry the CSP and headers above (T-SEC-3).
 4. `sanitizeDocument()` passes the payload table (T-SAN); the editor,
    `documentWrite`, and graph-repair mutations are absent from the browser
-   schema subset (T-SEC-4).
+   schema subset (T-HTTP).
 5. The asset route refuses traversal, symlink escape, dotted directories, and
    oversize files (T-SEC-5).
 6. One hostile-document page renders inert end to end (T-UI-2); no edit control
@@ -414,8 +437,8 @@ committed.
 so the model-to-JSON extraction is done and the database steps are handed over
 with exact commands. Nothing below is a measurement of Truss yet.
 
-**Done:** the corpora were mapped to the §Graph Model in Python with no database
-(counts in §Graph Model). Mapping and parsing took 0.1 s (HELIX) and 0.3 s
+**Done:** the corpora were mapped to the §Domain Model in Python with no database
+(counts in §Domain Model). Mapping and parsing took 0.1 s (HELIX) and 0.3 s
 (Stemma), which is the in-memory baseline a database load must be compared with.
 Expected answers for the questions are in the extracted JSON for checking:
 `stemma:doc:stemma.prd` has 79 direct and 183 transitive dependents; FR-61 of
@@ -431,7 +454,7 @@ plus download):
 
 1. `uv venv trial-venv && uv pip install --python trial-venv/bin/python "umf-truss[local,native,query]" --find-links https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2`
 2. Start the disposable server: `trial-venv/bin/truss-local-postgres --data-dir ./trial-pg --install` (prints the connection URI; keep it running).
-3. Register a UMF catalog for §Graph Model (association variant), then load the nodes and edges from the extracted JSON in groups of at most 1,000 operations through `truss.graph.GraphInterface`. Time: install, catalog accept, load per corpus.
+3. Register a UMF catalog for §Domain Model (association variant), then load the nodes and edges from the extracted JSON in groups of at most 1,000 operations through `truss.graph.GraphInterface`. Time: install, catalog accept, load per corpus.
 4. Repeat with plain relationships (no association record) loaded through group `CreateEdge`, to compare Weft relationship queries with neighborhood reads.
 5. Run and time, five runs each, warm and cold: dependents and dependencies of `stemma:doc:stemma.prd` (direct and closure), closure of `SD-009` upstream (45 expected), citations of FR-61, the HELIX issue list, and one document replace (`replace_document`) after a one-line edit. Run `history.revisions` on one edge after the replace. Probe for any full-text operator.
 6. Record load time, query times, row counts against the expected answers, and the gap list.

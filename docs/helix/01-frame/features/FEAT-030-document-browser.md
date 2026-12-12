@@ -106,7 +106,7 @@ that defines it.
 1. The browser lists every document in the project with its id, title, status,
    and path, and opens any one rendered as markdown. Frontmatter is shown as
    structured metadata, not as body text.
-2. The browser is read-only. It exposes no operation that writes, stamps,
+2. The browser must be read-only. It exposes no operation that writes, stamps,
    moves, or deletes a file or a bead.
 3. Pages are addressed `/projects/:projectId/documents/<path>` and
    `/projects/:projectId/graph`. The node URL grammar is not used.
