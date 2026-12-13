@@ -8,16 +8,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DocumentDrivenDX/ddx/internal/agent"
 	"github.com/DocumentDrivenDX/ddx/internal/bead"
 	"github.com/DocumentDrivenDX/ddx/internal/config"
-	ddxexec "github.com/DocumentDrivenDX/ddx/internal/exec"
 	gitpkg "github.com/DocumentDrivenDX/ddx/internal/git"
 	"github.com/DocumentDrivenDX/ddx/internal/metaprompt"
-	"github.com/DocumentDrivenDX/ddx/internal/metric"
 	"github.com/DocumentDrivenDX/ddx/internal/persona"
 	"github.com/DocumentDrivenDX/ddx/internal/registry"
-	"github.com/DocumentDrivenDX/ddx/internal/scratchowner"
 	"github.com/DocumentDrivenDX/ddx/internal/update"
 	"github.com/fatih/color"
 	"github.com/mattn/go-isatty"
@@ -40,27 +36,10 @@ type CommandFactory struct {
 	// Working directory (injected once at startup)
 	WorkingDir string
 
-	// AgentRunnerOverride overrides the agent runner used by the
-	// execute-bead path (legacy agent.AgentRunner interface). For testing.
-	AgentRunnerOverride agent.AgentRunner
-
-	// ExecAgentRunnerOverride overrides the agent runner used by execStore.
-	// SD-024 Stage 2: distinct from AgentRunnerOverride because the exec
-	// AgentRunner interface has migrated to (ctx, ResolvedConfig, runtime),
-	// while agent.AgentRunner still uses the legacy RunArgs signature.
-	// For testing.
-	ExecAgentRunnerOverride ddxexec.AgentRunner
-
-	// executeBeadGitOverride overrides git operations in execute-bead worker (for testing).
-	executeBeadGitOverride agent.GitOps
-
 	// beadMigratorOverride, when non-nil, replaces the bead migrator factory
 	// so tests can capture migration options without hitting the real importer.
 	// The argument is the store root directory (same value as MigratorOptions.Dir).
 	beadMigratorOverride func(dir string) (bead.Migrator, error)
-
-	// syncGitRunnerOverride replaces the real git runner in 'ddx sync' (for testing).
-	syncGitRunnerOverride syncGitRunner
 
 	// Custom viper instance for isolation
 	viperInstance *viper.Viper
@@ -142,6 +121,10 @@ More information:
 
 	// Store flag values in command context for access by subcommands
 	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+		if cmd.Name() == "doctor" && cmd.Flags().Changed("fix") {
+			return nil
+		}
+
 		// These command families own their setup and have always skipped
 		// the root hooks that initialize configuration and check for updates.
 		if _, path, ok := strings.Cut(cmd.CommandPath(), " "); ok {
@@ -188,11 +171,6 @@ More information:
 	// real CLI implementations visible without changing runtime behavior.
 	persona.KeepReachabilityForDeadcode()
 	metaprompt.KeepReachabilityForDeadcode()
-	metric.KeepReachabilityForDeadcode()
-	// Process-lifetime scratch owner marker is ahead of fixture producer and
-	// execution_cleanup wiring; keep the contract on the production graph
-	// (ddx-920db0a7).
-	scratchowner.KeepReachabilityForDeadcode()
 
 	return rootCmd
 }
@@ -577,29 +555,19 @@ PowerShell:
 	rootCmd.AddCommand(f.newInitCommand())
 	rootCmd.AddCommand(f.newListCommand())
 	rootCmd.AddCommand(f.newDoctorCommand())
-	rootCmd.AddCommand(f.newCleanupCommand())
 	rootCmd.AddCommand(f.newUpdateCommand())
 	rootCmd.AddCommand(f.newUpgradeCommand())
 	rootCmd.AddCommand(f.newConfigCommand())
-	rootCmd.AddCommand(f.newProjectCommand())
 	rootCmd.AddCommand(f.newPersonaCommand())
-	rootCmd.AddCommand(f.newStatusCommand())
-	rootCmd.AddCommand(f.newLogCommand())
 	rootCmd.AddCommand(f.newBeadCommand())
 	rootCmd.AddCommand(f.newArtifactCommand())
-	rootCmd.AddCommand(f.newExecCommand())
-	rootCmd.AddCommand(f.newMetricCommand())
-	rootCmd.AddCommand(f.newMetricsCommand())
-	rootCmd.AddCommand(f.newAcCommand())
 	rootCmd.AddCommand(f.newDocCommand())
-	rootCmd.AddCommand(f.newCheckpointCommand())
 	rootCmd.AddCommand(f.newSkillsCommand())
 	rootCmd.AddCommand(f.newPluginCommand())
 	rootCmd.AddCommand(f.newSearchCommand())
 	rootCmd.AddCommand(f.newOutdatedCommand())
 	rootCmd.AddCommand(f.newVerifyCommand())
 	rootCmd.AddCommand(f.newJqCommand())
-	rootCmd.AddCommand(f.newSyncCommand())
 
 	// Add prompts command group
 	promptsCmd := &cobra.Command{
@@ -727,37 +695,4 @@ func gitResolveCommit(dir, commit string) (string, error) {
 
 func isDDXOriginURL(url string) bool {
 	return strings.Contains(strings.ToLower(url), "documentdrivendx/ddx")
-}
-
-// resolveAgentSession looks up a session by ID from the agent session log.
-// Returns nil if the session is not found or cannot be read.
-func (f *CommandFactory) resolveAgentSession(sessionID string) *agent.SessionEntry {
-	if sessionID == "" {
-		return nil
-	}
-
-	cfg, err := config.LoadWithWorkingDir(f.WorkingDir)
-	if err != nil {
-		return nil
-	}
-
-	sessionLogDir := ".ddx/agent-logs"
-	if cfg.Agent != nil && cfg.Agent.SessionLogDir != "" {
-		sessionLogDir = cfg.Agent.SessionLogDir
-	}
-
-	logDir := agent.ResolveLogDir(f.WorkingDir, sessionLogDir)
-	idx, ok, err := agent.FindSessionIndex(logDir, sessionID)
-	if err != nil {
-		return nil
-	}
-	if ok {
-		entry := agent.SessionIndexEntryToLegacy(idx)
-		bodies := agent.LoadSessionBodies(f.WorkingDir, idx)
-		entry.Prompt = bodies.Prompt
-		entry.Response = bodies.Response
-		entry.Stderr = bodies.Stderr
-		return &entry
-	}
-	return nil
 }

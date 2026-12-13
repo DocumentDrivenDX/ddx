@@ -14,33 +14,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// cmdAndMetricsCallerPackages are the TD-027 §21 packages owned by
-// ddx-cdc521b5 (command + metrics/exec caller narrowing).
-var cmdAndMetricsCallerPackages = []string{
+// cmdCallerPackages are the TD-027 §21 packages owned by
+// ddx-cdc521b5 (command caller narrowing).
+var cmdCallerPackages = []string{
 	"cmd",
-	"internal/exec",
-	"internal/processmetrics",
-	"internal/agentmetrics",
-	"internal/attemptmetrics",
 }
 
-// cmdAndMetricsConcreteStoreAllowlist documents every remaining production
+// cmdConcreteStoreAllowlist documents every remaining production
 // (non-test) *bead.Store field/param/result/local type exception in the
-// command and metrics packages. Construction via bead.NewStore assigned to an
+// command package. Construction via bead.NewStore assigned to an
 // interface-typed variable is not listed — only explicit *bead.Store types.
 //
 // Keys are paths relative to the cli/ module root (e.g. "cmd/bead.go").
-var cmdAndMetricsConcreteStoreAllowlist = map[string]string{
+var cmdConcreteStoreAllowlist = map[string]string{
 	"cmd/bead.go": "beadStoreConcrete is the documented construction escape hatch for path-level migrate/archive/git helpers not yet on bead.Backend (TD-027 §21).",
 }
 
-// TestCallerMigration_CmdAndMetricsUseInterfaces AST-scans production sources
-// under the command and metrics packages for concrete *bead.Store type usage
+// TestCallerMigration_CmdUseInterfaces AST-scans production sources
+// under the command package for concrete *bead.Store type usage
 // outside the documented construction allowlist.
-func TestCallerMigration_CmdAndMetricsUseInterfaces(t *testing.T) {
+func TestCallerMigration_CmdUseInterfaces(t *testing.T) {
 	t.Parallel()
 	cliRoot := callerMigrationCLIRoot(t)
-	violations := scanConcreteStoreTypes(t, cliRoot, cmdAndMetricsCallerPackages, cmdAndMetricsConcreteStoreAllowlist, false)
+	violations := scanConcreteStoreTypes(t, cliRoot, cmdCallerPackages, cmdConcreteStoreAllowlist, false)
 	if len(violations) > 0 {
 		t.Fatalf("concrete *bead.Store type usage outside allowlist:\n%s", strings.Join(violations, "\n"))
 	}
@@ -54,10 +50,10 @@ func TestCallerMigration_AllowlistMatchesDocumentedExceptions(t *testing.T) {
 	t.Parallel()
 	cliRoot := callerMigrationCLIRoot(t)
 
-	require.NotEmpty(t, cmdAndMetricsConcreteStoreAllowlist,
-		"allowlist must document remaining command/metrics concrete exceptions")
+	require.NotEmpty(t, cmdConcreteStoreAllowlist,
+		"allowlist must document remaining command concrete exceptions")
 
-	for rel, reason := range cmdAndMetricsConcreteStoreAllowlist {
+	for rel, reason := range cmdConcreteStoreAllowlist {
 		require.NotEmpty(t, strings.TrimSpace(reason), "allowlist entry %s must document a reason", rel)
 		path := filepath.Join(cliRoot, filepath.FromSlash(rel))
 		info, err := os.Stat(path)
@@ -72,19 +68,19 @@ func TestCallerMigration_AllowlistMatchesDocumentedExceptions(t *testing.T) {
 	}
 
 	// Every production hit must be covered by the allowlist (same property as
-	// TestCallerMigration_CmdAndMetricsUseInterfaces, re-checked here so the
+	// TestCallerMigration_CmdUseInterfaces, re-checked here so the
 	// allowlist test alone documents the exception set).
-	violations := scanConcreteStoreTypes(t, cliRoot, cmdAndMetricsCallerPackages, cmdAndMetricsConcreteStoreAllowlist, false)
+	violations := scanConcreteStoreTypes(t, cliRoot, cmdCallerPackages, cmdConcreteStoreAllowlist, false)
 	require.Empty(t, violations, "allowlist incomplete:\n%s", strings.Join(violations, "\n"))
 }
 
 // TestCallerMigration_NoConcreteStore is the package-level gate for the
-// command/metrics packages covered by this child bead. It shares the AST
-// allowlist with TestCallerMigration_CmdAndMetricsUseInterfaces.
+// command packages covered by this child bead. It shares the AST
+// allowlist with TestCallerMigration_CmdUseInterfaces.
 func TestCallerMigration_NoConcreteStore(t *testing.T) {
 	t.Parallel()
 	cliRoot := callerMigrationCLIRoot(t)
-	violations := scanConcreteStoreTypes(t, cliRoot, cmdAndMetricsCallerPackages, cmdAndMetricsConcreteStoreAllowlist, false)
+	violations := scanConcreteStoreTypes(t, cliRoot, cmdCallerPackages, cmdConcreteStoreAllowlist, false)
 	if len(violations) > 0 {
 		t.Fatalf("TestCallerMigration_NoConcreteStore: concrete *bead.Store usage outside allowlist:\n%s", strings.Join(violations, "\n"))
 	}

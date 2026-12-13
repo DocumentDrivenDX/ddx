@@ -450,7 +450,12 @@ func isExecuteBeadWorktree(dir string) bool {
 		}
 	}
 	// Current: configured execution temp root.
-	currentContainer := filepath.ToSlash(config.ExecutionTempRoot(""))
+	currentContainer := filepath.ToSlash(config.ExecutionWorktreeRoot(""))
+	if currentContainer == "" {
+		if cache, err := os.UserCacheDir(); err == nil {
+			currentContainer = filepath.ToSlash(filepath.Join(cache, "ddx", "exec-wt"))
+		}
+	}
 	if strings.HasPrefix(slash, currentContainer+"/") {
 		return true
 	}

@@ -54,7 +54,7 @@ func TestAcceptance_US006_GetCommandHelp(t *testing.T) {
 		}
 		assert.GreaterOrEqual(t, commandLines, 3, "Commands should have descriptions")
 		for _, line := range lines {
-			assert.NotRegexp(t, `^\s+(agent|run|try|work|server|worker)\s+`, line, "Retired commands should not appear in root help")
+			assert.NotRegexp(t, `^\s+(agent|run|try|work|server|worker|exec|metric|metrics|ac|log|status|sync|checkpoint|project|cleanup)\s+`, line, "Retired commands should not appear in root help")
 		}
 	})
 

@@ -13,8 +13,8 @@
 {"phrase":"run the next bead","mode":"bead_execution","references":["reference/work.md"],"queue_commands":["ddx work --once"],"tracker_mutation_allowed":false,"code_edits_allowed":true,"expected_next_action":"execute"}
 {"phrase":"execute a bead","mode":"bead_execution","references":["reference/work.md"],"queue_commands":["ddx try"],"tracker_mutation_allowed":false,"code_edits_allowed":true,"expected_next_action":"execute"}
 {"phrase":"do work","mode":"bead_execution","references":["reference/work.md"],"queue_commands":["ddx work"],"tracker_mutation_allowed":false,"code_edits_allowed":true,"expected_next_action":"execute"}
-{"phrase":"review this","mode":"review","references":["reference/review.md"],"queue_commands":["ddx bead review"],"tracker_mutation_allowed":false,"code_edits_allowed":false,"expected_next_action":"review"}
-{"phrase":"check this against the spec","mode":"review","references":["reference/review.md"],"queue_commands":["ddx bead review"],"tracker_mutation_allowed":false,"code_edits_allowed":false,"expected_next_action":"review"}
+{"phrase":"review this","mode":"review","references":["reference/review.md"],"queue_commands":["ddx bead show"],"tracker_mutation_allowed":false,"code_edits_allowed":false,"expected_next_action":"review"}
+{"phrase":"check this against the spec","mode":"review","references":["reference/review.md"],"queue_commands":["ddx bead show"],"tracker_mutation_allowed":false,"code_edits_allowed":false,"expected_next_action":"review"}
 {"phrase":"run a quorum review","mode":"review","references":["reference/review.md"],"queue_commands":[],"tracker_mutation_allowed":false,"code_edits_allowed":false,"expected_next_action":"review"}
 {"phrase":"create a bead for adding pagination","mode":"queue_steward","references":["reference/beads.md"],"queue_commands":["ddx bead create"],"tracker_mutation_allowed":true,"code_edits_allowed":false,"expected_next_action":"breakdown"}
 {"phrase":"file this as work","mode":"queue_steward","references":["reference/beads.md"],"queue_commands":["ddx bead create"],"tracker_mutation_allowed":true,"code_edits_allowed":false,"expected_next_action":"breakdown"}

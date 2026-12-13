@@ -10,33 +10,30 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DocumentDrivenDX/ddx/internal/activework"
-	agentpkg "github.com/DocumentDrivenDX/ddx/internal/agent"
 	"github.com/DocumentDrivenDX/ddx/internal/bead"
 	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 	gitpkg "github.com/DocumentDrivenDX/ddx/internal/git"
+	"github.com/DocumentDrivenDX/ddx/internal/gitlock"
 	"github.com/spf13/cobra"
 )
 
 // BeadStatusReport is the JSON payload emitted by `ddx bead status --json`.
-// It preserves the lifecycle counts while exposing the reconciled active-work
-// snapshot separately.
+// It reports tracker lifecycle and readiness counts.
 type BeadStatusReport struct {
-	Total             int                 `json:"total"`
-	Open              int                 `json:"open"`
-	InProgress        int                 `json:"in_progress"`
-	Closed            int                 `json:"closed"`
-	Blocked           int                 `json:"blocked"`
-	Proposed          int                 `json:"proposed"`
-	Cancelled         int                 `json:"cancelled"`
-	NeedsHuman        int                 `json:"needs_human"`
-	Ready             int                 `json:"ready"`
-	WorkerReady       int                 `json:"worker_ready"`
-	DependencyWaiting int                 `json:"dependency_waiting"`
-	ExternalBlocked   int                 `json:"external_blocked"`
-	OperatorAttention int                 `json:"operator_attention"`
-	ActiveWork        activework.Snapshot `json:"active_work"`
+	Total             int `json:"total"`
+	Open              int `json:"open"`
+	InProgress        int `json:"in_progress"`
+	Closed            int `json:"closed"`
+	Blocked           int `json:"blocked"`
+	Proposed          int `json:"proposed"`
+	Cancelled         int `json:"cancelled"`
+	NeedsHuman        int `json:"needs_human"`
+	Ready             int `json:"ready"`
+	WorkerReady       int `json:"worker_ready"`
+	DependencyWaiting int `json:"dependency_waiting"`
+	ExternalBlocked   int `json:"external_blocked"`
+	OperatorAttention int `json:"operator_attention"`
 }
 
 func (f *CommandFactory) newBeadCommand() *cobra.Command {
@@ -78,12 +75,9 @@ Examples:
 	cmd.AddCommand(f.newBeadDepCommand())
 	cmd.AddCommand(f.newBeadQueueCommand())
 	cmd.AddCommand(f.newBeadEvidenceCommand())
-	cmd.AddCommand(f.newBeadRoutingCommand())
 	cmd.AddCommand(f.newBeadImportCommand())
 	cmd.AddCommand(f.newBeadExportCommand())
 	cmd.AddCommand(f.newBeadMergeCommand())
-	cmd.AddCommand(f.newBeadReviewCommand())
-	cmd.AddCommand(f.newBeadMetricsCommand())
 	cmd.AddCommand(f.newBeadDoctorCommand())
 	cmd.AddCommand(f.newBeadCooldownCommand())
 	cmd.AddCommand(f.newBeadClearCooldownCommand())
@@ -95,8 +89,6 @@ Examples:
 	cmd.AddCommand(f.newBeadAcCheckCommand())
 	cmd.AddCommand(f.newBeadLintCommand())
 	cmd.AddCommand(f.newBeadValidateReadyCommand())
-	cmd.AddCommand(f.newBeadReplayCommand())
-	cmd.AddCommand(f.newBeadReplayBenchCommand())
 	cmd.AddCommand(f.newBeadReapCommand())
 
 	return cmd
@@ -182,7 +174,7 @@ func (f *CommandFactory) withBeadTrackerWriteLock(fn func() error) error {
 	if workspaceRoot == "" {
 		workspaceRoot = f.WorkingDir
 	}
-	return agentpkg.WithMainGitLock(workspaceRoot, "cmd_bead_write", fn)
+	return gitlock.WithMainGitLock(workspaceRoot, "cmd_bead_write", fn)
 }
 
 func (f *CommandFactory) resolveCommitSHA(commitSHA string) (string, error) {
@@ -304,7 +296,7 @@ func isReviewCloseBead(b *bead.Bead) bool {
 // out there. Ephemeral execute-bead attempt worktrees still redirect to the
 // primary workspace: their tracker snapshot is discarded (ddx-381f4171).
 func findBeadWorkspace(dir string) string {
-	if strings.Contains(filepath.ToSlash(dir), agentpkg.ExecuteBeadWtPrefix) {
+	if strings.Contains(filepath.ToSlash(dir), ".execute-bead-wt-") {
 		return gitpkg.FindNearestDDxWorkspace(dir)
 	}
 	return gitpkg.FindWorktreeDDxWorkspace(dir)
@@ -361,15 +353,7 @@ func (f *CommandFactory) beadStoreRoot() string {
 	return resolveBeadStoreRoot(workspaceRoot)
 }
 
-// beadStatusBackend is the narrowest sub-interface that satisfies both
-// `ddx bead status`'s own counts query and activework.Collect's
-// lease lookup requirement (ClaimLease is not part of bead.Backend).
-type beadStatusBackend interface {
-	bead.Backend
-	ClaimLease(id string) (bead.ClaimLeaseRecord, bool, error)
-}
-
-func (f *CommandFactory) beadStatusStore(projectRoot string) beadStatusBackend {
+func (f *CommandFactory) beadStatusStore(projectRoot string) bead.Backend {
 	inTree := filepath.Join(projectRoot, ddxroot.DirName)
 	if info, err := os.Stat(inTree); err == nil && info.IsDir() {
 		return bead.NewStore(inTree)
@@ -505,10 +489,10 @@ func (f *CommandFactory) newBeadCreateCommand() *cobra.Command {
 }
 
 func (f *CommandFactory) validateExecuteBeadCreate(cmd *cobra.Command, s bead.Backend, b *bead.Bead) error {
-	if os.Getenv(agentpkg.DDXModeEnvKey) != agentpkg.DDXModeBeadExecution {
+	if os.Getenv("DDX_MODE") != "bead_execution" {
 		return nil
 	}
-	currentID := strings.TrimSpace(os.Getenv(agentpkg.DDXBeadIDEnvKey))
+	currentID := strings.TrimSpace(os.Getenv("DDX_BEAD_ID"))
 	if currentID == "" {
 		return nil
 	}
@@ -545,7 +529,7 @@ func (f *CommandFactory) appendExecuteBeadCreateRejection(s bead.Backend, curren
 		return
 	}
 	body, _ := json.Marshal(map[string]any{
-		"attempt_id":      strings.TrimSpace(os.Getenv(agentpkg.DDXAttemptIDEnvKey)),
+		"attempt_id":      strings.TrimSpace(os.Getenv("DDX_ATTEMPT_ID")),
 		"attempted_title": b.Title,
 		"parent":          b.Parent,
 		"current_bead_id": currentID,
@@ -626,18 +610,6 @@ func (f *CommandFactory) newBeadShowCommand() *cobra.Command {
 				if err := json.Unmarshal(data, &obj); err != nil {
 					return err
 				}
-				workspaceRoot := f.beadWorkspaceRoot()
-				if workspaceRoot == "" {
-					workspaceRoot = f.WorkingDir
-				}
-				metrics, err := beadMetricsFor(workspaceRoot, b.ID)
-				if err != nil {
-					return err
-				}
-				if metrics == nil {
-					metrics = &beadMetricsSummary{}
-				}
-				obj["metrics"] = metrics
 				if lease, found, err := s.ClaimLease(b.ID); err != nil {
 					return err
 				} else if found {
@@ -684,22 +656,6 @@ func (f *CommandFactory) newBeadShowCommand() *cobra.Command {
 			if b.Extra != nil {
 				if sessionID, ok := b.Extra["session_id"]; ok && sessionID != "" {
 					fmt.Fprintf(out, "Session:  %v\n", sessionID)
-					// Try to resolve session details
-					if sess := f.resolveAgentSession(fmt.Sprint(sessionID)); sess != nil {
-						fmt.Fprintf(out, "Harness:  %s\n", sess.Harness)
-						if sess.Model != "" {
-							fmt.Fprintf(out, "Model:    %s\n", sess.Model)
-						}
-						if sess.Tokens > 0 {
-							fmt.Fprintf(out, "Tokens:   %d (in: %d, out: %d)\n", sess.Tokens, sess.InputTokens, sess.OutputTokens)
-						}
-						if sess.CostUSD > 0 {
-							fmt.Fprintf(out, "Cost:     $%.4f\n", sess.CostUSD)
-						}
-						if sess.Duration > 0 {
-							fmt.Fprintf(out, "Duration: %dms\n", sess.Duration)
-						}
-					}
 				}
 				if commitSHA, ok := b.Extra["closing_commit_sha"]; ok && commitSHA != "" {
 					fmt.Fprintf(out, "Commit:   %v\n", commitSHA)
@@ -1540,10 +1496,10 @@ type beadOperatorAttentionRow struct {
 // (ddx-dc23f001), the active-attempt wall-clock timeout, and the
 // consecutive-wedge guard (ddx-9714eaac).
 var wedgeReleaseReasons = map[string]bool{
-	agentpkg.FailureModeRouteResolutionTimeout:  true,
-	agentpkg.FailureModeProgressWatchdog:        true,
-	agentpkg.FailureModeAttemptWallClockTimeout: true,
-	agentpkg.FailureModeConsecutiveWedge:        true,
+	"route_resolution_timeout":   true,
+	"progress_watchdog":          true,
+	"attempt_wall_clock_timeout": true,
+	"consecutive_wedge":          true,
 }
 
 func (f *CommandFactory) newBeadOperatorAttentionCommand() *cobra.Command {
@@ -1968,7 +1924,7 @@ tracker. It never edits .ddx/beads.jsonl directly.`,
 func (f *CommandFactory) newBeadStatusCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status",
-		Short: "Show bead counts and active work",
+		Short: "Show bead counts",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			projectRoot := f.beadWorkspaceRoot()
@@ -1977,11 +1933,6 @@ func (f *CommandFactory) newBeadStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			activeWork, err := activework.Collect(projectRoot, s, time.Now().UTC())
-			if err != nil {
-				return err
-			}
-
 			asJSON, _ := cmd.Flags().GetBool("json")
 			if asJSON {
 				enc := json.NewEncoder(cmd.OutOrStdout())
@@ -2000,7 +1951,6 @@ func (f *CommandFactory) newBeadStatusCommand() *cobra.Command {
 					DependencyWaiting: counts.DependencyWaiting,
 					ExternalBlocked:   counts.ExternalBlocked,
 					OperatorAttention: counts.OperatorAttention,
-					ActiveWork:        activeWork,
 				}
 				return enc.Encode(report)
 			}
@@ -2013,10 +1963,6 @@ func (f *CommandFactory) newBeadStatusCommand() *cobra.Command {
 			fmt.Fprintf(out, "Blocked:            %d\n", counts.Blocked)
 			fmt.Fprintf(out, "Proposed:           %d\n", counts.Proposed)
 			fmt.Fprintf(out, "Cancelled:          %d\n", counts.Cancelled)
-			fmt.Fprintf(out, "Active workers:     %d\n", activeWork.Count)
-			if len(activeWork.BeadIDs) > 0 {
-				fmt.Fprintf(out, "Active bead IDs:    %s\n", strings.Join(activeWork.BeadIDs, ", "))
-			}
 			fmt.Fprintf(out, "Ready:              %d\n", counts.Ready)
 			fmt.Fprintf(out, "Worker ready:       %d\n", counts.WorkerReady)
 			fmt.Fprintf(out, "Dependency waiting: %d\n", counts.DependencyWaiting)

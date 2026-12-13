@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	agentpkg "github.com/DocumentDrivenDX/ddx/internal/agent"
 	"github.com/DocumentDrivenDX/ddx/internal/bead"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,7 +28,7 @@ func TestOperatorAttentionSurfacesWedgeReleases(t *testing.T) {
 	_, factory, store := setupBeadHumanEnv(t, routeBead, watchdogBead, wallClockBead, wedgeBead, noiseBead)
 
 	routeBody, _ := json.Marshal(map[string]any{
-		"reason":           agentpkg.FailureModeRouteResolutionTimeout,
+		"reason":           "route_resolution_timeout",
 		"bead_id":          routeBead.ID,
 		"attempt_id":       "attempt-route-1",
 		"last_activity_at": "2026-05-26T12:00:00Z",
@@ -38,7 +37,7 @@ func TestOperatorAttentionSurfacesWedgeReleases(t *testing.T) {
 	})
 	require.NoError(t, store.AppendEvent(routeBead.ID, bead.BeadEvent{
 		Kind:      "operator_attention",
-		Summary:   agentpkg.FailureModeRouteResolutionTimeout,
+		Summary:   "route_resolution_timeout",
 		Body:      string(routeBody),
 		Actor:     "worker-a",
 		Source:    "ddx work",
@@ -46,7 +45,7 @@ func TestOperatorAttentionSurfacesWedgeReleases(t *testing.T) {
 	}))
 
 	watchdogBody, _ := json.Marshal(map[string]any{
-		"reason":           agentpkg.FailureModeProgressWatchdog,
+		"reason":           "progress_watchdog",
 		"bead_id":          watchdogBead.ID,
 		"attempt_id":       "attempt-watchdog-1",
 		"last_activity_at": "2026-05-26T12:05:00Z",
@@ -55,7 +54,7 @@ func TestOperatorAttentionSurfacesWedgeReleases(t *testing.T) {
 	})
 	require.NoError(t, store.AppendEvent(watchdogBead.ID, bead.BeadEvent{
 		Kind:      "operator_attention",
-		Summary:   agentpkg.FailureModeProgressWatchdog,
+		Summary:   "progress_watchdog",
 		Body:      string(watchdogBody),
 		Actor:     "worker-a",
 		Source:    "ddx work",
@@ -63,7 +62,7 @@ func TestOperatorAttentionSurfacesWedgeReleases(t *testing.T) {
 	}))
 
 	wallClockBody, _ := json.Marshal(map[string]any{
-		"reason":           agentpkg.FailureModeAttemptWallClockTimeout,
+		"reason":           "attempt_wall_clock_timeout",
 		"bead_id":          wallClockBead.ID,
 		"attempt_id":       "attempt-wallclock-1",
 		"elapsed":          "30m1s",
@@ -73,7 +72,7 @@ func TestOperatorAttentionSurfacesWedgeReleases(t *testing.T) {
 	})
 	require.NoError(t, store.AppendEvent(wallClockBead.ID, bead.BeadEvent{
 		Kind:      "operator_attention",
-		Summary:   agentpkg.FailureModeAttemptWallClockTimeout,
+		Summary:   "attempt_wall_clock_timeout",
 		Body:      string(wallClockBody),
 		Actor:     "worker-a",
 		Source:    "ddx work",
@@ -81,17 +80,17 @@ func TestOperatorAttentionSurfacesWedgeReleases(t *testing.T) {
 	}))
 
 	wedgeBody, _ := json.Marshal(map[string]any{
-		"reason":           agentpkg.FailureModeConsecutiveWedge,
+		"reason":           "consecutive_wedge",
 		"bead_id":          wedgeBead.ID,
 		"count":            2,
 		"threshold":        2,
-		"last_reason":      agentpkg.FailureModeProgressWatchdog,
+		"last_reason":      "progress_watchdog",
 		"last_activity_at": "2026-05-26T12:10:00Z",
 		"diagnosis":        "bead wedged on 2 consecutive claims (>= threshold 2; last wedge \"progress_watchdog\"); stopped re-claiming and flagged for operator attention",
 	})
 	require.NoError(t, store.AppendEvent(wedgeBead.ID, bead.BeadEvent{
 		Kind:      "operator_attention",
-		Summary:   agentpkg.FailureModeConsecutiveWedge,
+		Summary:   "consecutive_wedge",
 		Body:      string(wedgeBody),
 		Actor:     "worker-a",
 		Source:    "ddx work",
@@ -121,25 +120,25 @@ func TestOperatorAttentionSurfacesWedgeReleases(t *testing.T) {
 	}
 
 	route := byBead[routeBead.ID]
-	assert.Equal(t, agentpkg.FailureModeRouteResolutionTimeout, route.Reason)
+	assert.Equal(t, "route_resolution_timeout", route.Reason)
 	assert.Equal(t, "attempt-route-1", route.AttemptID)
 	assert.Equal(t, "2026-05-26T12:00:00Z", route.LastActivityAt)
 	assert.Contains(t, route.Diagnosis, "route resolution exceeded")
 
 	watchdog := byBead[watchdogBead.ID]
-	assert.Equal(t, agentpkg.FailureModeProgressWatchdog, watchdog.Reason)
+	assert.Equal(t, "progress_watchdog", watchdog.Reason)
 	assert.Equal(t, "attempt-watchdog-1", watchdog.AttemptID)
 	assert.Equal(t, "2026-05-26T12:05:00Z", watchdog.LastActivityAt)
 	assert.Contains(t, watchdog.Diagnosis, "phase-empty heartbeats")
 
 	wallClock := byBead[wallClockBead.ID]
-	assert.Equal(t, agentpkg.FailureModeAttemptWallClockTimeout, wallClock.Reason)
+	assert.Equal(t, "attempt_wall_clock_timeout", wallClock.Reason)
 	assert.Equal(t, "attempt-wallclock-1", wallClock.AttemptID)
 	assert.Equal(t, "2026-05-26T12:06:00Z", wallClock.LastActivityAt)
 	assert.Contains(t, wallClock.Diagnosis, "active attempt exceeded")
 
 	wedge := byBead[wedgeBead.ID]
-	assert.Equal(t, agentpkg.FailureModeConsecutiveWedge, wedge.Reason)
+	assert.Equal(t, "consecutive_wedge", wedge.Reason)
 	assert.Equal(t, "2026-05-26T12:10:00Z", wedge.LastActivityAt)
 	assert.Contains(t, wedge.Diagnosis, "consecutive claims")
 

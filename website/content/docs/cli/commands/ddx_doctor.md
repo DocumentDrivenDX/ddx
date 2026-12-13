@@ -19,7 +19,6 @@ This command verifies:
 • Library path accessibility
 • Project structure and configuration
 • Development tool setup
-• AI integration readiness
 
 The doctor helps identify and resolve:
 • Installation issues
@@ -34,7 +33,6 @@ ddx doctor [flags]
 ### Options
 
 ```
-      --fix            Automatically remediate detected git-repo corruption (core.bare/core.worktree/core.hooksPath)
   -h, --help           help for doctor
       --paths string   Space-separated staged file paths; when set, only runs checks relevant to those paths (used by the ddx-validate pre-commit hook)
       --plugins        Audit installed plugins for manifest and skill issues

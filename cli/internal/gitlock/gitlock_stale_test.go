@@ -18,14 +18,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestMain clears Git hook settings before tests create temporary repositories.
+// TestMain isolates Git and DDx state for tests that create repositories.
 func TestMain(m *testing.M) {
 	for _, entry := range os.Environ() {
 		if name, _, ok := strings.Cut(entry, "="); ok && strings.HasPrefix(name, "GIT_") {
 			_ = os.Unsetenv(name)
 		}
 	}
-	os.Exit(m.Run())
+	os.Exit(runTestsInTempHome(m))
+}
+
+func runTestsInTempHome(m *testing.M) int {
+	home, err := os.MkdirTemp("", "ddx-gitlock-tests-*")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(home)
+	for key, value := range map[string]string{"HOME": home, "XDG_DATA_HOME": filepath.Join(home, "data")} {
+		if err := os.Setenv(key, value); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
+	return m.Run()
 }
 
 const (

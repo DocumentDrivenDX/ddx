@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
@@ -675,23 +676,23 @@ func TestInitGitignoreRules(t *testing.T) {
 
 func TestInitGitignoreRunStateMigration(t *testing.T) {
 	te := NewTestEnvironment(t, WithGitInit(false))
-	runCleanupCommandGit(t, te.Dir, "init", "-b", "main")
-	runCleanupCommandGit(t, te.Dir, "config", "user.email", "test@test.com")
-	runCleanupCommandGit(t, te.Dir, "config", "user.name", "Test")
+	runInitTestGit(t, te.Dir, "init", "-b", "main")
+	runInitTestGit(t, te.Dir, "config", "user.email", "test@test.com")
+	runInitTestGit(t, te.Dir, "config", "user.name", "Test")
 
 	ddxDir := filepath.Join(te.Dir, ddxroot.DirName)
 	require.NoError(t, os.MkdirAll(filepath.Join(ddxDir, "run-state"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(ddxDir, "run-state.json"), []byte(`{"attempt_id":"legacy-root"}`+"\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(ddxDir, "run-state", "legacy-attempt.json"), []byte(`{"attempt_id":"legacy-attempt"}`+"\n"), 0o644))
-	runCleanupCommandGit(t, te.Dir, "add", ".ddx/run-state.json", ".ddx/run-state/legacy-attempt.json")
-	runCleanupCommandGit(t, te.Dir, "commit", "-m", "test: track legacy run-state")
+	runInitTestGit(t, te.Dir, "add", ".ddx/run-state.json", ".ddx/run-state/legacy-attempt.json")
+	runInitTestGit(t, te.Dir, "commit", "-m", "test: track legacy run-state")
 
 	_, err := te.RunCommand("init")
 	require.NoError(t, err)
 
 	assert.FileExists(t, filepath.Join(ddxDir, "run-state.json"))
 	assert.FileExists(t, filepath.Join(ddxDir, "run-state", "legacy-attempt.json"))
-	assert.NotEmpty(t, runCleanupCommandGit(t, te.Dir, "ls-files", "--", ".ddx/run-state.json", ".ddx/run-state"),
+	assert.NotEmpty(t, runInitTestGit(t, te.Dir, "ls-files", "--", ".ddx/run-state.json", ".ddx/run-state"),
 		"init must not change the git index")
 
 	data, err := os.ReadFile(filepath.Join(te.Dir, ".gitignore"))
@@ -914,4 +915,13 @@ library:
 			}
 		})
 	}
+}
+
+func runInitTestGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "git %s\n%s", strings.Join(args, " "), string(out))
+	return strings.TrimSpace(string(out))
 }

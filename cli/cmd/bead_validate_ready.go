@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/DocumentDrivenDX/ddx/internal/agent"
 	"github.com/DocumentDrivenDX/ddx/internal/bead"
+	"github.com/DocumentDrivenDX/ddx/internal/bead/accheck"
 	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/spf13/cobra"
 )
@@ -15,16 +15,16 @@ import (
 // the bead and reports whether its acceptance criteria meet the configured
 // machine-measurability threshold.
 type validateReadyEntry struct {
-	ID              string                `json:"id"`
-	Title           string                `json:"title"`
-	Priority        int                   `json:"priority"`
-	Score           float64               `json:"score"`
-	VerifiableCount int                   `json:"verifiable_count"`
-	ProseCount      int                   `json:"prose_count"`
-	Total           int                   `json:"total"`
-	Threshold       float64               `json:"threshold"`
-	PassesThreshold bool                  `json:"passes_threshold"`
-	Items           []agent.ACQualityItem `json:"items,omitempty"`
+	ID              string                  `json:"id"`
+	Title           string                  `json:"title"`
+	Priority        int                     `json:"priority"`
+	Score           float64                 `json:"score"`
+	VerifiableCount int                     `json:"verifiable_count"`
+	ProseCount      int                     `json:"prose_count"`
+	Total           int                     `json:"total"`
+	Threshold       float64                 `json:"threshold"`
+	PassesThreshold bool                    `json:"passes_threshold"`
+	Items           []accheck.ACQualityItem `json:"items,omitempty"`
 }
 
 // validateReadyReport bundles the per-bead findings together with the
@@ -91,15 +91,12 @@ Examples:
   ddx bead validate-ready --threshold 0.75`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// ReadyExecution is not yet on bead.Backend; hold the concrete
-			// construction result as the narrow PreviewQueueStore interface.
-			var s agent.PreviewQueueStore = f.beadStoreConcrete()
-			beads, err := s.ReadyExecution()
+			beads, err := f.beadStoreConcrete().ReadyExecution()
 			if err != nil {
 				return fmt.Errorf("ready-execution: %w", err)
 			}
 
-			threshold := agent.DefaultACQualityMinScore
+			threshold := accheck.DefaultACQualityMinScore
 			workspaceRoot := f.beadWorkspaceRoot()
 			if workspaceRoot == "" {
 				workspaceRoot = f.WorkingDir
@@ -140,7 +137,7 @@ func buildValidateReadyReport(beads []bead.Bead, threshold float64) validateRead
 	entries := make([]validateReadyEntry, 0, len(beads))
 	failing := 0
 	for _, b := range beads {
-		result := agent.CheckACQuality(b.Acceptance, threshold)
+		result := accheck.CheckACQuality(b.Acceptance, threshold)
 		entry := validateReadyEntry{
 			ID:              b.ID,
 			Title:           b.Title,

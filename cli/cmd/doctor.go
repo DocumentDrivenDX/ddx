@@ -16,7 +16,6 @@ import (
 	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 	gitpkg "github.com/DocumentDrivenDX/ddx/internal/git"
-	"github.com/DocumentDrivenDX/ddx/internal/gitrepohealth"
 	"github.com/DocumentDrivenDX/ddx/internal/metaprompt"
 	"github.com/DocumentDrivenDX/ddx/internal/registry"
 	"github.com/spf13/cobra"
@@ -34,12 +33,14 @@ type DiagnosticIssue struct {
 
 // runDoctor implements the doctor command logic
 func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
+	if cmd.Flags().Changed("fix") {
+		return retiredNotice(cmd, retiredDoctorFix)
+	}
 	pathsStr, _ := cmd.Flags().GetString("paths")
 	if pathsStr != "" {
 		return f.runDoctorScoped(strings.Fields(pathsStr))
 	}
 	verbose, _ := cmd.Flags().GetBool("verbose")
-	fix, _ := cmd.Flags().GetBool("fix")
 
 	fmt.Println("🩺 DDx Installation Diagnostics")
 	fmt.Println("=====================================")
@@ -107,18 +108,6 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 		fmt.Println("⚠️  Configuration Issues (non-critical)")
 	}
 
-	// Check 3b: Legacy DDx-side model catalog file.
-	fmt.Print("✓ Checking Legacy Model Catalog... ")
-	if legacyCatalog := checkLegacyModelCatalogFile(); legacyCatalog != nil {
-		fmt.Println("⚠️  Legacy DDx-side model catalog found")
-		for _, r := range legacyCatalog.Remediation {
-			fmt.Printf("   💡 %s\n", r)
-		}
-		issues = append(issues, *legacyCatalog)
-	} else {
-		fmt.Println("✅ No legacy DDx-side model catalog file")
-	}
-
 	// Check 3c: Pinned Vale prose checker.
 	fmt.Print("✓ Checking Prose Checker... ")
 	proseCheck := checkProseChecker()
@@ -147,32 +136,12 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 		fmt.Println("✅ Git Available")
 	} else {
 		fmt.Println("❌ Git Not Found")
-		fmt.Println("   Git is required for DDX synchronization features")
+		fmt.Println("   Git is required for DDx document history")
 		allGood = false
 	}
 
-	// Check 4b: Git Repo Health (core.bare / core.worktree / core.hooksPath corruption)
-	fmt.Print("✓ Checking Git Repo Health... ")
-	repoIssues := checkGitRepoHealth(f.WorkingDir, fix)
-	if len(repoIssues) == 0 {
-		fmt.Println("✅ Git Repo Clean")
-	} else {
-		if fix {
-			fmt.Printf("🔧 Git Repo Issues Fixed (%d)\n", len(repoIssues))
-		} else {
-			fmt.Printf("⚠️  Git Repo Issues (%d) — re-run with --fix to remediate\n", len(repoIssues))
-		}
-		for _, issue := range repoIssues {
-			fmt.Printf("   ⚠️  %s\n", issue.Description)
-			for _, r := range issue.Remediation {
-				fmt.Printf("   💡 %s\n", r)
-			}
-		}
-		issues = append(issues, repoIssues...)
-	}
-
 	// Check 4b2: Default-branch tracking (network-free; no fetch). Surfaces
-	// detached HEAD / upstream vs origin/HEAD mismatch before queue drains.
+	// detached HEAD / upstream vs origin/HEAD mismatch for tracker workspaces.
 	fmt.Print("✓ Checking Default Branch Tracking... ")
 	dbpIssues := checkDefaultBranchPreflight(f.WorkingDir)
 	if len(dbpIssues) == 0 {
@@ -336,23 +305,6 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 			allGood = false
 			issues = append(issues, pluginIssues...)
 		}
-	}
-
-	// Check 11: Sync failure marker — surfaces aborted 'ddx sync' runs.
-	fmt.Print("✓ Checking Sync Status... ")
-	syncFailurePath := ddxroot.JoinLocation(f.WorkingDir, "sync-failure.json")
-	if ws := gitpkg.FindNearestDDxWorkspace(f.WorkingDir); ws != "" {
-		syncFailurePath = ddxroot.JoinLocation(ws, "sync-failure.json")
-	}
-	if syncIssue := checkSyncFailure(syncFailurePath); syncIssue != nil {
-		fmt.Println("⚠️  Sync aborted")
-		fmt.Printf("   ⚠️  %s\n", syncIssue.Description)
-		for _, r := range syncIssue.Remediation {
-			fmt.Printf("   💡 %s\n", r)
-		}
-		issues = append(issues, *syncIssue)
-	} else {
-		fmt.Println("✅ Sync Status")
 	}
 
 	// Check 13: package.json locations — detect missing/stale node_modules.
@@ -575,28 +527,6 @@ func checkConfiguration(workingDir string) bool {
 	}
 	_, err := config.LoadWithWorkingDir(workingDir)
 	return err == nil
-}
-
-func checkLegacyModelCatalogFile() *DiagnosticIssue {
-	homeDir, err := os.UserHomeDir()
-	if err != nil || homeDir == "" {
-		return nil
-	}
-	path := ddxroot.JoinHome(homeDir, "model-catalog.yaml")
-	if _, err := os.Stat(path); err != nil {
-		return nil
-	}
-	return &DiagnosticIssue{
-		Type:        "legacy_model_catalog",
-		Description: "Legacy DDx-side model catalog file is still present",
-		Remediation: []string{
-			fmt.Sprintf("Remove %s", path),
-			"Use the upstream agent service routing model instead of the retired DDx-side catalog file",
-		},
-		SystemInfo: map[string]string{
-			"path": path,
-		},
-	}
 }
 
 type proseCheckerStatus struct {
@@ -944,34 +874,6 @@ func installedEntryRootCandidate(entry registry.InstalledEntry) string {
 	return strings.TrimSpace(entry.Source)
 }
 
-// checkGitRepoHealth detects git-repo corruption from prior ddx incidents:
-//  1. core.bare=true on a repo that has a working tree (not actually bare)
-//  2. Stray core.worktree that does not match the actual toplevel
-//  3. Local core.hooksPath that prevents lefthook from managing hook sync
-//  4. extensions.worktreeConfig not enabled (warning only)
-//
-// If fix is true, conditions (1), (2), and (3) are remediated with git config unset.
-// (4) is always a warning — never auto-fixed, since enabling per-worktree config
-// is a user-facing choice.
-func checkGitRepoHealth(workingDir string, fix bool) []DiagnosticIssue {
-	repoIssues := gitrepohealth.Check(workingDir, fix)
-	if len(repoIssues) == 0 {
-		return nil
-	}
-	issues := make([]DiagnosticIssue, 0, len(repoIssues))
-	for _, issue := range repoIssues {
-		issues = append(issues, DiagnosticIssue{
-			Type:        issue.Type,
-			Description: issue.Description,
-			Remediation: issue.Remediation,
-		})
-	}
-	return issues
-}
-
-// checkDefaultBranchPreflight runs the network-free default-branch diagnostic
-// and maps hard-fail / warn results into DiagnosticIssue rows for ddx doctor.
-// Pass results produce no issues. Does not fetch (P9).
 func checkDefaultBranchPreflight(workingDir string) []DiagnosticIssue {
 	res := gitpkg.CheckDefaultBranchPreflight(workingDir)
 	if res.Pass() {
@@ -1006,7 +908,6 @@ func checkDefaultBranchPreflight(workingDir string) []DiagnosticIssue {
 	case gitpkg.DefaultBranchBehind:
 		remediation = []string{
 			res.Message,
-			"ddx sync",
 			"git pull --ff-only",
 		}
 	case gitpkg.DefaultBranchMissingOriginHEAD:
@@ -1160,7 +1061,7 @@ func checkStaleWorktreesMaster(workingDir string) *DiagnosticIssue {
 
 	desc := fmt.Sprintf("worktrees.json master path does not exist: %s", registry.Master)
 	remediation := []string{
-		"Run 'ddx project worktree master <correct-path>' to update the master pointer",
+		"Inspect worktree paths with 'git worktree list'",
 		"Or remove the stale master entry from .ddx/worktrees.json manually",
 	}
 

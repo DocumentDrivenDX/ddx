@@ -30,8 +30,6 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        # Fizeau v0.14.32 does not currently cross-compile for Windows
-        # (github.com/easel/fizeau/internal/discoverycache uses syscall.Kill).
         os: [linux, darwin]
         arch: [amd64, arm64]
     defaults:
@@ -92,23 +90,6 @@ jobs:
         name: e2e-test-output
         path: e2e-test-output.txt
         retention-days: 7
-
-    - name: Render execute-bead prompt-size report
-      env:
-        DDX_PROMPT_SIZE_REPORT: ${{ github.workspace }}/prompt-size-report.txt
-      run: go test -v ./internal/agent -run '^TestPromptSizeReport$' -count=1 2>&1 | tee ../prompt-size-report.log
-
-    - name: Upload prompt-size report
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: prompt-size-report
-        path: |
-          prompt-size-report.txt
-          prompt-size-report.json
-          prompt-size-report.log
-        retention-days: 14
-
 
   frontend-e2e:
     name: Document Browser Playwright E2E
@@ -184,10 +165,6 @@ jobs:
     - name: Generate timing summary
       if: always()
       run: go run ./tools/test-timing < ../test-output.json > ../test-timing-summary.md
-
-    - name: Check internal/agent headroom
-      if: always()
-      run: go run ./tools/test-timing -timeout 600 -headroom-pct 20 -fail-on-headroom-loss -package internal/agent < ../test-output.json
 
     - name: Upload test timing artifacts
       if: always()

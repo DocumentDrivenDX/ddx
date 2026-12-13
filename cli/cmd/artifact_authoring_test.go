@@ -270,3 +270,10 @@ func TestArtifactCheckOutBeforeFirstCheckInNeedsNoExport(t *testing.T) {
 	assert.Contains(t, string(updated), "Identity and description only")
 	assert.False(t, strings.Contains(string(updated), "export:"))
 }
+
+func writeArtifactDoc(t *testing.T, workingDir, artifactID string) {
+	t.Helper()
+	path := filepath.Join(workingDir, "docs", artifactID+".md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte("---\nddx:\n  id: "+artifactID+"\n---\n# "+artifactID+"\n"), 0o644))
+}

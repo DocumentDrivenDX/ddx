@@ -3,7 +3,6 @@ package metaprompt
 import (
 	"os"
 
-	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 )
 
@@ -27,7 +26,7 @@ func keepMetaPromptReachability() {
 		return
 	}
 
-	tempRoot, err := config.MkdirExecutionScratch("", "ddx-metaprompt-keepalive")
+	tempRoot, err := os.MkdirTemp("", "ddx-metaprompt-keepalive")
 	if err != nil {
 		return
 	}

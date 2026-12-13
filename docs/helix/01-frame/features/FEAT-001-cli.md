@@ -22,7 +22,7 @@ Active scope follows [ADR-031](../../02-design/adr/ADR-031-ddx-is-a-document-too
 ## Overview
 
 The `ddx` CLI manages the document library, graph, browser, history, skills,
-plugins and personas. Tracker and execution primitives are pending retirement.
+plugins and personas. The tracker remains available during the transition.
 
 ## Requirements
 
@@ -65,15 +65,10 @@ removal and an alternative in one line, then exit with a nonzero status.
 `ddx doc browse` opens the document browser. Run agents directly.
 
 **Execution Service (pending retirement)**
-26. `ddx exec list [--artifact ID]` — list execution definitions
-27. `ddx exec show <id>` — show one execution definition
-28. `ddx exec validate <id>` — validate an execution definition and its linked artifacts
-29. `ddx exec run <id>` — execute a definition and persist an immutable run record
-30. `ddx exec log <run-id>` — show captured raw logs for one run
-31. `ddx exec result <run-id>` — show structured result data for one run
-32. `ddx exec history [--artifact ID] [--definition ID]` — inspect historical runs
-32b. `ddx exec define <name> --artifact <id> --command <cmd>` — create an execution definition
-32c. `ddx metric validate/run/history/compare/trend` — metric projections over execution substrate
+26. Retired execution, metrics, status and cleanup commands print a one-line
+    notice with guidance. See the upgrade notes in [CHANGELOG.md](../../../../CHANGELOG.md).
+27. `ddx artifact check-in` and `ddx artifact check-out` move artifacts between
+    the graph and an external authoring tool.
 
 **Document Graph (implemented — FEAT-007)**
 33. `ddx doc graph` — show document dependency graph
@@ -102,7 +97,7 @@ removal and an alternative in one line, then exit with a nonzero status.
 **DDx Skills (not started — FEAT-011)**
 42. DDx ships one agent-facing `ddx` skill for its own CLI operations
 43. Skills are installed project-locally to `<projectRoot>/.agents/skills/ddx` and `<projectRoot>/.claude/skills/ddx` (FEAT-015: home-directory targets retired)
-44. Core skill: `ddx` routes bead, queue, review, execution, install, and status guidance
+44. The core `ddx` skill covers documents, tracker, review and installation guidance.
 45. Skills validate inputs, suggest flags, and provide contextual guidance that the raw CLI doesn't
 46. `ddx init` registers DDx skills alongside library content
 
@@ -110,7 +105,7 @@ removal and an alternative in one line, then exit with a nonzero status.
 
 - **Repo-root awareness:** On startup, `ddx` resolves the git repository root
   via `git rev-parse --show-toplevel` and uses it as the project working
-  directory. All `.ddx/` operations (config, beads, agent logs, plugins) are
+  directory. All `.ddx/` operations (config, beads, plugins) are
   anchored to the repo root regardless of which subdirectory the user invokes
   `ddx` from. If the current directory is not inside a git repository, `ddx`
   falls back to the current working directory. This prevents silent workspace

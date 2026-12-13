@@ -17,26 +17,49 @@ func TestRetiredCommandsPrintOneLineAndFail(t *testing.T) {
 	dir := t.TempDir()
 	for _, tc := range []struct {
 		args []string
+		name string
 		hint string
 	}{
-		{[]string{"server", "start", "--tsnet"}, "Remove any installed background service using the README"},
-		{[]string{"worker", "enable"}, "Run your agent directly"},
-		{[]string{"try", "ddx-example"}, "Run your agent directly"},
-		{[]string{"work", "--watch"}, "Run your agent directly"},
-		{[]string{"run", "--help"}, "Run your agent directly"},
+		{[]string{"server", "start", "--tsnet"}, "server", "Remove any installed background service using the README"},
+		{[]string{"worker", "enable"}, "worker", "Run your agent directly"},
+		{[]string{"try", "ddx-example"}, "try", "Run your agent directly"},
+		{[]string{"work", "--watch"}, "work", "Run your agent directly"},
+		{[]string{"run", "--help"}, "run", "Run your agent directly"},
+		{[]string{"exec", "run", "x"}, "exec", "Run your agent directly"},
+		{[]string{"metric", "validate"}, "metric", "Use your agent's reporting"},
+		{[]string{"metrics", "summary"}, "metrics", "Use your agent's reporting"},
+		{[]string{"ac", "run"}, "ac", "ddx bead ac-check"},
+		{[]string{"log"}, "log", "ddx doc history"},
+		{[]string{"status"}, "status", "ddx doc changed"},
+		{[]string{"sync"}, "sync", "Git workflow"},
+		{[]string{"checkpoint"}, "checkpoint", "using Git"},
+		{[]string{"project", "worktree"}, "project", "desired project directory"},
+		{[]string{"cleanup", "--dry-run"}, "cleanup", "manual cleanup"},
+		{[]string{"artifact", "regenerate", "ART-001"}, "artifact regenerate", "ddx artifact check-in"},
+		{[]string{"bead", "replay"}, "bead replay", "ddx bead show"},
+		{[]string{"bead", "replay-bench"}, "bead replay-bench", "benchmarking tools"},
+		{[]string{"bead", "review"}, "bead review", "Run your reviewer directly"},
+		{[]string{"bead", "routing"}, "bead routing", "Configure routing in your agent"},
+		{[]string{"bead", "metrics"}, "bead metrics", "Use your agent's reporting"},
 	} {
 		out, code := runInDir(t, binary, dir, tc.args...)
 		require.NotZero(t, code, "%v: %s", tc.args, out)
-		assert.Contains(t, out, "ddx "+tc.args[0]+" was removed")
+		assert.Contains(t, out, "ddx "+tc.name+" was removed")
 		assert.Contains(t, out, tc.hint)
 		if tc.args[0] == "server" {
 			assert.Contains(t, out, "#upgrading-from-a-release-with-the-server")
 			assert.Contains(t, out, "Use ddx doc browse")
 		}
 		assert.Equal(t, 1, strings.Count(out, "\n"), "%v: %s", tc.args, out)
-		help, helpCode := runInDir(t, binary, dir, "help", tc.args[0])
+		help, helpCode := runInDir(t, binary, dir, append([]string{"help"}, strings.Fields(tc.name)...)...)
 		assert.Equal(t, code, helpCode, "%s help exit code", tc.args[0])
 		assert.Equal(t, out, help, "%s help text", tc.args[0])
+	}
+	for _, args := range [][]string{{"doctor", "--fix"}, {"bead", "doctor", "--dangling"}} {
+		out, code := runInDir(t, binary, dir, args...)
+		require.NotZero(t, code, "%v: %s", args, out)
+		assert.Contains(t, out, "ddx "+strings.Join(args, " ")+" was removed")
+		assert.Equal(t, 1, strings.Count(out, "\n"), "%v: %s", args, out)
 	}
 }
 

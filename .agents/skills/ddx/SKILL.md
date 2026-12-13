@@ -139,9 +139,8 @@ exact definitions.
   `ddx update [<plugin>]`.
 - **Upgrade** — replace the DDx binary with a newer release.
   `ddx upgrade`.
-- **Review** — two distinct concepts. **Bead review**
-  (`ddx bead review <id>`) grades a completed bead against its
-  acceptance criteria. **Comparison/adversarial review** is a workflow skill
+- **Review** — two distinct concepts. **Bead review** grades a completed bead against its
+  acceptance criteria. Read the bead using `ddx bead show <id>` and run the reviewer directly. **Comparison/adversarial review** is a workflow skill
   composition over `ddx run`, not a core quorum flag. See `reference/review.md`.
 - **Governing artifact** — the document that authorizes a bead's
   work: a FEAT-\*, SD-\*, TD-\*, or ADR-\* under `docs/`. Referenced

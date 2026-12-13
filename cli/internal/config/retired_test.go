@@ -21,10 +21,10 @@ func retireSettings(t *testing.T) {
 	require.NoError(t, json.Unmarshal(saved, &parsed))
 	properties := parsed["properties"].(map[string]any)
 	for _, key := range retirableKeys {
-		if key == "server" {
-			require.NotContains(t, properties, key, "the retired server setting must stay out of the schema")
+		if key == "git" {
+			require.Contains(t, properties, key)
 		} else {
-			require.Contains(t, properties, key, "every other retirable key must still be in the schema")
+			require.NotContains(t, properties, key)
 		}
 		delete(properties, key)
 	}
@@ -52,10 +52,6 @@ func decode(t *testing.T, data []byte) map[string]any {
 func TestRetiredSettings_AreSkippedWhenReading(t *testing.T) {
 	// A removed provider field and a value of the wrong type.
 	text := []byte("version: \"1.0\"\n" + library + "agent:\n  model: x\nexecutions: [odd]\n")
-	_, err := ParseSettings("config.yaml", text)
-	require.Error(t, err, "while the key is in the schema it is checked as before")
-
-	retireSettings(t)
 	cfg, err := ParseSettings("config.yaml", text)
 	require.NoError(t, err)
 	assert.Equal(t, "p", cfg.Library.Path)

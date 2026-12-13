@@ -3,7 +3,7 @@
 ## Mode note
 
 This reference covers **explicit `review` mode**: requests that name review as
-the primary action — "review this", "check against spec", `ddx bead review <id>`.
+the primary action such as "review this" or "check against spec".
 
 If the user said "review with fresh eyes", "fold in this guidance and review
 again", or any broad orientation phrase, they are in **`interactive-steward`**
@@ -19,23 +19,13 @@ DDx has two distinct review concepts. They are **not interchangeable**.
 
 | Concept | Command | What it does |
 |---|---|---|
-| **Bead review** | `ddx bead review <id>` | Grades a bead's implementation against its declared acceptance criteria. Per-AC verdict with evidence. |
+| **Bead review** | Review directly using `ddx bead show <id>` for the criteria | Grades a bead's implementation against its declared acceptance criteria. Per-AC verdict with evidence. |
 | **Comparison/adversarial review** | workflow skill composition over `ddx run` | Dispatches review prompts across multiple roles or configured agent routes and aggregates the verdicts. Used for high-stakes or adversarial checks. |
 
 ## Bead review
 
-```bash
-ddx bead review <bead-id>
-```
-
-Generates a review-ready prompt that includes:
-
-- Bead title, description, acceptance criteria (verbatim).
-- Governing artifact content (follows `spec-id`).
-- The diff since the bead's base commit. Paths from legacy execution-evidence
-  commits are excluded for backward-compatible review (see ddx-39e27896);
-  current attempts keep `.ddx/executions/` local and never commit it.
-- Review instructions: output contract, verdict taxonomy.
+Read the bead with `ddx bead show <bead-id>`. Give the reviewer the
+description, acceptance criteria, governing artifact and the change diff.
 
 The reviewer (whoever receives the prompt — a human, `ddx run`, or a workflow
 skill composition) produces a structured verdict:
@@ -141,9 +131,8 @@ spawn, or run inline.
 ## CLI reference
 
 ```bash
-# Bead review (single-reviewer AC grading)
-ddx bead review <id>                           # generate review prompt
-ddx bead review <id> --execute --harness claude  # dispatch and grade
+# Read the criteria and run the review directly
+ddx bead show <id>
 ddx bead evidence add <id> --type review --body r.md  # store review
 
 # Comparison review (workflow composition)
@@ -151,4 +140,4 @@ ddx run --persona code-reviewer --prompt review.md > review-code.md
 ddx run --persona architect --prompt review.md > review-arch.md
 ```
 
-Full flag list: `ddx bead review --help`, `ddx run --help`.
+Full flag list: `ddx bead show --help`, `ddx run --help`.

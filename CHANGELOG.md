@@ -15,6 +15,49 @@ The server, its web UI and the `worker`, `try`, `work` and `run` commands
 were removed under ADR-031, along with `ddx doctor --apply` and
 `ddx doctor --unjam`. Use `ddx doc browse` for documents and run agents directly.
 
+### Removed DDx agent execution and reporting
+
+DDx removed its agent runner, `exec`, `ac`, `metric`, `metrics`, `log`, `status`,
+`sync`, `checkpoint`, `project`, `cleanup`, and `artifact regenerate`. Bead replay,
+review, routing, metrics and `bead doctor --dangling` also went away. Run
+agents and reviewers directly. Fizeau already runs agents, so this change
+transfers no functionality to it. Use `ddx doc history`, `ddx doc diff` and
+`ddx doc changed` for document history, and `ddx artifact check-in` and
+`ddx artifact check-out` for external authoring.
+
+Earlier settings, run records and worktrees remain on disk. To clean up by hand,
+start in the main checkout and run `git worktree list --porcelain`. Check the
+status of each old DDx worktree and save any changes you want to keep. When
+an old worktree is clean and idle, remove it with `git worktree remove -- <path>`.
+Use `git worktree prune --dry-run` to preview stale records for missing
+directories before running `git worktree prune`.
+
+Look for leftover scratch folders in the former `DDX_EXEC_WT_DIR` or
+`executions.temp_worktree_root` location and its parent. The default was
+the user cache under `ddx/exec-wt` (`~/Library/Caches/ddx/exec-wt` on macOS
+and usually `~/.cache/ddx/exec-wt` on Linux), with a fallback under the system
+temp directory at `ddx-exec-wt`. Inspect sibling `ddx-*` scratch directories
+individually. Delete only confirmed idle scratch after checking for work you
+want to keep. Historical run records may still be under `.ddx/executions` or
+`.ddx/runs`.
+
+`ddx doctor --fix` used to unset incorrect repo-local `core.bare`,
+`core.worktree` and `core.hooksPath` values. Inspect those settings in the
+affected repository:
+
+```sh
+git config --local --show-origin --get core.bare
+git config --local --show-origin --get core.worktree
+git config --local --show-origin --get-all core.hooksPath
+```
+
+If `core.bare=true` is wrong for a regular checkout, use
+`git config --local --unset core.bare`. If `core.worktree` incorrectly
+redirects the checkout, use `git config --local --unset core.worktree`.
+If a stray local hooks override points to stale hooks, use
+`git config --local --unset-all core.hooksPath`. Reinstall the intended hooks
+with your project's hook installer. Keep deliberate settings.
+
 ### Fixed: demo recordings that exit before they produce frames
 
 `scripts/demos/cast-guard.sh` retries an asciinema cast whose output events total under 64 bytes. The render step skips a cast that stays under that floor instead of failing the whole demos workflow.
@@ -33,7 +76,7 @@ On Linux, execution cleanup attributes a process to a worktree from an open file
 
 ### Fixed: package timing headroom
 
-`cli/tools/test-timing` reports package elapsed time and can exit non-zero when a package exceeds its timeout headroom. CI checks `internal/agent` against a 600-second timeout and 20% headroom.
+`cli/tools/test-timing` reports package elapsed time and can exit non-zero when a package exceeds its timeout headroom. The former headroom check targeted the since-removed agent package.
 
 ### Fixed: docs that advertised `ddx mcp` commands
 

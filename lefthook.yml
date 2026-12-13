@@ -136,75 +136,6 @@ pre-commit:
         - merge
         - rebase
 
-    # FEAT-022 evidence-lint: structural sink coverage for the
-    # no-unbounded-prompts invariant. Scoped to packages containing
-    # staged files, with diagnostics filtered to only those staged
-    # files so existing violations in untouched packages don't block
-    # unrelated commits. Stages B–E migrate the remaining historical
-    # sites; full-tree enforcement lives in the `ci` block below.
-    evidence-lint:
-      <<: *go_checks
-      name: "Evidence Lint (no-unbounded-prompts)"
-      glob: "cli/**/*.go"
-      run: |
-        staged=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^cli/.+\.go$' || true)
-        [ -z "$staged" ] && exit 0
-        pkgs=$(printf '%s\n' "$staged" | xargs -n1 dirname | sort -u | sed 's|^cli/|./|' | grep -v '/testdata/' | grep -v '^\./tools/lint/evidencelint' || true)
-        [ -z "$pkgs" ] && exit 0
-        out=$(go run ./tools/lint/evidencelint/cmd/evidencelint $pkgs 2>&1) || true
-        violations=""
-        for f in $staged; do
-          bare="${f#cli/}"
-          m=$(printf '%s\n' "$out" | grep "/$bare:" || true)
-          if [ -n "$m" ]; then
-            violations="$violations$m"$'\n'
-          fi
-        done
-        if [ -n "$violations" ]; then
-          printf '%s' "$violations"
-          exit 1
-        fi
-        exit 0
-      skip:
-        - merge
-        - rebase
-      fail_text: "Unbounded prompt sink detected in staged file. Route through internal/evidence or add `// evidence:allow-unbounded reason=\"...\"`."
-
-    # SD-024 Stage 4 runtime-lint: forbidden durable-knob fields on
-    # *Runtime structs and reintroduction of legacy *Options types.
-    # Scoped to packages containing staged files, with diagnostics
-    # filtered to only those staged files so existing violations in
-    # untouched packages don't block unrelated commits. The full-tree
-    # gate in the `ci` block fires once the RunOptions/CompareOptions/
-    # QuorumOptions retirement beads land.
-    runtime-lint:
-      <<: *go_checks
-      name: "Runtime Lint (SD-024 forbidden runtime fields + legacy options)"
-      glob: "cli/**/*.go"
-      run: |
-        staged=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^cli/.+\.go$' || true)
-        [ -z "$staged" ] && exit 0
-        pkgs=$(printf '%s\n' "$staged" | xargs -n1 dirname | sort -u | sed 's|^cli/|./|' | grep -v '/testdata/' | grep -v '^\./tools/lint/runtimelint' || true)
-        [ -z "$pkgs" ] && exit 0
-        out=$(go run ./tools/lint/runtimelint/cmd/runtimelint $pkgs 2>&1) || true
-        violations=""
-        for f in $staged; do
-          bare="${f#cli/}"
-          m=$(printf '%s\n' "$out" | grep "/$bare:" || true)
-          if [ -n "$m" ]; then
-            violations="$violations$m"$'\n'
-          fi
-        done
-        if [ -n "$violations" ]; then
-          printf '%s' "$violations"
-          exit 1
-        fi
-        exit 0
-      skip:
-        - merge
-        - rebase
-      fail_text: "Forbidden runtime-struct field or legacy *Options type in staged file. Move durable knobs to config.ResolvedConfig and use the *Runtime pair (SD-024 §Stage 4 / TD-024 §Lint rule)."
-
     # Phase 2 spec-honesty gate: read-only docs/helix corpus scan for
     # stale observations, duplicate ids, and unverifiable status stamps.
     # Scoped to staged docs/helix Markdown files; the command itself
@@ -501,7 +432,7 @@ ci:
       name: "Full Go test suite"
       root: "cli/"
       # -timeout 30m: Go's default is 10m PER PACKAGE, which cmd and
-      # internal/agent already exceed on CI hardware. A kill truncates the
+      # long integration packages can exceed on CI hardware. A kill truncates the
       # package mid-run, so CI reports failure and silently skips the
       # remaining tests (cmd coverage fell to 33% vs 68% locally).
       run: . ../scripts/clear-git-local-env.sh && go test -race -cover -timeout 30m ./...
@@ -548,27 +479,6 @@ ci:
       root: "cli/"
       run: 'go build -v ./...'
 
-    # FEAT-022 evidence-lint: structural sink coverage. Repo-wide
-    # invariant check; runs in CI even when no Go files were staged
-    # in the triggering commit so historical regressions still surface.
-    evidence-lint-all:
-      <<: *go_checks
-      name: "Evidence Lint (no-unbounded-prompts) — full tree"
-      root: "cli/"
-      run: 'go run ./tools/lint/evidencelint/cmd/evidencelint ./...'
-
-    # SD-024 Stage 4 runtime-lint: full-tree gate. The pre-commit hook
-    # only checks staged-package diagnostics; this CI gate enforces the
-    # post-cleanup invariant — zero forbidden runtime fields and zero
-    # legacy *Options types anywhere in cli/. Activated now that the
-    # RunOptions/CompareOptions/QuorumOptions/ExecuteBeadOptions
-    # retirement beads have all landed (ddx-ade5ebb3, ddx-a8eaef0a).
-    runtime-lint-all:
-      <<: *go_checks
-      name: "Runtime Lint (SD-024 forbidden runtime fields + legacy options) — full tree"
-      root: "cli/"
-      run: 'go run ./tools/lint/runtimelint/cmd/runtimelint ./...'
-
     # Phase 2 spec-honesty full-tree gate. The pre-commit hook only
     # runs when docs/helix Markdown files are staged; CI enforces the
     # corpus-wide invariant on every run.
@@ -597,20 +507,6 @@ ci:
           exit 1
         fi
         exit 0
-
-    # FEAT-006 routing-lint: dead-code / anti-reintroduction gate for
-    # the compensating DDx-side routing helpers retired by ddx-3bd7396a
-    # (parent epic ddx-fdd3ea36 §AC#7, cleanup bead ddx-653f6ac9). Fails
-    # CI if any of ResolveProfileLadder, ResolveTierModelRef,
-    # AdaptiveMinTier, workersByHarness, or the retired --escalate /
-    # --override-model / agent.routing.profile_ladders /
-    # agent.routing.model_overrides flag/config tokens reappear in
-    # cli/ Go source.
-    routing-lint-all:
-      <<: *go_checks
-      name: "Routing Lint (FEAT-006 compensating-routing helpers retired) — full tree"
-      root: "cli/"
-      run: 'go run ./tools/lint/routinglint/cmd/routinglint ./...'
 
     docs-routing-lint:
       name: "Docs Routing Lint (legacy DDx routing surfaces allowlisted)"

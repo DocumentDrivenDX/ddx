@@ -125,7 +125,7 @@ func CheckDefaultBranchPreflight(dir string) DefaultBranchPreflight {
 			Kind:          DefaultBranchMissingOriginHEAD,
 			Severity:      SeverityWarn,
 			CurrentBranch: currentBranch,
-			Message:       "refs/remotes/origin/HEAD is not set; run `git remote set-head origin -a` or `ddx sync` so the remote default branch is known",
+			Message:       "refs/remotes/origin/HEAD is not set; run `git remote set-head origin -a` so the remote default branch is known",
 		}
 	}
 
@@ -185,7 +185,7 @@ func CheckDefaultBranchPreflight(dir string) DefaultBranchPreflight {
 		base.Kind = DefaultBranchBehind
 		base.Severity = SeverityWarn
 		base.Message = fmt.Sprintf(
-			"local branch %q is behind its upstream origin/%s (local=%s upstream=%s); run `ddx sync` or `git pull --ff-only` before draining",
+			"local branch %q is behind its upstream origin/%s (local=%s upstream=%s); run `git pull --ff-only` to update it",
 			currentBranch, upstreamBranch, shortSHA(localSHA), shortSHA(upSHA),
 		)
 		return base

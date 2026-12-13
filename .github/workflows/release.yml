@@ -190,8 +190,6 @@ jobs:
     needs: [prepare, frontend, test, heavy]
     strategy:
       matrix:
-        # Fizeau v0.15.2 still does not cross-compile for Windows
-        # (github.com/easel/fizeau/internal/discoverycache uses syscall.Kill).
         include:
           - goos: linux
             goarch: amd64

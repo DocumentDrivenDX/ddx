@@ -20,7 +20,7 @@ structured, repeatable workflow.
 - **Multi-round refinement** — run 2–3 rounds; use findings to revise; re-run
   until BLOCKING count drops to zero.
 
-Single-harness bead review (`ddx bead review <id>`) is fine for routine work.
+A single reviewer is sufficient for routine work.
 Reserve adversarial-review for the cases that justify the cost.
 
 ## Workflow
@@ -178,7 +178,7 @@ and surfaces spec gaps others miss.
 - **Collapsing disagreements.** If harnesses disagree, show both verdicts.
   Hiding disagreement defeats the purpose.
 - **Running adversarial review on routine beads.** Reserve for high-stakes
-  or controversial work. Routine beads use `ddx bead review`.
+  or controversial work. For routine beads, read the acceptance criteria with `ddx bead show <id>` and use one reviewer.
 - **Stopping after one round.** One round finds problems. Iteration verifies
   that the revision actually resolves them.
 
@@ -197,7 +197,6 @@ ddx run --harness codex --persona specification-enforcer \
 # Store findings as evidence
 ddx bead evidence add <id> --type review --body findings-combined.md
 
-# Bead review (routine, single-harness — not this skill)
-ddx bead review <id>
-ddx bead review <id> --execute --harness claude
+# Read acceptance criteria for a routine review
+ddx bead show <id>
 ```

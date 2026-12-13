@@ -33,7 +33,7 @@ echo "# T" > README.md && git add . && git commit -q -m "init"
 echo "=== Setup commands ==="
 check "ddx init"           ddx init
 check "ddx doctor"         ddx doctor
-check "ddx status"         ddx status
+check "ddx doc changed"    ddx doc changed --since HEAD
 check "ddx list"           ddx list
 
 echo ""

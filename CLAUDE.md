@@ -161,7 +161,7 @@ The CLI follows a noun-verb command structure for clarity and consistency:
 - `ddx doctor` - Check installation health and diagnose issues
 - `ddx upgrade` - Upgrade DDx binary to latest release version
 - `ddx update` - Update toolkit resources from master repository
-- `ddx status` - Show version and sync status
+- `ddx version` - Show the installed version
 
 **Bead Tracker:**
 - `ddx bead create/show/update/close` - Work item CRUD
@@ -173,6 +173,7 @@ The CLI follows a noun-verb command structure for clarity and consistency:
 **Documents:**
 - `ddx doc validate` - Check the document graph
 - `ddx doc browse` - Open the local browser
+- `ddx doc history/diff/changed` - Inspect document history and changes
 
 **Resource Commands:**
 - `ddx prompts list/show` - AI prompts

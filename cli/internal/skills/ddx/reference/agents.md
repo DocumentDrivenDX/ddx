@@ -201,7 +201,7 @@ ddx run --persona code-reviewer --prompt review.md
 
 # Introspection
 ddx doctor                              # environment health
-ddx status                              # project drift / stale docs
+ddx doc stale                           # stale documents
 ddx bead status                         # queue state
 # Fizeau diagnostics, if exposed by the project, remain separate from DDx verbs.
 

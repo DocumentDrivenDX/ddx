@@ -15,7 +15,7 @@ func anchorConfigReachability() {
 	configReachabilityOnce.Do(func() {
 		_, _ = NewConfigLoader()
 
-		tmpDir, err := MkdirExecutionScratch("", "ddx-config-anchor-*")
+		tmpDir, err := os.MkdirTemp("", "ddx-config-anchor-*")
 		if err == nil {
 			defer func() {
 				_ = os.RemoveAll(tmpDir)
@@ -28,11 +28,6 @@ func anchorConfigReachability() {
 		}
 
 		_ = SchemaForTest()
-		_ = NewTestConfigForLoop(TestLoopConfigOpts{})
-		_ = NewTestConfigForRun(TestRunConfigOpts{})
-		_ = NewTestConfigForBead(TestBeadConfigOpts{})
-		_ = TestBeadOverrides(TestBeadConfigOpts{})
-		_ = TestLoopOverrides(TestLoopConfigOpts{})
 	})
 }
 
@@ -103,15 +98,6 @@ func (cl *ConfigLoader) loadNewFormat(path string) (*NewConfig, error) {
 // parse validates and decodes the text of a settings file.
 func (cl *ConfigLoader) parse(path string, data []byte) (*NewConfig, error) {
 	data = withoutRetired(data)
-	if err := checkAgentConfigMigration(path, data); err != nil {
-		return nil, err
-	}
-	if err := checkRoutingMigration(path, data); err != nil {
-		return nil, err
-	}
-	if err := checkEvidenceCapsMigration(path, data); err != nil {
-		return nil, err
-	}
 
 	// Validate using two-phase validation
 	if err := cl.validator.Validate(data); err != nil {

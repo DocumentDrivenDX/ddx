@@ -13,9 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/git"
-	"github.com/DocumentDrivenDX/ddx/internal/scratchowner"
 )
 
 // fixtureRepoBaseName is the leaf directory name given to every fixture
@@ -107,61 +105,42 @@ var (
 	builtBinaryOnce sync.Once
 	builtBinaryPath string
 	builtBinaryErr  error
-
-	builtFizeauTestSeamBinaryOnce sync.Once
-	builtFizeauTestSeamBinaryPath string
-	builtFizeauTestSeamBinaryErr  error
-
-	fixtureBinaryScratchDirFn = fixtureBinaryScratchDir
-	fixtureBinaryCommandFn    = func(_ string, out string, args []string) error {
-		build := exec.Command("go", args...)
-
-		wd, err := os.Getwd()
-		if err != nil {
-			return err
-		}
-		cliRoot := wd
-		for {
-			if _, err := os.Stat(filepath.Join(cliRoot, "go.mod")); err == nil {
-				break
-			}
-			parent := filepath.Dir(cliRoot)
-			if parent == cliRoot {
-				return fmt.Errorf("could not locate go.mod (cli module root) from %s", wd)
-			}
-			cliRoot = parent
-		}
-		build.Dir = cliRoot
-
-		if combined, err := build.CombinedOutput(); err != nil {
-			return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(combined)))
-		}
-		if _, err := os.Stat(out); err != nil {
-			return err
-		}
-		return nil
-	}
-	fixtureBinaryBuildFn = func(pattern, kind string, buildArgs func(string) []string) (string, error) {
-		dir, err := fixtureBinaryScratchDirFn(pattern)
-		if err != nil {
-			return "", err
-		}
-		if _, err := fixtureBinaryMarkerWrite(dir, kind); err != nil {
-			_ = os.RemoveAll(dir)
-			return "", fmt.Errorf("write live-owner marker: %w", err)
-		}
-		out := filepath.Join(dir, "ddx")
-		if err := fixtureBinaryCommandFn(dir, out, buildArgs(out)); err != nil {
-			return "", err
-		}
-		return out, nil
-	}
-	fixtureBinaryMarkerWrite = scratchowner.WriteForCurrentProcess
 )
+
+func buildFixtureBinary() (string, error) {
+	dir, err := fixtureBinaryScratchDir("ddx-fixture-bin-*")
+	if err != nil {
+		return "", err
+	}
+
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	cliRoot := wd
+	for {
+		if _, err := os.Stat(filepath.Join(cliRoot, "go.mod")); err == nil {
+			break
+		}
+		parent := filepath.Dir(cliRoot)
+		if parent == cliRoot {
+			return "", fmt.Errorf("could not locate go.mod (cli module root) from %s", wd)
+		}
+		cliRoot = parent
+	}
+
+	out := filepath.Join(dir, "ddx")
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", out, ".")
+	build.Dir = cliRoot
+	if combined, err := build.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(combined)))
+	}
+	return out, nil
+}
 
 // DDxBinary resolves a ddx binary for fixture seeding and subprocess tests. It
 // prefers $DDX_BIN, then `ddx` on PATH, and otherwise lazily builds one from
-// cli/ once per process. The built binary lives in DDx execution scratch that
+// cli/ once per process. The built binary lives in a cache directory that
 // outlives any single test so concurrent fixtures can share it.
 func DDxBinary(t *testing.T) string {
 	t.Helper()
@@ -180,35 +159,16 @@ func DDxBinary(t *testing.T) string {
 // per process and returns its path. Tests that must exercise the current source
 // (rather than a possibly-stale `ddx` on PATH) should build with this and pin it
 // via t.Setenv("DDX_BIN", ...) so NewFixtureRepo seeds with the same binary. The
-// binary lives in DDx execution scratch that outlives any single test.
+// binary lives in a cache directory that outlives any single test.
 func BuildDDxBinary(t *testing.T) string {
 	t.Helper()
 	builtBinaryOnce.Do(func() {
-		builtBinaryPath, builtBinaryErr = fixtureBinaryBuildFn("ddx-fixture-bin-*", scratchowner.KindFixtureBinary, func(out string) []string {
-			return []string{"build", "-buildvcs=false", "-o", out, "."}
-		})
+		builtBinaryPath, builtBinaryErr = buildFixtureBinary()
 	})
 	if builtBinaryErr != nil {
 		t.Fatalf("build ddx binary from source: %v", builtBinaryErr)
 	}
 	return builtBinaryPath
-}
-
-// BuildDDxFizeauTestSeamBinary builds the ddx CLI with Fizeau's public
-// testseam build tag. The resulting binary is for subprocess integration
-// tests only: the tag exposes Fizeau's FakeProvider while an ordinary ddx
-// build cannot name or activate that provider.
-func BuildDDxFizeauTestSeamBinary(t *testing.T) string {
-	t.Helper()
-	builtFizeauTestSeamBinaryOnce.Do(func() {
-		builtFizeauTestSeamBinaryPath, builtFizeauTestSeamBinaryErr = fixtureBinaryBuildFn("ddx-fizeau-testseam-bin-*", scratchowner.KindFizeauTestSeamBinary, func(out string) []string {
-			return []string{"build", "-buildvcs=false", "-tags", "testseam", "-o", out, "."}
-		})
-	})
-	if builtFizeauTestSeamBinaryErr != nil {
-		t.Fatalf("build ddx Fizeau test-seam binary from source: %v", builtFizeauTestSeamBinaryErr)
-	}
-	return builtFizeauTestSeamBinaryPath
 }
 
 // fixtureBinaryScratchDir creates process-lifetime scratch for binaries shared
@@ -219,7 +179,7 @@ func BuildDDxFizeauTestSeamBinary(t *testing.T) string {
 // path. The user cache dir outlives any single test while still keeping the
 // binary off raw os.TempDir().
 func fixtureBinaryScratchDir(pattern string) (string, error) {
-	base := config.LegacyExecutionTempRoot()
+	base := os.TempDir()
 	if cacheDir, err := os.UserCacheDir(); err == nil && strings.TrimSpace(cacheDir) != "" {
 		base = filepath.Join(cacheDir, "ddx", "fixture-bin")
 	}

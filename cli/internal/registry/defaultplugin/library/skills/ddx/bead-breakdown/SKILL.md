@@ -82,7 +82,7 @@ no prior context. Include:
 
 ```
 1. `cd cli && go test ./internal/bead/... -run TestReviewEvidence` passes.
-2. `ddx bead review <id>` exits 0 and prints a structured findings table.
+2. Review the change against the bead’s acceptance criteria and capture a findings table.
 3. `ddx bead evidence add <id> --type review --body review.md` stores the
    review evidence.
 ```

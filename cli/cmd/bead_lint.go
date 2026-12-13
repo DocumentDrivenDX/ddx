@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/DocumentDrivenDX/ddx/internal/agent"
+	"github.com/DocumentDrivenDX/ddx/internal/bead/accheck"
 	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/spf13/cobra"
 )
@@ -45,7 +45,7 @@ Examples:
 				return fmt.Errorf("bead %s not found", beadID)
 			}
 
-			threshold := agent.DefaultACQualityMinScore
+			threshold := accheck.DefaultACQualityMinScore
 			workspaceRoot := f.beadWorkspaceRoot()
 			if workspaceRoot == "" {
 				workspaceRoot = f.WorkingDir
@@ -54,7 +54,7 @@ Examples:
 				threshold = cfg.ResolveACQualityMinScore()
 			}
 
-			result := agent.CheckACQuality(b.Acceptance, threshold)
+			result := accheck.CheckACQuality(b.Acceptance, threshold)
 
 			asJSON, _ := cmd.Flags().GetBool("json")
 			if asJSON {
@@ -72,7 +72,7 @@ Examples:
 	return cmd
 }
 
-func writeBeadLintHuman(w io.Writer, beadID string, r agent.ACQualityResult) error {
+func writeBeadLintHuman(w io.Writer, beadID string, r accheck.ACQualityResult) error {
 	fmt.Fprintf(w, "bead lint for %s\n", beadID)
 	verdict := "FAILS"
 	if r.PassesThreshold {

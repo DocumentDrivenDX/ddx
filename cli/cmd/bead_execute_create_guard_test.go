@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DocumentDrivenDX/ddx/internal/agent"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,9 +21,9 @@ func TestExecuteBeadRejectsTopLevelSampleChildBeads(t *testing.T) {
 	parentID := strings.TrimSpace(parentOut)
 	require.NotEmpty(t, parentID)
 
-	t.Setenv(agent.DDXModeEnvKey, agent.DDXModeBeadExecution)
-	t.Setenv(agent.DDXBeadIDEnvKey, parentID)
-	t.Setenv(agent.DDXAttemptIDEnvKey, "attempt-sample-reject")
+	t.Setenv("DDX_MODE", "bead_execution")
+	t.Setenv("DDX_BEAD_ID", parentID)
+	t.Setenv("DDX_ATTEMPT_ID", "attempt-sample-reject")
 
 	_, err = run("bead", "create", "Sample: lint cleanup", "--type", "task")
 	require.Error(t, err)
@@ -70,9 +69,9 @@ func TestExecuteBeadDecompositionRequiresCurrentParent(t *testing.T) {
 	parentID := strings.TrimSpace(parentOut)
 	require.NotEmpty(t, parentID)
 
-	t.Setenv(agent.DDXModeEnvKey, agent.DDXModeBeadExecution)
-	t.Setenv(agent.DDXBeadIDEnvKey, parentID)
-	t.Setenv(agent.DDXAttemptIDEnvKey, "attempt-valid-child")
+	t.Setenv("DDX_MODE", "bead_execution")
+	t.Setenv("DDX_BEAD_ID", parentID)
+	t.Setenv("DDX_ATTEMPT_ID", "attempt-valid-child")
 
 	childOut, err := run("bead", "create", "Implement bounded child slice",
 		"--type", "task",

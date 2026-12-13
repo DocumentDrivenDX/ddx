@@ -5,132 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
-	"github.com/DocumentDrivenDX/ddx/internal/triage"
-	"gopkg.in/yaml.v3"
 )
-
-// RoutingMigrationError signals that the loaded config carries a removed
-// agent.routing field. The field is gone for good; configs must be migrated
-// before DDx will load them.
-type RoutingMigrationError struct {
-	Field string
-	Path  string
-}
-
-// AgentConfigMigrationError signals that the loaded config carries durable
-// provider configuration that now belongs to Fizeau. The field is gone for
-// good; configs must be migrated before DDx will load them.
-type AgentConfigMigrationError struct {
-	Field string
-	Path  string
-}
-
-// EvidenceCapsMigrationError signals that evidence caps are keyed by the
-// removed Fizeau harness identity instead of a DDx semantic prompt role.
-type EvidenceCapsMigrationError struct {
-	Field string
-	Path  string
-}
-
-func (e *EvidenceCapsMigrationError) Error() string {
-	return fmt.Sprintf(
-		"%s: %s has been removed from DDx configuration. "+
-			"Migration: replace it with strict DDx semantic roles, for example:\n"+
-			"evidence_caps:\n  per_role:\n    reviewer:\n      max_prompt_bytes: 262144\n"+
-			"Valid per_role keys are implementer, reviewer, and lifecycle; harness, provider, model, and route selection belong to Fizeau. "+
-			"See docs/migrations/routing-config.md.",
-		e.Path, e.Field)
-}
-
-// checkEvidenceCapsMigration hard-errors on presence of the retired
-// evidence_caps.per_harness key. Presence, not value, controls rejection, so
-// empty objects and null cannot silently preserve the old contract.
-func checkEvidenceCapsMigration(path string, data []byte) error {
-	var raw map[string]any
-	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return nil // YAML errors surface from the validator below
-	}
-	evidenceCaps, _ := raw["evidence_caps"].(map[string]any)
-	if evidenceCaps == nil {
-		return nil
-	}
-	if _, ok := evidenceCaps["per_harness"]; ok {
-		return &EvidenceCapsMigrationError{
-			Field: "evidence_caps.per_harness",
-			Path:  path,
-		}
-	}
-	return nil
-}
-
-func (e *AgentConfigMigrationError) Error() string {
-	return fmt.Sprintf(
-		"%s: %s has been removed from DDx configuration. "+
-			"Migration: move durable provider, model, and credential configuration "+
-			"to Fizeau's .fizeau/config.yaml or ~/.config/fizeau/config.yaml, then delete this field. "+
-			"See docs/migrations/routing-config.md.",
-		e.Path, e.Field)
-}
-
-// checkAgentConfigMigration parses the raw config bytes and hard-errors on
-// any removed durable provider field. Presence is checked independently of
-// value so empty maps, empty lists, empty strings, and null are all rejected.
-func checkAgentConfigMigration(path string, data []byte) error {
-	var raw map[string]any
-	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return nil // YAML errors surface from the validator below
-	}
-	agent, _ := raw["agent"].(map[string]any)
-	if agent == nil {
-		return nil
-	}
-	for _, field := range []string{"model", "models", "reasoning_levels", "endpoints"} {
-		if _, ok := agent[field]; ok {
-			return &AgentConfigMigrationError{
-				Field: "agent." + field,
-				Path:  path,
-			}
-		}
-	}
-	return nil
-}
-
-func (e *RoutingMigrationError) Error() string {
-	return fmt.Sprintf(
-		"%s: %s has been removed. "+
-			"Migration: delete the field from your .ddx/config.yaml. "+
-			"See docs/migrations/routing-config.md.",
-		e.Path, e.Field)
-}
-
-// checkRoutingMigration parses the raw config bytes and hard-errors on any
-// removed agent.routing fields.
-func checkRoutingMigration(path string, data []byte) error {
-	var raw map[string]any
-	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return nil // YAML errors surface from the validator below
-	}
-	agent, _ := raw["agent"].(map[string]any)
-	if agent == nil {
-		return nil
-	}
-	routing, _ := agent["routing"].(map[string]any)
-	if routing == nil {
-		return nil
-	}
-	// routinglint:legacy-rejection reason="hard-error rejection of retired routing keys per ddx-3bd7396a"
-	for _, field := range []string{"default_harness", "profile_ladders", "model_overrides", "profile_priority"} {
-		if _, ok := routing[field]; ok {
-			return &RoutingMigrationError{
-				Field: "agent.routing." + field,
-				Path:  path,
-			}
-		}
-	}
-	return nil
-}
 
 // Type aliases for smooth transition
 type Config = NewConfig
@@ -197,9 +72,6 @@ func LoadWithWorkingDir(workingDir string) (*Config, error) {
 
 	// Apply defaults to ensure complete configuration
 	config.ApplyDefaults()
-	if err := mergeGlobalExecutionConfig(config, workingDir); err != nil {
-		return nil, err
-	}
 
 	// Override library path with environment variable if set
 	if envLibraryPath := os.Getenv("DDX_LIBRARY_BASE_PATH"); envLibraryPath != "" {
@@ -212,112 +84,6 @@ func LoadWithWorkingDir(workingDir string) (*Config, error) {
 	}
 
 	return config, nil
-}
-
-func mergeGlobalExecutionConfig(projectCfg *Config, workingDir string) error {
-	if projectCfg == nil {
-		return nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil
-	}
-	globalPath := ddxroot.JoinHome(home, "config.yaml")
-	projectPath := projectStatePath(workingDir, "config.yaml")
-	if filepath.Clean(globalPath) == filepath.Clean(projectPath) {
-		return nil
-	}
-	if _, err := os.Stat(globalPath); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("stat global configuration %s: %w", globalPath, err)
-	}
-	loader, err := NewConfigLoaderWithWorkingDir(filepath.Dir(globalPath))
-	if err != nil {
-		return fmt.Errorf("failed to create global config loader: %w", err)
-	}
-	globalCfg, err := loader.LoadConfigFromPath(globalPath)
-	if err != nil {
-		return fmt.Errorf("failed to load global configuration from %s: %w", globalPath, err)
-	}
-	mergeExecutionsConfig(projectCfg, globalCfg)
-	return nil
-}
-
-func mergeExecutionsConfig(projectCfg, globalCfg *Config) {
-	if projectCfg == nil || globalCfg == nil || globalCfg.Executions == nil {
-		return
-	}
-	if projectCfg.Executions == nil {
-		projectCfg.Executions = globalCfg.Executions.Clone()
-		return
-	}
-	if projectCfg.Executions.AttemptBackend == "" {
-		projectCfg.Executions.AttemptBackend = globalCfg.Executions.AttemptBackend
-	}
-	if projectCfg.Executions.TempWorktreeRoot == "" {
-		projectCfg.Executions.TempWorktreeRoot = globalCfg.Executions.TempWorktreeRoot
-	}
-	if projectCfg.Executions.ReusableWorkspace == nil {
-		projectCfg.Executions.ReusableWorkspace = globalCfg.Executions.ReusableWorkspace.Clone()
-	}
-	if projectCfg.Executions.BuildCache == nil {
-		projectCfg.Executions.BuildCache = globalCfg.Executions.BuildCache.Clone()
-	}
-	if projectCfg.Executions.Docker == nil {
-		projectCfg.Executions.Docker = globalCfg.Executions.Docker.Clone()
-		return
-	}
-	mergeDockerConfig(projectCfg.Executions.Docker, globalCfg.Executions.Docker)
-}
-
-func mergeDockerConfig(projectDocker, globalDocker *ExecutionsDockerConfig) {
-	if projectDocker == nil || globalDocker == nil {
-		return
-	}
-	if projectDocker.Image == "" {
-		projectDocker.Image = globalDocker.Image
-	}
-	if projectDocker.ProjectImage == "" {
-		projectDocker.ProjectImage = globalDocker.ProjectImage
-	}
-	if projectDocker.ProjectDockerfile == "" {
-		projectDocker.ProjectDockerfile = globalDocker.ProjectDockerfile
-	}
-	if projectDocker.ProjectContext == "" {
-		projectDocker.ProjectContext = globalDocker.ProjectContext
-	}
-	if projectDocker.Memory == "" {
-		projectDocker.Memory = globalDocker.Memory
-	}
-	if projectDocker.MemorySwap == "" {
-		projectDocker.MemorySwap = globalDocker.MemorySwap
-	}
-	if projectDocker.CPUs == "" {
-		projectDocker.CPUs = globalDocker.CPUs
-	}
-	if projectDocker.PidsLimit == 0 {
-		projectDocker.PidsLimit = globalDocker.PidsLimit
-	}
-	if projectDocker.TmpfsSize == "" {
-		projectDocker.TmpfsSize = globalDocker.TmpfsSize
-	}
-	if projectDocker.Network == "" {
-		projectDocker.Network = globalDocker.Network
-	}
-	if projectDocker.CloneMode == "" {
-		projectDocker.CloneMode = globalDocker.CloneMode
-	}
-	if !projectDocker.KeepOnError {
-		projectDocker.KeepOnError = globalDocker.KeepOnError
-	}
-	if !projectDocker.DisableSharedGoCache {
-		projectDocker.DisableSharedGoCache = globalDocker.DisableSharedGoCache
-	}
-	if projectDocker.SkipImageRebuildIfPresent == nil {
-		projectDocker.SkipImageRebuildIfPresent = globalDocker.SkipImageRebuildIfPresent
-	}
 }
 
 // Validate validates the configuration structure and values (simplified)
@@ -393,30 +159,6 @@ func (c *Config) Validate() error {
 				Message:    "path or node_id/project_id is required",
 				Suggestion: "set path for a local repo or node_id/project_id for a federated repo",
 			})
-		}
-	}
-
-	if c.Triage != nil {
-		for mode, actions := range c.Triage.Policies {
-			if _, err := triage.ParseFailureMode(mode); err != nil {
-				errors = append(errors, &ConfigError{
-					Field:      "triage.policies." + mode,
-					Value:      mode,
-					Message:    err.Error(),
-					Suggestion: "use review_block, lock_contention, execution_failed, or no_changes",
-				})
-				continue
-			}
-			for i, action := range actions {
-				if _, err := triage.ParseAction(action); err != nil {
-					errors = append(errors, &ConfigError{
-						Field:      fmt.Sprintf("triage.policies.%s[%d]", mode, i),
-						Value:      action,
-						Message:    err.Error(),
-						Suggestion: "use re_attempt_with_context, escalate_power, retry_with_backoff, file_followup, or operator_required",
-					})
-				}
-			}
 		}
 	}
 

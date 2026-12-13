@@ -3,9 +3,7 @@ name: CI
 # PR tier is deliberately light: lint, build, schema/lefthook checks and fast
 # unit tests (no -race/-cover) on one ubuntu runner. Integration, Playwright
 # e2e, the cross-platform build matrix and timing live in heavy.yml and run
-# on release, weekly, dispatch, or a PR labelled `ci:full`. The Test Timing job
-# there checks internal/agent headroom with
-# `go run ./tools/test-timing -timeout 600 -headroom-pct 20 -fail-on-headroom-loss`.
+# on release, weekly, dispatch, or a PR labelled `ci:full`.
 #
 # Merge gate for heavy-suite code: `evidence-gate`. Run scripts/verify-full.sh
 # locally and commit .ci/evidence/full-suite.json (hash of all tracked files),
@@ -99,9 +97,6 @@ jobs:
     - name: Validate bead schema
       run: make bead-schema
 
-    - name: Validate readiness-checks schema
-      run: make readiness-schema
-
     - name: Validate skill metadata
       run: make skill-schema
 
@@ -121,11 +116,8 @@ jobs:
 
     - name: Fast unit tests
       working-directory: cli
-      # internal/agent holds process-reaping and latency-budget
-      # tests that take ~10 min and fail on hosted runners (also red on main);
-      # they run in the heavy suite instead. Keep the release-workflow shape test.
       run: |
-        go test -timeout 20m $(go list ./... | grep -Ev '/internal/agent$')
+        go test -timeout 20m ./...
         go test -timeout 5m ./internal/docbrowser/web -run 'TestReleaseWorkflow' -count=1
       env:
         CGO_ENABLED: "1"

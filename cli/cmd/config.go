@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/DocumentDrivenDX/ddx/internal/config"
@@ -349,8 +348,8 @@ type ConfigFileInfo struct {
 	Exists bool
 }
 
-const validConfigGetKeys = "version, library.path, library.repository.url, library.repository.branch, executions.temp_worktree_root, executions.attempt_backend, executions.docker.image, executions.docker.project_image, executions.docker.project_dockerfile, executions.docker.project_context, executions.docker.memory, executions.docker.memory_swap, executions.docker.cpus, executions.docker.pids_limit, executions.docker.tmpfs_size, executions.docker.network, executions.docker.clone_mode, executions.docker.keep_on_error"
-const validConfigSetKeys = "library.path, library.repository.url, library.repository.branch, executions.temp_worktree_root, executions.attempt_backend, executions.docker.image, executions.docker.project_image, executions.docker.project_dockerfile, executions.docker.project_context, executions.docker.memory, executions.docker.memory_swap, executions.docker.cpus, executions.docker.pids_limit, executions.docker.tmpfs_size, executions.docker.network, executions.docker.clone_mode, executions.docker.keep_on_error"
+const validConfigGetKeys = "version, library.path, library.repository.url, library.repository.branch"
+const validConfigSetKeys = "library.path, library.repository.url, library.repository.branch"
 
 // extractConfigValue extracts a value from config by key.
 func extractConfigValue(cfg *config.Config, key string) (string, error) {
@@ -373,76 +372,6 @@ func extractConfigValue(cfg *config.Config, key string) (string, error) {
 			return "", nil
 		}
 		return cfg.Library.Repository.Branch, nil
-	case "executions.temp_worktree_root":
-		if cfg.Executions == nil {
-			return "", nil
-		}
-		return cfg.Executions.TempWorktreeRoot, nil
-	case "executions.attempt_backend":
-		if cfg.Executions == nil {
-			return "", nil
-		}
-		return cfg.Executions.AttemptBackend, nil
-	case "executions.docker.image":
-		if cfg.Executions == nil || cfg.Executions.Docker == nil {
-			return "", nil
-		}
-		return cfg.Executions.Docker.Image, nil
-	case "executions.docker.project_image":
-		if cfg.Executions == nil || cfg.Executions.Docker == nil {
-			return "", nil
-		}
-		return cfg.Executions.Docker.ProjectImage, nil
-	case "executions.docker.project_dockerfile":
-		if cfg.Executions == nil || cfg.Executions.Docker == nil {
-			return "", nil
-		}
-		return cfg.Executions.Docker.ProjectDockerfile, nil
-	case "executions.docker.project_context":
-		if cfg.Executions == nil || cfg.Executions.Docker == nil {
-			return "", nil
-		}
-		return cfg.Executions.Docker.ProjectContext, nil
-	case "executions.docker.memory":
-		if cfg.Executions == nil || cfg.Executions.Docker == nil {
-			return "", nil
-		}
-		return cfg.Executions.Docker.Memory, nil
-	case "executions.docker.memory_swap":
-		if cfg.Executions == nil || cfg.Executions.Docker == nil {
-			return "", nil
-		}
-		return cfg.Executions.Docker.MemorySwap, nil
-	case "executions.docker.cpus":
-		if cfg.Executions == nil || cfg.Executions.Docker == nil {
-			return "", nil
-		}
-		return cfg.Executions.Docker.CPUs, nil
-	case "executions.docker.pids_limit":
-		if cfg.Executions == nil || cfg.Executions.Docker == nil || cfg.Executions.Docker.PidsLimit == 0 {
-			return "", nil
-		}
-		return strconv.Itoa(cfg.Executions.Docker.PidsLimit), nil
-	case "executions.docker.tmpfs_size":
-		if cfg.Executions == nil || cfg.Executions.Docker == nil {
-			return "", nil
-		}
-		return cfg.Executions.Docker.TmpfsSize, nil
-	case "executions.docker.network":
-		if cfg.Executions == nil || cfg.Executions.Docker == nil {
-			return "", nil
-		}
-		return cfg.Executions.Docker.Network, nil
-	case "executions.docker.clone_mode":
-		if cfg.Executions == nil || cfg.Executions.Docker == nil {
-			return "", nil
-		}
-		return cfg.Executions.Docker.CloneMode, nil
-	case "executions.docker.keep_on_error":
-		if cfg.Executions == nil || cfg.Executions.Docker == nil {
-			return "", nil
-		}
-		return strconv.FormatBool(cfg.Executions.Docker.KeepOnError), nil
 	default:
 		return "", fmt.Errorf("unknown configuration key: %s\nValid keys: %s", key, validConfigGetKeys)
 	}
@@ -453,20 +382,6 @@ func parseSetting(key, value string) (config.Setting, error) {
 	setting := config.Setting{Key: key, Value: value}
 	if !slices.Contains(strings.Split(validConfigSetKeys, ", "), key) {
 		return setting, fmt.Errorf("unknown configuration key: %s\nValid keys: %s", key, validConfigSetKeys)
-	}
-	switch key {
-	case "executions.docker.pids_limit":
-		n, err := strconv.Atoi(value)
-		if err != nil || n < 0 {
-			return setting, fmt.Errorf("%s must be a non-negative integer", key)
-		}
-		setting.Value = n
-	case "executions.docker.keep_on_error":
-		b, err := strconv.ParseBool(value)
-		if err != nil {
-			return setting, fmt.Errorf("%s must be a boolean", key)
-		}
-		setting.Value = b
 	}
 	return setting, nil
 }

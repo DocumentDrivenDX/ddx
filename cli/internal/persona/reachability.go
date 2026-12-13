@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 )
 
@@ -28,7 +27,7 @@ func keepPersonaReachability() {
 		return
 	}
 
-	tempRoot, err := config.MkdirExecutionScratch("", "ddx-persona-keepalive")
+	tempRoot, err := os.MkdirTemp("", "ddx-persona-keepalive")
 	if err != nil {
 		return
 	}

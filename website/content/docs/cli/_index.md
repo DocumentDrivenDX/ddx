@@ -23,7 +23,7 @@ ddx init              # Initialize DDx in a project
 ddx doctor            # Check installation health and diagnose issues
 ddx upgrade           # Upgrade DDx binary to latest release version
 ddx update            # Update toolkit resources from master repository
-ddx status            # Show version and sync status
+ddx version           # Show the installed version
 ```
 
 ## Bead Tracker
@@ -59,6 +59,7 @@ ddx bead export
 ```bash
 ddx doc validate
 ddx doc graph
+ddx doc changed
 ddx doc browse
 ```
 

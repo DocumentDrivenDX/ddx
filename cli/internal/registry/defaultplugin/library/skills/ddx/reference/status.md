@@ -114,20 +114,10 @@ Fizeau diagnostics go further into the execution service: which
 harnesses are discoverable, whether provider credentials are present,
 and whether routing metadata loads.
 
-## Is the project drifted from upstream?
+## Documents and installed plugins
 
-"Has the DDx library changed since I last updated?" "Do I need to
-pull new plugin content?"
-
-```bash
-ddx status          # sync state: upstream revs, local drift, stale docs
-ddx doc stale       # documents that reference outdated artifacts
-```
-
-`ddx status` is the CLI-wide status: binary version, plugin
-versions, document-graph freshness. `ddx doc stale` specifically
-lists documents that depend on artifacts that have moved or
-changed.
+Use `ddx doc stale` to find documents that depend on changed artifacts,
+`ddx plugin list` to view installed plugins and `ddx version` for the binary version.
 
 ## Don't use these interchangeably
 
@@ -135,9 +125,6 @@ changed.
   machine?). Call after `ddx upgrade` or when things seem broken.
 - Fizeau diagnostics — **harness health** (are the routes reachable?).
   Call when `ddx run` reports an availability failure.
-- `ddx status` — **upstream drift** (is this project in sync with
-  the library registry?). Call periodically to catch stale
-  plugins.
 - `ddx bead status` — **work queue state** (how many beads, in
   what states?). Call to understand project progress.
 
@@ -150,8 +137,6 @@ A user asking "what's ready to work on?" is clearly asking for
 
 ## Anti-patterns
 
-- **Running `ddx status` to check if routes work.** Use
-  the Fizeau diagnostics surface for that; `ddx status` is about upstream sync.
 - **Running `ddx doctor` to see the queue.** Use `ddx bead status`.
 - **Closing stale beads based on "status" alone.** `ddx bead
   status` shows counts, not quality. Use `ddx bead list
@@ -185,9 +170,9 @@ ddx version
 # Agent/harness health
 # Fizeau diagnostics, if exposed by the project, remain separate from DDx.
 
-# Upstream sync
-ddx status
+# Documents and plugins
 ddx doc stale
+ddx plugin list
 ```
 
 Full flag list: `ddx doctor --help`,

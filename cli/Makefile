@@ -149,11 +149,6 @@ bead-schema:
 	@echo "Validating bead record schema..."
 	$(TEST_ENV) go test ./internal/bead -run 'TestBeadRecordSchema' -count=1
 
-# Validate the shared readiness-checks payload schema
-readiness-schema:
-	@echo "Validating readiness-checks schema..."
-	$(TEST_ENV) go test ./internal/agent -run 'TestReadinessChecksSchema|TestBuildPreClaimIntakePrompt_UsesDocumentedReadinessSchema|TestPreClaimReadinessPromptSpecifiesOutputShapes' -count=1
-
 # Validate bundled skill metadata
 skill-schema:
 	@echo "Validating bundled skill metadata..."
@@ -168,8 +163,6 @@ lint:
 		echo "golangci-lint not found, running go vet instead"; \
 		go vet ./...; \
 	fi
-	@echo "Running routinglint (FEAT-006 anti-reintroduction gate)..."
-	@go run ./tools/lint/routinglint/cmd/routinglint ./...
 
 # Install locally for development
 install: build
