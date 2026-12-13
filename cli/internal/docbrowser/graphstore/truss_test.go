@@ -103,9 +103,10 @@ func TestTrussEmptyLibrary(t *testing.T) {
 }
 
 // TestTrussReplaceTooLarge pins the plain report for a library past Truss's
-// single-Replace ceiling: the error names the size, the 16777216-byte limit,
-// and how many documents it holds instead of surfacing the bare too_large
-// refusal code, and nothing is published when the refusal lands.
+// single-Replace ceiling: the error names the document and link counts, the
+// 16777216-byte limit, and that the ceiling counts serialized bytes so how
+// many documents fit depends on their size — it must not present ddx's own
+// encoding as the measure — and nothing is published when the refusal lands.
 func TestTrussReplaceTooLarge(t *testing.T) {
 	skipUnlessTrussHost(t)
 	root := t.TempDir()
@@ -132,6 +133,8 @@ func TestTrussReplaceTooLarge(t *testing.T) {
 	require.Contains(t, message, "16777216")
 	require.Contains(t, message, "20 documents")
 	require.Contains(t, message, "MiB")
+	require.Contains(t, message, "serialized bytes")
+	require.Contains(t, message, "depends on their size")
 
 	// The refusal published nothing: the store still answers not-ready rather
 	// than serving a half-written library.

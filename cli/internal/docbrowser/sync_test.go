@@ -323,6 +323,88 @@ func TestSync(t *testing.T) {
 		require.Empty(t, final.FailedProjects)
 	})
 
+	t.Run("a retained failure after a restart does not swallow healthy changes", func(t *testing.T) {
+		both := &scan.Set{Projects: []scan.Project{
+			{Name: "a", Documents: []scan.Document{
+				{Key: `["a","one"]`, Title: "One", Path: "a/one.md", Body: "# One"},
+				{Key: `["a","two"]`, Title: "Two", Path: "a/two.md", Body: "# Two"},
+				{Key: `["a","gone"]`, Title: "Gone", Path: "a/gone.md", Body: "# Gone"},
+			}},
+			{Name: "b", Documents: []scan.Document{
+				{Key: `["b","bee"]`, Title: "Bee", Path: "b/bee.md", Body: "# Bee"},
+			}},
+		}}
+		client := newSyncClient(t)
+		store := openStore(t)
+		attachStore(t, client, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return both, nil
+		})
+		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+		initial := client.full(t, "")
+
+		// A restarted run holds no prior scan: b's root fails again, and a
+		// changed since the last publication — one is retitled, two keeps its id
+		// but moves path, three is new, and gone was deleted.
+		restarted := newSyncClient(t)
+		attachStore(t, restarted, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return &scan.Set{
+				Projects: []scan.Project{{Name: "a", Documents: []scan.Document{
+					{Key: `["a","one"]`, Title: "One renamed", Path: "a/one.md", Body: "# One renamed"},
+					{Key: `["a","two"]`, Title: "Two", Path: "a/TWO.md", Body: "# Two"},
+					{Key: `["a","three"]`, Title: "Three", Path: "a/three.md", Body: "# Three"},
+				}}},
+				Failures: []scan.ProjectFailure{{Name: "b", Err: errors.New("missing root")}},
+			}, nil
+		})
+		require.Equal(t, http.StatusNoContent, restarted.post("/api/refresh", nil, true).Code)
+
+		// The fresh answer carries a's new state and still leaves b out...
+		after := restarted.full(t, initial.Position)
+		nodesAfter, _ := wireRefs(t, after.Items)
+		require.ElementsMatch(t, [][2]string{{"a", "one"}, {"a", "two"}, {"a", "three"}}, nodesAfter)
+
+		// ...and Truss itself holds it: the retained scope stayed, while a's
+		// retitle, rename, addition and deletion all reached the store. Skipping
+		// the write because b was retained would strand every healthy change.
+		type record struct{ title, path string }
+		stored := map[string]record{}
+		_, err := store.CopyChanges(t.Context(), "", func(raw json.RawMessage) error {
+			var envelope map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(raw, &envelope))
+			for kind, part := range envelope {
+				var item struct {
+					Key    []cell          `json:"key"`
+					Values map[string]cell `json:"values"`
+				}
+				require.NoError(t, json.Unmarshal(part, &item))
+				require.GreaterOrEqual(t, len(item.Key), 1)
+				name := item.Key[0].Text
+				switch kind {
+				case "node":
+					require.Len(t, item.Key, 2)
+					var payload struct {
+						Title string `json:"title"`
+						Path  string `json:"path"`
+					}
+					require.NoError(t, json.Unmarshal([]byte(item.Values["payload"].Text), &payload))
+					stored[name+"/"+item.Key[1].Text] = record{title: payload.Title, path: payload.Path}
+				case "deletedNode":
+					require.Len(t, item.Key, 2)
+					delete(stored, name+"/"+item.Key[1].Text)
+				default:
+					t.Fatalf("unexpected copy item kind %q", kind)
+				}
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, record{title: "Bee", path: "b/bee.md"}, stored["b/bee"], "the retained project's records must stay in Truss")
+		require.Equal(t, record{title: "One renamed", path: "a/one.md"}, stored["a/one"], "the retitle must reach Truss")
+		require.Equal(t, record{title: "Two", path: "a/TWO.md"}, stored["a/two"], "the rename must reach Truss")
+		require.Equal(t, record{title: "Three", path: "a/three.md"}, stored["a/three"], "the added document must reach Truss")
+		require.NotContains(t, stored, "a/gone", "the deleted document must leave Truss")
+	})
+
 	t.Run("an unchanged refresh writes nothing and answers short", func(t *testing.T) {
 		client := newSyncClient(t)
 		fixture := &faultStore{ManagedStore: openStore(t)}

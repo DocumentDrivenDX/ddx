@@ -199,10 +199,12 @@ as inert text; no write route exists; a symlink out of the root is not read.
   running as root): `ddx doc browse` stops with the reason and files are left
   alone; no port reservation is left behind.
 - The library is larger than one Replace can carry — Truss 0.1.1 accepts a
-  complete set of at most 16777216 bytes (16 MiB), which measurements put near
-  seven thousand five hundred documents at this schema's per-document size:
-  `ddx doc browse` stops with a plain report naming the size, the limit, and how
-  many documents that is. Nothing is written partially and no generation starts.
+  complete set of at most 16777216 bytes (16 MiB) of serialized data, so how
+  many documents fit depends on their size: measurements took 60,000
+  small documents through and refused 90,000, while libraries with large
+  document bodies refuse far earlier. `ddx doc browse` stops with a plain
+  report naming the document and link counts and the limit. Nothing is written
+  partially and no generation starts.
 - The port is taken: `ddx doc browse` stops and says so.
 - An update in one tab keeps the current copy readable in another. Clearing
   from either tab removes the copy and offline app for the whole origin.

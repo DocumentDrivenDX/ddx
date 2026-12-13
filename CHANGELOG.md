@@ -17,9 +17,14 @@ All notable changes to DDx are documented in this file.
   new generation: browsers keep their saved copies and cursors, and sync answers
   short instead of re-sending the whole copy.
 - A library too large for one Truss Replace (the complete set is capped at
-  16777216 bytes, 16 MiB) now stops with a plain report naming the size, the
-  limit, and how many documents that corresponds to, instead of the bare
-  `too_large` refusal code.
+  16777216 bytes, 16 MiB of serialized data, so the number of documents that
+  fits depends on their size) now stops with a plain report naming the
+  document and link counts and the limit, instead of the bare `too_large`
+  refusal code.
+- After a restart with a retained failed project, changes to the healthy
+  projects now reach Truss again: the failed project's stored records ride
+  along in the same Replace, so retitles, renames, additions and deletions in
+  the rescanned project publish while the failed scope stays.
 - The `doc browse` help, README, PRD platform targets, and the website
   getting-started and features pages state the platform support truthfully:
   the browser needs the Truss store and does not run on Windows or Intel Macs.
