@@ -53,19 +53,21 @@ PGlite prototype is not distributable. Its Go interface is reviewed but not buil
    follows a position, or "not ready" or "start over" (SD-026 §Sync). A position
    from before a restart starts over; another old one may get changes. The server
    needs no neighbour read.
-5. **ddx's own store first, Truss when ready.** An in-memory implementation ships
-   first. The Truss adapter replaces it when Truss meets the needs below; nothing
-   in the page changes.
+5. **Truss is the store.** The in-memory experiment ended when the Truss adapter
+   proved the contract above: an emptied library is replaceable through explicit
+   scope removal, positions survive a restart within their run, and nothing in
+   the page changes.
 6. **Truss is a library inside `ddx`.** It starts and stops its private
    PostgreSQL as a subprocess, on a Unix socket, with no TCP and no external DSN;
    the user never installs or runs anything. Signing, Linux compatibility,
    and recovery after `ddx` is killed are proven first (SD-026
-   slice 0). Windows and Intel Macs have no server build and keep ddx's own
-   store.
+   slice 0). A platform without a server build fails at open and the command
+   reports it; ddx keeps no second store.
 7. **A separate loopback listener at a fixed address,** so browser storage has one
    origin; sign-in by a header token held in memory (SD-026 §Listener).
-8. **ddx deletes nothing on failure.** Any Truss error means "unavailable" and
-   ddx's own store serves.
+8. **ddx deletes nothing on failure.** A Truss error surfaces to the terminal or
+   the page as one error; the last published graph stays until a successful
+   replacement, and files are left alone.
 
 ## What DDx needs from the Truss module
 

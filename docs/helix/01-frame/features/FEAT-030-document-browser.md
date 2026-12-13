@@ -31,7 +31,7 @@ what changed, and where a phrase appears. It targets projects whose documents
 carry a `ddx:` header, such as HELIX and Stemma projects. Git is the source of
 truth. The page keeps a full copy of the projects in PGlite, in browser storage,
 and reads from it, also when the server is stopped. The local `ddx` process syncs
-that copy, from Truss once Truss can; the user installs nothing.
+that copy, synced from Truss; the user installs nothing.
 
 ## Ideal Future State
 
@@ -157,8 +157,8 @@ to the document that defines it.
 Non-functional, for HELIX and Stemma together (about 260 documents, 3 MB): first
 copy searchable within 10 seconds; a refresh in the page within 3 seconds; an
 existing copy open within 2 seconds; a page or search within 200 ms. The Truss
-store needs Linux or an Apple-silicon Mac; Windows and Intel Macs use ddx's own
-sync.
+store runs only on Linux (amd64, arm64) and Apple-silicon Macs as a non-root
+user, so `ddx doc browse` does not run on Intel Macs, Windows, or as root.
 
 ## User Stories
 
@@ -194,8 +194,9 @@ as inert text; no write route exists; a symlink out of the root is not read.
 - A rename keeps the id and changes the path; a changed id breaks links to the old id.
 - A document over 2 MiB is listed and not rendered.
 - Uncommitted edits are shown, flagged as uncommitted.
-- Truss cannot start or load (incompatible version, running as root): reported as unavailable; ddx syncs without it and
-  files are left alone.
+- Truss cannot start or load (unsupported platform, incompatible version,
+  running as root): `ddx doc browse` stops with the reason and files are left
+  alone; no port reservation is left behind.
 - The port is taken: `ddx doc browse` stops and says so.
 - An update in one tab keeps the current copy readable in another. Clearing
   from either tab removes the copy and offline app for the whole origin.
@@ -212,7 +213,7 @@ as inert text; no write route exists; a symlink out of the root is not read.
 ## Success Metrics
 
 Learning indicators: a maintainer answers Q1 to Q7 on Stemma and HELIX from the browser;
-a copy synced from Truss equals one synced from ddx.
+a copy synced from Truss matches the pinned wire format exactly.
 
 ## Constraints and Assumptions
 

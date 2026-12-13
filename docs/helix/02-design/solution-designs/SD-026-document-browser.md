@@ -288,9 +288,8 @@ runs at a time.
   transaction. On `reset`, a project sent in `projects` gets the server's
   complete records and a project named only in `failed_projects` keeps its
   last good copy. A project in neither list is removed. The page displays the
-  failure reason whether or not it has a copy. For deltas, upsert `nodes`
-  and `links` and apply `deletes` by type and key while retaining the rows of
-  any project named only in `failed_projects`. Write `sync` in the same
+  failure reason whether or not it has a copy. Every answer is a full copy;
+  no delta travels on the wire. Write `sync` in the same
   transaction. A position-only answer writes only `sync.synced_at`. A broken
   body or failed statement leaves the old copy. Each view reads in one transaction.
 - **When.** After sign-in, after Refresh, and every 30 s while the page is
@@ -304,22 +303,28 @@ type Node struct { Ref; Fields json.RawMessage }
 type Link struct { Ref; Source, Target Ref; Fields json.RawMessage }
 type Project struct { Name string; Nodes []Node; Links []Link }   // links that start in it
 type Position string
-type Change struct { Node *Node; Link *Link; DeletedNode, DeletedLink *Ref } // one is set
 
 var ErrNotReady = errors.New("no generation yet")
 var ErrStartOver = errors.New("ask again with no position")
 
 type Store interface {
-    // Replace takes the complete set of projects, never empty, and publishes one
-    // generation or changes nothing. A project not listed is removed. A link
-    // whose end is not in the set fails the call.
+    // Replace publishes the complete project set atomatically. Projects
+    // omitted from the set are removed, all link ends must exist in the set,
+    // and a project without documents contributes catalog metadata only. An
+    // empty set empties the library.
     Replace(ctx context.Context, projects []Project) error
-    // Changes calls each, in no set order and once per type and key, for what
-    // follows after; "" asks for everything, a current position for nothing. A
-    // position from before a restart, or an invalidated one, is ErrStartOver;
-    // another old one may give changes or ErrStartOver. The position returned is
-    // good only if err is nil; otherwise discard what each got.
-    Changes(ctx context.Context, after Position, each func(Change) error) (Position, error)
+    // CopyChanges emits native Weft copy items, one line per record change,
+    // in the canonical wire format pinned by the store contract tests.
+    // "" asks for everything, a current position for nothing. A position
+    // from before a restart, or an invalidated one, is ErrStartOver; another
+    // old one may give changes or ErrStartOver. The position returned is good
+    // only if err is nil; otherwise discard what each got.
+    CopyChanges(ctx context.Context, after Position, each func(json.RawMessage) error) (Position, error)
+}
+
+type ManagedStore interface {
+    Store
+    Close() error
 }
 ```
 
@@ -331,24 +336,21 @@ before it writes any of it. On `ErrStartOver` it discards, asks with `""`, and
 sets `reset` (also set when it asked with `""`). `ErrNotReady` is 503: the page
 keeps its copy, never an empty graph, and asks again.
 
-**First, ddx's own store.** `Memory` holds the current generation; its position
-is a random value plus a counter. It answers `ErrNotReady` before the first
-`Replace`. In slice 3 it answers `ErrStartOver` for every position that is not
-current, so every answer with data is complete; later slices may send changes.
-
-**Then Truss** (CONTRACT-015). The server adapter implements `Store` behind
-the `truss` build tag. The ordinary build uses Memory and has no dependency
-on unreleased modules. The development build uses the Truss graph host from
-`b5a17f5f` and the local PostgreSQL host in the example merge `9200c216`.
+**One store: Truss** (CONTRACT-015). The server adapter implements `Store`
+with the Truss graph host and its private PostgreSQL; there is no second store
+and no build tag switch. The adapter answers `ErrNotReady` until the first
+successful `Replace`, and publishes an emptied library with
+`ReplaceOptions.AllowEmpty`, which the module otherwise refuses; the scopes it
+removes come from that same unlisted-scope refusal, minus retained failures.
 
 - `Replace`: one `truss.Scope` per project in one `Graph.Replace` inside
   one `local.Store.Write`. Include the last good scope for each listed project
-  that failed. If any listed project lacks such a scope, leave Truss untouched
-  and publish the healthy projects and failure names from ddx's own store.
-  `Remove` contains stored names absent from the current library or now known
-  to be empty. An unreadable project without a retained scan is never removed
-  from Truss. That refresh uses Memory and retries Truss on the next complete
-  scan. An entirely empty library also uses Memory until it contains a document.
+  that failed. `Remove` contains stored scope names absent from the current
+  library or now known to be empty, taken from the module's unlisted-scope
+  refusal minus the configured projects whose scan failed this run. A
+  configured project is never removed while it stays configured, with or
+  without a retained scan; its refresh reports the failure and leaves the
+  scope untouched. Only projects dropped from the configuration are removed.
   One call carries at most 16 MiB.
 - **Keys.** A node's `["project","id"]` is two `String` values. A link's single
   key value is the `String` `project/hash` for changed and deleted links alike.
@@ -363,19 +365,16 @@ on unreleased modules. The development build uses the Truss graph host from
   the next sync. The workspace keeps its port.
 - **One ddx per workspace.** A workspace records its port after the first successful
   listen. A second run stops at the taken port before it opens the store.
-- If Truss fails, ddx switches to Memory and the page takes a full copy.
-  The page names the fallback and the terminal displays the detailed reason.
-- The store is in the workspace directory (§Listener). Tagged builds with the
-  Weft page expose `--workspace` and `--no-truss`. The ordinary build always uses
-  Memory. A tagged build without Weft uses Memory and reports the fallback.
+- If a store operation fails, the endpoint reports one error and the page keeps
+  its last copy; the terminal displays the detailed reason. There is no second
+  store to switch to.
+- The store is in the workspace directory (§Listener). Every build exposes
+  `--workspace`, and the server publishes one sync format. The ordinary page
+  applies the native items into its PGlite copy; a Weft build swaps the copy
+  engine, not the wire.
 
-For a tagged development build, use a disposable Truss checkout at
-`9200c216` and stage its Go runtime with `scripts/build-go-runtime.py`.
-Put the ddx `cli` and Truss `hosts/go` modules in a temporary Go workspace.
-That workspace supplies local replacements for
-`github.com/DocumentDrivenDX/weft/bindings/go` and
-`github.com/DocumentDrivenDX/pgserver/go` from the prepared builds. Build
-with `go build -tags truss`. The checked-in `truss.catalog` is generated
+The Truss module is an ordinary pinned dependency; every build links it and
+starts its private server at runtime. The checked-in `truss.catalog` is generated
 from `truss.umf.json` with the matching Truss `scripts/build-go-catalog.py`
 and document revision `r1`.
 
@@ -384,7 +383,9 @@ and document revision `r1`.
 An opt-in build from `cli/internal/docbrowser/web` sets `DDX_WEFT_WEB_DIR` to a directory containing
 `weft_wasm.js` and `weft_wasm_bg.wasm` from Weft's copy-only browser build at
 `b27a5f01` or a compatible release. These files are staged into the generated
-bundle. The ordinary build keeps its existing copy and needs neither file.
+bundle. The ordinary build needs neither file: its page applies the same
+native items into its own node and link tables in one transaction after the
+download completes.
 
 A Weft page requests sync format 2. A full answer starts with the project,
 content, asset, and issue records in one NDJSON message. The following lines
@@ -922,7 +923,7 @@ Offline install and upgrade:
 
 Acceptance:
 
-1. `TestStore`, `TestSync`: two scans of an unchanged checkout give identical
+1. `TestTrussStore` (store contract), `TestSync`: two scans of an unchanged checkout give identical
    keys and record bytes; no key holds a generation; every link's ends are in the
    set, and each reference left out is an issue; a full answer has the shape of
    §Sync; token needed; another `format`, higher or lower, gets 409 and no

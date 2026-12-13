@@ -176,7 +176,7 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		await expect(page.getByText('docs/review-nul.md', { exact: false })).toContainText('a\\0b');
 		await expect(page.getByText('docs/id-nul.md', { exact: false })).toBeVisible();
 		await expect(page.getByText('docs/long.md', { exact: false })).toBeVisible();
-		if (weft) await expect(page.getByRole('status')).toContainText('truss 0.1.0-dev');
+		if (weft) await expect(page.getByRole('status')).toContainText('truss 0.1.1');
 		const baseline = requests.length;
 		const main = page.getByRole('main');
 		await page.getByRole('link', { name: 'Introduction' }).click();
@@ -272,13 +272,13 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		await expect(main.getByText('Updated searchable text.')).toBeVisible();
 
 		await rename(join(root, 'b/docs'), join(root, 'b/away'));
-		server = start(...(weft ? ['--no-truss'] : []));
+		server = start();
 		const url = new URL(await server.url);
 		await page.evaluate((hash) => {
 			location.hash = hash;
 		}, url.hash);
 		await expect(page.getByText('document root does not exist', { exact: false })).toBeVisible();
-		if (weft) await expect(page.getByRole('status')).toHaveText(/· ddx$/);
+		if (weft) await expect(page.getByRole('status')).toHaveText(/· truss /);
 		await page.getByLabel('Project', { exact: true }).selectOption('a');
 		await page.getByRole('navigation').getByRole('link', { name: 'Introduction' }).click();
 		await expect(
@@ -286,7 +286,7 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		).toBeVisible();
 
 		await page.getByLabel('Project', { exact: true }).selectOption('b');
-		await page.getByRole('link', { name: 'Cross-project target' }).click();
+		await page.getByRole('navigation').getByRole('link', { name: 'Cross-project target' }).click();
 		await expect(main.getByRole('heading', { name: 'Cross-project target' })).toBeVisible();
 		expect(
 			await page.evaluate(async () => ({

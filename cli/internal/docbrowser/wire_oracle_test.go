@@ -1,22 +1,23 @@
-package graphstore
+package docbrowser
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
+
+	"github.com/DocumentDrivenDX/ddx/internal/docbrowser/graphstore"
 )
 
-func (m *Memory) CopyChanges(ctx context.Context, after Position, each func(json.RawMessage) error) (Position, error) {
-	return m.Changes(ctx, after, func(change Change) error {
-		item, err := encodeCopyChange(change)
-		if err != nil {
-			return err
-		}
-		return each(item)
-	})
-}
+// The helpers below pin the canonical ddx copy wire format independently of
+// the store implementation: expected items are built literally here and
+// compared against whatever the server publishes. They are test scaffolding,
+// not a production encoding path. They mirror graphstore/wire_test.go.
 
-const catalogDocument = "ddx-doc-browser"
+type wireChange struct {
+	Node        *graphstore.Node
+	Link        *graphstore.Link
+	DeletedNode *graphstore.Ref
+	DeletedLink *graphstore.Ref
+}
 
 type copyCell struct {
 	Kind string `json:"kind"`
@@ -28,17 +29,17 @@ type copyAddress struct {
 	Key  []copyCell `json:"key"`
 }
 
-func nodeAddress(ref Ref) copyAddress {
-	return copyAddress{[3]string{catalogDocument, "docs", "Document"},
+func nodeAddress(ref graphstore.Ref) copyAddress {
+	return copyAddress{[3]string{"ddx-doc-browser", "docs", "Document"},
 		[]copyCell{{"string", ref.Key[0]}, {"string", ref.Key[1]}}}
 }
 
-func linkAddress(ref Ref) copyAddress {
-	return copyAddress{[3]string{catalogDocument, "docs", "links"},
+func linkAddress(ref graphstore.Ref) copyAddress {
+	return copyAddress{[3]string{"ddx-doc-browser", "docs", "links"},
 		[]copyCell{{"string", ref.Key[0] + "/" + ref.Key[1]}}}
 }
 
-func encodeCopyChange(change Change) (json.RawMessage, error) {
+func encodeWireCopyChange(change wireChange) (json.RawMessage, error) {
 	type item struct {
 		copyAddress
 		Source  *copyAddress        `json:"source,omitempty"`

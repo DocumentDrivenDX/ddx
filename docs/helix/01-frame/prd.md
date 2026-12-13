@@ -267,7 +267,7 @@ ADR-031 retires these. Their numbers stay reserved.
 | FR-19 | Open a document | A project with a document that has two dependents | The page shows the rendered body, the dependency list, and both dependents |
 | FR-19 | Ask what cites a requirement | A requirement cited by three documents | The browser lists those three |
 | FR-20 | Ask what is stale | One stamped document behind its upstream and one never stamped | The first is listed as behind, the second as unstamped |
-| FR-21 | Run without Truss | Truss unavailable (refused to start, or `--no-truss`) | `ddx doc graph` output is identical; the browser syncs without it and says why |
+| FR-21 | Name the store boundary | `ddx doc browse` on Intel Macs, Windows, or as root | The command stops with a reason naming the limitation; every other `ddx doc` command works unchanged and never touches Truss |
 | FR-22 | Hostile document | A document with a script tag and a `javascript:` link | Nothing runs; the page shows inert text |
 | FR-23 | Duplicate id | Two files with one `ddx.id` | The browser lists both and names the conflict |
 

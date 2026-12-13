@@ -33,22 +33,19 @@ type Project struct {
 
 type Position string
 
-type Change struct {
-	Node        *Node
-	Link        *Link
-	DeletedNode *Ref
-	DeletedLink *Ref
-}
-
 var (
 	ErrNotReady  = errors.New("no generation yet")
 	ErrStartOver = errors.New("ask again with no position")
 )
 
 type Store interface {
-	// Replace publishes the complete, nonempty project set atomically. Projects
-	// omitted from the set are removed, and all link ends must exist in the set.
-	Replace(ctx context.Context, projects []Project) error
+	// Replace publishes the complete project set atomatically. Projects
+	// omitted from the set are removed unless retain names them as configured
+	// projects whose scan failed this run; a retained project keeps its stored
+	// scope untouched. All link ends must exist in the set, and a project
+	// without documents contributes catalog metadata only. An empty set empties
+	// the library.
+	Replace(ctx context.Context, projects []Project, retain []string) error
 
 	// CopyChanges emits native Weft copy items. The empty position asks for a
 	// full graph, and the current position emits nothing. If a read fails,
@@ -56,17 +53,7 @@ type Store interface {
 	CopyChanges(ctx context.Context, after Position, each func(json.RawMessage) error) (Position, error)
 }
 
-// LegacyStore serves the format-1 page from Memory.
-type LegacyStore interface {
-	Store
-	// Changes calls each once per changed type and key, in no set order. The
-	// empty position asks for everything, and a current position gives nothing.
-	// Invalidated positions return ErrStartOver. Discard the position and any
-	// changes already delivered if the call returns an error.
-	Changes(ctx context.Context, after Position, each func(Change) error) (Position, error)
-}
-
-// ManagedStore owns a backend that the browser closes on shutdown or fallback.
+// ManagedStore owns a backend that the browser closes on shutdown.
 type ManagedStore interface {
 	Store
 	Close() error

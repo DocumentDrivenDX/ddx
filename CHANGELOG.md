@@ -4,6 +4,16 @@ All notable changes to DDx are documented in this file.
 
 ## [Unreleased]
 
+### Changed: the document browser's single Truss store
+
+- `ddx doc browse` now stores its graph only in Truss: the memory-store
+  fallback, the `truss` build tag and `--no-truss` are gone, and a Truss
+  failure surfaces as an error instead of falling back.
+- `ddx doc browse` does not run on Intel Macs, Windows, or as root; the Truss
+  store needs Linux (amd64, arm64) or an Apple-silicon Mac running as a
+  non-root user. Every other `ddx doc` command works unchanged and never
+  touches the store.
+
 ## [0.7.0-alpha1] - 2026-12-12
 
 ### DDx documents, links, and personas
