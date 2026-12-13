@@ -112,6 +112,13 @@ func (s *trussStore) Replace(ctx context.Context, projects []Project, retain []s
 				return fmt.Errorf("publish the library while keeping %s: %w", strings.Join(keep, ", "), restoreErr)
 			}
 			submitted = append(slices.Clone(scopes), restored...)
+			// A retained scope's links can point at documents another project
+			// deleted since the last publication. Truss refuses any Replace
+			// carrying a link whose end is missing from the submitted set
+			// (missing_end), which would fail the whole refresh over one stale
+			// edge, so those links ride out omitted and return when their
+			// project scans again; everything else in the scope stays.
+			dropDanglingLinks(submitted, len(scopes))
 		}
 		err = replace(submitted, remove)
 	}
@@ -216,6 +223,41 @@ func (s *trussStore) restoreScopes(ctx context.Context, names []string) ([]truss
 		scopes = append(scopes, scope)
 	}
 	return scopes, nil
+}
+
+// dropDanglingLinks omits, from the scopes appended past split, every link
+// whose source or target is absent from the complete submitted set. Restoring a
+// retained scope replays what Truss held at its last publication, and a healthy
+// project may have deleted a document that scope linked to since; such an edge
+// would fail the retried Replace with missing_end and strand the deletion, so
+// only the dangling links leave — the documents and the other links stay, and
+// the edges return when their project scans again.
+func dropDanglingLinks(submitted []truss.Scope, split int) {
+	present := make(map[string]bool)
+	endKey := func(r truss.Ref) (string, bool) {
+		if len(r.Key) != 2 || r.Key[0].Kind() != "string" || r.Key[1].Kind() != "string" {
+			return "", false
+		}
+		return r.Key[0].Text() + "\x00" + r.Key[1].Text(), true
+	}
+	for _, scope := range submitted {
+		for _, node := range scope.Nodes {
+			if key, ok := endKey(node.Ref); ok {
+				present[key] = true
+			}
+		}
+	}
+	for i := split; i < len(submitted); i++ {
+		kept := submitted[i].Links[:0]
+		for _, link := range submitted[i].Links {
+			source, sok := endKey(link.Source)
+			target, tok := endKey(link.Target)
+			if sok && tok && present[source] && present[target] {
+				kept = append(kept, link)
+			}
+		}
+		submitted[i].Links = kept
+	}
 }
 
 func (s *trussStore) CopyChanges(ctx context.Context, after Position, each func(json.RawMessage) error) (Position, error) {

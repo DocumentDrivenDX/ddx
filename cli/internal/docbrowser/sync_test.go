@@ -405,6 +405,83 @@ func TestSync(t *testing.T) {
 		require.NotContains(t, stored, "a/gone", "the deleted document must leave Truss")
 	})
 
+	t.Run("a retained failure's link to a deleted document drops instead of failing the write", func(t *testing.T) {
+		both := &scan.Set{Projects: []scan.Project{
+			{Name: "a", Documents: []scan.Document{
+				{Key: `["a","one"]`, Title: "One", Path: "a/one.md", Body: "# One"},
+				{Key: `["a","gone"]`, Title: "Gone", Path: "a/gone.md", Body: "# Gone"},
+			}},
+			{Name: "b", Documents: []scan.Document{
+				{Key: `["b","bee"]`, Title: "Bee", Path: "b/bee.md", Body: "# Bee",
+					Links: []scan.Link{{Key: `["a","gone"]`, Origin: "links", Kind: "informed_by", State: "resolved"}}},
+			}},
+		}}
+		client := newSyncClient(t)
+		store := openStore(t)
+		attachStore(t, client, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return both, nil
+		})
+		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+		initial := client.full(t, "")
+		_, linksInit := wireRefs(t, initial.Items)
+		require.Len(t, linksInit, 1, "b's link to a/gone exists before the deletion")
+		require.Equal(t, [2]string{"b", "bee"}, linksInit[0].Source)
+		require.Equal(t, [2]string{"a", "gone"}, linksInit[0].Target)
+
+		// A restarted run holds no prior scan: b fails again while a deletes
+		// gone — the very document b's stored link points at. Restoring b's
+		// records must drop only that dangling link; resubmitting it would fail
+		// the whole Replace with missing_end and strand a's deletion until b
+		// scans again.
+		restarted := newSyncClient(t)
+		attachStore(t, restarted, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return &scan.Set{
+				Projects: []scan.Project{{Name: "a", Documents: []scan.Document{
+					{Key: `["a","one"]`, Title: "One", Path: "a/one.md", Body: "# One"},
+				}}},
+				Failures: []scan.ProjectFailure{{Name: "b", Err: errors.New("missing root")}},
+			}, nil
+		})
+		refreshed := restarted.post("/api/refresh", nil, true)
+		require.Equal(t, http.StatusNoContent, refreshed.Code, refreshed.Body.String())
+
+		after := restarted.full(t, initial.Position)
+		nodesAfter, linksAfter := wireRefs(t, after.Items)
+		require.ElementsMatch(t, [][2]string{{"a", "one"}}, nodesAfter)
+		require.Empty(t, linksAfter, "the retained project stays out of the answer entirely")
+
+		// Truss itself published a's deletion and kept b's documents; the stale
+		// edge is simply gone from the live set, and b's scope otherwise intact.
+		liveNodes := map[string]bool{}
+		liveLinks := map[string]bool{}
+		_, err := store.CopyChanges(t.Context(), "", func(raw json.RawMessage) error {
+			var envelope map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(raw, &envelope))
+			for kind, part := range envelope {
+				var item struct {
+					Key []cell `json:"key"`
+				}
+				require.NoError(t, json.Unmarshal(part, &item))
+				switch kind {
+				case "node":
+					require.Len(t, item.Key, 2)
+					liveNodes[item.Key[0].Text+"/"+item.Key[1].Text] = true
+				case "link":
+					require.Len(t, item.Key, 1)
+					liveLinks[item.Key[0].Text] = true
+				default:
+					t.Fatalf("unexpected copy item kind %q", kind)
+				}
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		require.True(t, liveNodes["a/one"], "a's surviving document is in Truss")
+		require.False(t, liveNodes["a/gone"], "a's deletion reaches Truss")
+		require.True(t, liveNodes["b/bee"], "the retained project's documents stay in Truss")
+		require.Empty(t, liveLinks, "only the dangling link leaves the library")
+	})
+
 	t.Run("an unchanged refresh writes nothing and answers short", func(t *testing.T) {
 		client := newSyncClient(t)
 		fixture := &faultStore{ManagedStore: openStore(t)}

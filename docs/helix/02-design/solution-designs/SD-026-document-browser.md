@@ -345,7 +345,10 @@ removes come from that same unlisted-scope refusal, minus retained failures.
 
 - `Replace`: one `truss.Scope` per project in one `Graph.Replace` inside
   one `local.Store.Write`. Include the last good scope for each listed project
-  that failed. `Remove` contains stored scope names absent from the current
+  that failed, omitting only its links whose ends are no longer in the
+  submitted set — their documents and other links ride along, and the edges
+  return when that project scans again. `Remove` contains stored scope names
+  absent from the current
   library or now known to be empty, taken from the module's unlisted-scope
   refusal minus the configured projects whose scan failed this run. A
   configured project is never removed while it stays configured, with or

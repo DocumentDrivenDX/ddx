@@ -24,7 +24,10 @@ All notable changes to DDx are documented in this file.
 - After a restart with a retained failed project, changes to the healthy
   projects now reach Truss again: the failed project's stored records ride
   along in the same Replace, so retitles, renames, additions and deletions in
-  the rescanned project publish while the failed scope stays.
+  the rescanned project publish while the failed scope stays. A retained link
+  pointing at a document another project deleted since the last publication is
+  left out of that one call instead of failing it with `missing_end`; it comes
+  back when the failed project scans again.
 - The `doc browse` help, README, PRD platform targets, and the website
   getting-started and features pages state the platform support truthfully:
   the browser needs the Truss store and does not run on Windows or Intel Macs.
