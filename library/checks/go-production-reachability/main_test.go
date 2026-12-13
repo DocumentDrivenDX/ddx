@@ -107,7 +107,8 @@ func runCheck(t *testing.T, f *fixture) result {
 }
 
 // AC #5: an unwired exported function added in HEAD → status=block,
-// listing the symbol in violations.
+// listing the symbol in violations. A comment that names an open tracker
+// item does not waive the symbol.
 func TestUnwiredFunctionBlocks(t *testing.T) {
 	f := setupFixture(t, `package main
 
@@ -122,7 +123,7 @@ func Reachable() string {
 }
 
 // Unwired is exported but never called from main.
-// wiring:pending historical-reference
+// wiring:pending ddx-39b8b2fd
 func Unwired() string {
 	return "dead"
 }

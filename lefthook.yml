@@ -223,10 +223,6 @@ pre-commit:
         - "*.woff2"
         - "*.ttf"
         - "*.eot"
-        # bead store grows monotonically with queue activity; expected to exceed 5MB
-        - ".ddx/beads.jsonl"
-        # archive partner accumulates closed beads forever; trends past 5MB
-        - ".ddx/beads-archive.jsonl"
       fail_text: "Large files detected. Use Git LFS for files over 5MB"
 
     # DDx validation - only when relevant files change
@@ -483,8 +479,8 @@ pre-push:
       tags: [policy]
 
     # AGENTS.md §Merge Policy: branches carrying execute-bead / [ddx-*]
-    # commits must preserve SHA history. closing_commit_sha pointers in
-    # .ddx/beads.jsonl index those exact commits; squash/rebase/amend that
+    # commits must preserve SHA history. Historical tracker records store
+    # closing_commit_sha for those exact commits; squash/rebase/amend that
     # rewrites them destroys the output = bead(input) guarantee.
     # This guard rejects a push if the local branch contains execute-bead
     # or [ddx-*] tagged commits AND the remote already has a different
@@ -517,7 +513,7 @@ pre-push:
           printf '%s\n' "$dropped" | grep -E "$pattern" | head
           echo ""
           echo "AGENTS.md §Merge Policy forbids rewriting these SHAs because"
-          echo ".ddx/beads.jsonl closing_commit_sha points at them."
+          echo "historical tracker records store closing_commit_sha for these commits."
           echo "Use --ff-only or --no-ff; do not squash, rebase, or amend."
           exit 1
         fi
