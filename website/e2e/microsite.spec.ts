@@ -1,111 +1,61 @@
 import { test, expect } from '@playwright/test'
 
 test.describe('DDx Microsite', () => {
-  test('homepage loads with hero and features', async ({ page }) => {
+  test('homepage explains DDx and shows how to open the browser', async ({ page }) => {
     await page.goto('/')
-    await expect(page.getByText('Documents drive the agents')).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Get Started' }).first()).toBeVisible()
-    await expect(page.getByRole('navigation').getByRole('link', { name: 'Docs' })).toBeVisible()
-    await expect(page.getByRole('navigation').getByRole('link', { name: 'Concepts' })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Platform, Not Methodology' })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Project-Local by Default' })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Validate Your Work' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Keep project documents in order' })).toBeVisible()
+    await expect(page.getByText('DDx keeps a project’s documents', { exact: false })).toBeVisible()
+    await expect(page.locator('.ddx-home-install-block')).toContainText('ddx doc browse')
+    await expect(page.getByRole('link', { name: 'Get started' }).first()).toBeVisible()
   })
 
-  test('homepage has all 7 sections', async ({ page }) => {
+  test('homepage shows the current capabilities', async ({ page }) => {
     await page.goto('/')
-    // Section 1: Hero
-    await expect(page.locator('.ddx-home-hero')).toBeVisible()
-    await expect(page.getByRole('heading', { name: /Documents drive the agents/ })).toBeVisible()
-    // Section 2: Problem
-    await expect(page.locator('.ddx-home-problem')).toBeVisible()
-    await expect(page.getByText('The problem')).toBeVisible()
-    // Section 3: How it works
-    await expect(page.locator('.ddx-home-how')).toBeVisible()
-    await expect(page.getByText('How it works')).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Define the work' })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Execute in isolation' })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Review against criteria' })).toBeVisible()
-    // Section 4: Features preview
-    await expect(page.locator('.ddx-home-features')).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Structured Work Queue' })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Isolated Execution' })).toBeVisible()
-    await expect(page.getByRole('link', { name: 'All features →' })).toBeVisible()
-    // Section 5: Principles
-    await expect(page.locator('.ddx-home-principles')).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Platform, Not Methodology' })).toBeVisible()
-    // Section 6: Demo
+    for (const name of ['Link documents', 'Find what needs review', 'Read changes', 'Organize personas']) {
+      await expect(page.getByRole('heading', { name })).toBeVisible()
+    }
     await expect(page.locator('.ddx-home-demo')).toBeVisible()
-    await expect(page.getByText('See it in action')).toBeVisible()
-    // Section 7: CTA
-    await expect(page.locator('.ddx-home-cta')).toBeVisible()
-    await expect(page.getByRole('heading', { name: /Ready to bring structure/ })).toBeVisible()
-  })
-
-  test('homepage screenshot', async ({ page }) => {
-    // Block external CDN resources so screenshot is stable across runs
-    await page.route('**fonts.googleapis.com**', route => route.abort())
-    await page.route('**fonts.gstatic.com**', route => route.abort())
-    await page.route('**cdn.jsdelivr.net**', route => route.abort())
-    await page.goto('/')
-    // Hide async demo player and wait for layout to settle
-    await page.addStyleTag({ content: '.ddx-home-demo__player { visibility: hidden !important; }' })
-    await page.waitForLoadState('networkidle')
-    await expect(page).toHaveScreenshot('homepage.png', { fullPage: true })
   })
 
   test('homepage fits mobile viewport', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/')
-    await expect(page.getByRole('heading', { name: /Documents drive the agents/ })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Platform, Not Methodology' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Keep project documents in order' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Link documents' })).toBeVisible()
     const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth)
     expect(scrollWidth).toBeLessThanOrEqual(390)
   })
 
-  test('features nav link in homepage', async ({ page }) => {
-    await page.goto('/')
-    await expect(page.getByRole('navigation').getByRole('link', { name: 'Features' })).toBeVisible()
-  })
-
-  test('features page loads with maturity badges', async ({ page }) => {
+  test('features page describes the browser and personas', async ({ page }) => {
     await page.goto('/features/')
     await expect(page.getByRole('heading', { name: 'Features' })).toBeVisible()
-    await expect(page.getByRole('heading', { name: /Beads/ })).toBeVisible()
-    await expect(page.getByRole('heading', { name: /Execute-Loop/ })).toBeVisible()
-    await expect(page.getByRole('heading', { name: /Agent-Agnostic Dispatch/ })).toBeVisible()
-    // Maturity badges
-    const stableBadges = page.locator('.ddx-maturity--stable')
-    await expect(stableBadges.first()).toBeVisible()
-    const betaBadges = page.locator('.ddx-maturity--beta')
-    await expect(betaBadges.first()).toBeVisible()
-  })
-
-  test('features page screenshot', async ({ page }) => {
-    await page.goto('/features/')
-    await page.waitForTimeout(300)
-    await expect(page.locator('article, main').first()).toHaveScreenshot('features.png')
+    await expect(page.getByRole('heading', { name: 'Document browser' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Personas and plugins' })).toBeVisible()
   })
 
   test('getting started page', async ({ page }) => {
     await page.goto('/docs/getting-started/')
-    await expect(page.locator('article').getByText('ddx init').first()).toBeVisible()
-    await expect(page.locator('article').getByText('ddx plugin install helix').first()).toBeVisible()
-    await page.addStyleTag({ content: '.asciinema-container { display: none !important; }' })
-    await page.waitForTimeout(500)
-    await expect(page.locator('article')).toHaveScreenshot('getting-started.png')
+    const article = page.locator('article')
+    await expect(article.getByText('ddx init').first()).toBeVisible()
+    await expect(article.getByText('ddx plugin install ddx').first()).toBeVisible()
+    await expect(article.getByText('ddx doc browse').first()).toBeVisible()
   })
 
-  test('CLI reference page', async ({ page }) => {
+  test('CLI reference page leads to document commands', async ({ page }) => {
     await page.goto('/docs/cli/')
-    await expect(page.getByRole('heading', { name: 'Bead Tracker' })).toBeVisible()
-    await expect(page.getByText('ddx bead create')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Documents' })).toBeVisible()
+    await expect(page.getByText('ddx doc browse').first()).toBeVisible()
+    const retired = ['server', 'run', 'try', 'work', 'bead', 'exec', 'metric', 'checkpoint']
+    for (const command of retired) {
+      const response = await page.request.get(`/docs/cli/commands/ddx_${command}/`)
+      expect(response.status(), command).toBe(404)
+    }
   })
 
   test('skills page', async ({ page }) => {
     await page.goto('/docs/skills/')
     await expect(page.getByRole('heading', { name: 'DDx Skill' })).toBeVisible()
-    await expect(page.getByText('SKILL.md')).toBeVisible()
+    await expect(page.getByText('@DocumentDrivenDX/ddx-library/ddx')).toBeVisible()
   })
 
   test('plugins page', async ({ page }) => {
@@ -113,20 +63,17 @@ test.describe('DDx Microsite', () => {
     await expect(page.getByRole('heading', { name: 'Plugins' })).toBeVisible()
   })
 
-  test('ecosystem page', async ({ page }) => {
+  test('ecosystem page links to the plugin guide and document demo', async ({ page }) => {
     await page.goto('/docs/ecosystem/')
-    await expect(page.getByRole('heading', { name: 'The Stack' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'plugin guide' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Review a document change' })).toBeVisible()
   })
 
   test('nav links work', async ({ page }) => {
-    await page.goto('/')
-    await page.getByRole('navigation').getByText('Docs').click()
-    await expect(page).toHaveURL(/\/docs\//)
-    await page.goto('/')
-    await page.getByRole('navigation').getByText('Concepts').click()
-    await expect(page).toHaveURL(/\/docs\/concepts/)
-    await page.goto('/')
-    await page.getByRole('navigation').getByText('Features').click()
-    await expect(page).toHaveURL(/\/features\//)
+    for (const [name, path] of [['Docs', /\/docs\//], ['Concepts', /\/docs\/concepts/], ['Features', /\/features\//]] as const) {
+      await page.goto('/')
+      await page.getByRole('navigation').getByRole('link', { name }).click()
+      await expect(page).toHaveURL(path)
+    }
   })
 })

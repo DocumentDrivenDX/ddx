@@ -20,7 +20,7 @@ func TestRetiredCommandsPrintOneLineAndFail(t *testing.T) {
 		name string
 		hint string
 	}{
-		{[]string{"server", "start", "--tsnet"}, "server", "Remove any installed background service using the README"},
+		{[]string{"server", "start", "--tsnet"}, "server", "Remove any installed background service using the upgrade instructions"},
 		{[]string{"worker", "enable"}, "worker", "Run your agent directly"},
 		{[]string{"try", "ddx-example"}, "try", "Run your agent directly"},
 		{[]string{"work", "--watch"}, "work", "Run your agent directly"},
@@ -44,7 +44,7 @@ func TestRetiredCommandsPrintOneLineAndFail(t *testing.T) {
 		assert.Contains(t, out, "ddx "+tc.name+" was removed")
 		assert.Contains(t, out, tc.hint)
 		if tc.args[0] == "server" {
-			assert.Contains(t, out, "#upgrading-from-a-release-with-the-server")
+			assert.Contains(t, out, "#upgrade-notes-for-the-document-tool-release")
 			assert.Contains(t, out, "Use ddx doc browse")
 		}
 		assert.Equal(t, 1, strings.Count(out, "\n"), "%v: %s", tc.args, out)
@@ -56,7 +56,7 @@ func TestRetiredCommandsPrintOneLineAndFail(t *testing.T) {
 		assert.Equal(t, code, helpCode, "%s help exit code", tc.args[0])
 		assert.Equal(t, out, help, "%s help text", tc.args[0])
 	}
-	for _, args := range [][]string{{"doctor", "--fix"}} {
+	for _, args := range [][]string{{"doctor", "--fix"}, {"doctor", "--unjam"}, {"update", "--discard-local"}} {
 		out, code := runInDir(t, binary, dir, args...)
 		require.NotZero(t, code, "%v: %s", args, out)
 		assert.Contains(t, out, "ddx "+strings.Join(args, " ")+" was removed")

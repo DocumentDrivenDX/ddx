@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/DocumentDrivenDX/ddx/internal/config"
@@ -228,7 +229,7 @@ func initFiles(workingDir string, opts InitOptions, cfg *config.Config) ([]safew
 	}
 	files = append(files, ignore...)
 	if opts.Force {
-		skills, err := projectSkillFiles(workingDir, true)
+		skills, err := projectSkillFiles(workingDir, true, opts.Notice)
 		if err != nil {
 			return nil, err
 		}
@@ -278,20 +279,15 @@ func initGlobal(out, notice io.Writer) error {
 	}
 	var surfaces []string
 	for _, surface := range []string{".claude", ".agents"} {
-		root := filepath.Join(surface, "skills")
-		info, safe, err := skillPathInfo(home, root)
+		root, err := globalSkillRoot(home, surface)
 		if err != nil {
 			return err
 		}
-		if !safe || (info != nil && !info.IsDir()) {
-			return fmt.Errorf("refusing to refresh %s: a link or file stands in the way", filepath.Join(home, root))
+		if !slices.Contains(surfaces, root) {
+			surfaces = append(surfaces, root)
 		}
-		surfaces = append(surfaces, root)
 	}
-	roots := []string{globalDir}
-	for _, surface := range surfaces {
-		roots = append(roots, filepath.Join(home, filepath.Dir(surface)))
-	}
+	roots := append([]string{globalDir}, surfaces...)
 	w, err := safewrite.New("", roots...)
 	if err != nil {
 		return err
@@ -301,27 +297,41 @@ func initGlobal(out, notice io.Writer) error {
 		return err
 	}
 	defer w.Close()
-	retired, err := retiredSkillFiles(globalDir, filepath.Join("plugins", "ddx", "skills", "ddx"))
+	retired, err := retiredSkillFiles(globalDir, filepath.Join("plugins", "ddx", "skills"))
 	if err != nil {
 		return err
 	}
 	files = append(files, retired...)
 	for _, root := range surfaces {
-		dst := filepath.Join(home, root, "ddx")
-		if info, err := os.Lstat(dst); err != nil || !info.IsDir() {
+		// The user may place the harness folder behind a dotfiles link.
+		// Inspect retired paths below that folder without following more links.
+		retired, err := retiredSkillFiles(root, ".")
+		if err != nil {
+			return err
+		}
+		files = append(files, retired...)
+
+		dst := filepath.Join(root, "ddx")
+		info, err := os.Lstat(dst)
+		if errors.Is(err, fs.ErrNotExist) {
 			files = append(files, safewrite.File{Path: dst, Link: filepath.Join(pluginDir, "skills", "ddx")})
 			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			// Leave an existing link in place. The bundled target is refreshed above.
+			continue
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("refusing to refresh %s: a file stands in the way", dst)
 		}
 		copied, err := registry.EmbeddedFiles(skill, dst)
 		if err != nil {
 			return fmt.Errorf("reading bundled skill: %w", err)
 		}
-		retired, err := retiredSkillFiles(home, filepath.Join(root, "ddx"))
-		if err != nil {
-			return err
-		}
 		files = append(files, copied...)
-		files = append(files, retired...)
 	}
 	configPath := filepath.Join(globalDir, "config.yaml")
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
@@ -329,6 +339,28 @@ func initGlobal(out, notice io.Writer) error {
 		files = append(files, safewrite.File{Path: configPath, Data: []byte(content)})
 	}
 	return w.Write(files)
+}
+
+// globalSkillRoot accepts the user's configured harness directory, including
+// dotfiles checkouts. The safe writer still checks every path below this root.
+func globalSkillRoot(home, surface string) (string, error) {
+	parent := filepath.Join(home, surface)
+	root := filepath.Join(parent, "skills")
+	if _, err := os.Lstat(root); !errors.Is(err, fs.ErrNotExist) {
+		info, err := os.Stat(root)
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("refusing to refresh %s: a file stands in the way", root)
+		}
+		return filepath.EvalSymlinks(root)
+	}
+	if _, err := os.Lstat(parent); errors.Is(err, fs.ErrNotExist) {
+		return root, nil
+	}
+	real, err := filepath.EvalSymlinks(parent)
+	return filepath.Join(real, "skills"), err
 }
 
 // readProjectVersions reads ddx_version from .ddx/versions.yaml.

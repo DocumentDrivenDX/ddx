@@ -48,15 +48,9 @@ else
 fi
 
 echo ""
-echo "=== Agent ==="
-check "ddx agent list"         ddx agent list
-check "ddx agent usage"        ddx agent usage
-check "ddx agent usage --help" ddx agent usage --help
-
-echo ""
 echo "=== Documents ==="
 check "ddx doc --help"         ddx doc --help
-check "ddx checkpoint --help"  ddx checkpoint --help
+check "ddx doc validate"       ddx doc validate
 
 echo ""
 echo "=== Config ==="

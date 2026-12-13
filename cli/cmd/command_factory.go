@@ -72,14 +72,10 @@ func (f *CommandFactory) NewRootCommand() *cobra.Command {
 	// Create fresh root command
 	rootCmd := &cobra.Command{
 		Use:   "ddx",
-		Short: "Document-Driven Development eXperience - AI development toolkit",
+		Short: "Manage project documents and personas",
 		Long: color.New(color.FgCyan).Sprint(banner) + `
-DDx is a toolkit for AI-assisted development that helps you:
-
-• Share templates, prompts, and patterns across projects
-• Maintain consistent development practices
-• Integrate AI tooling seamlessly
-• Install personas, prompts, and templates from the library
+DDx keeps project documents, their links, and personas in order.
+Open the local document browser to explore the project and see what needs review.
 
 Get started:
   ddx init          Initialize DDx in your project

@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +35,9 @@ type DiagnosticIssue struct {
 func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 	if cmd.Flags().Changed("fix") {
 		return retiredNotice(cmd, retiredDoctorFix)
+	}
+	if cmd.Flags().Changed("unjam") {
+		return retiredNotice(cmd, "ddx doctor --unjam was removed. See "+upgradeNotesURL+" for manual worktree cleanup.")
 	}
 	pathsStr, _ := cmd.Flags().GetString("paths")
 	if pathsStr != "" {
@@ -278,17 +283,13 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 		issues = append(issues, pkgIssues...)
 	}
 
-	// Check 14: Legacy DDx skill symlinks under project skill directories
-	// (FEAT-015). In the project-local model the DDx-managed ddx skill is a
-	// real directory. A symlink indicates a pre-migration DDx install;
-	// project-owned non-DDx skill symlinks are allowed.
-	if legacyDirs := legacySkillSymlinkDirs(f.WorkingDir); len(legacyDirs) > 0 {
-		errOut := cmd.ErrOrStderr()
-		for _, dir := range legacyDirs {
-			fmt.Fprintf(errOut, "DDx skill symlink detected under %s; pre-migration DDx skill install detected\n", dir)
+	// A working skill link is supported by local plugin installs. A broken
+	// link needs manual repair because project updates leave links alone.
+	if broken := brokenSkillLinks(f.WorkingDir); len(broken) > 0 {
+		for _, path := range broken {
+			fmt.Fprintf(cmd.ErrOrStderr(), "DDx skill link %s is broken. Restore its target, or move the link aside and run ddx update.\n", path)
 		}
-		fmt.Fprintln(errOut, "run: ddx update --force")
-		return fmt.Errorf("legacy DDx skill symlinks detected")
+		return fmt.Errorf("broken DDx skill links detected")
 	}
 
 	fmt.Println()
@@ -310,23 +311,25 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// legacySkillSymlinkDirs returns the relative names of project-local skill
-// directories (e.g. ".agents/skills", ".claude/skills") whose DDx-managed
-// ddx entry is still a symlink. That symlink indicates a pre-FEAT-015 DDx
-// install; unrelated project-owned skill symlinks are ignored.
-func legacySkillSymlinkDirs(workingDir string) []string {
+// brokenSkillLinks finds dangling links in the path to either project skill.
+func brokenSkillLinks(workingDir string) []string {
 	if workingDir == "" {
 		return nil
 	}
 	var found []string
-	for _, rel := range []string{".agents/skills", ".claude/skills"} {
-		ddxSkillDir := filepath.Join(workingDir, rel, "ddx")
-		info, err := os.Lstat(ddxSkillDir)
-		if err != nil {
-			continue
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			found = append(found, rel)
+	for _, surface := range []string{".agents", ".claude"} {
+		for _, rel := range []string{surface, filepath.Join(surface, "skills"), filepath.Join(surface, "skills", "ddx")} {
+			path := filepath.Join(workingDir, rel)
+			info, err := os.Lstat(path)
+			if err != nil {
+				break
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+					found = append(found, rel)
+				}
+				break
+			}
 		}
 	}
 	return found
@@ -342,7 +345,7 @@ func legacySkillSymlinkDirs(workingDir string) []string {
 //
 // Any other paths (e.g. Go source files staged alongside config) are silently
 // ignored — the scoped run only validates the DDx-relevant categories present
-// in the staged set. Global checks (legacy symlinks, binary location, git repo
+// in the staged set. Global checks (broken skill links, binary location, git repo
 // health, etc.) are never run in scoped mode.
 func (f *CommandFactory) runDoctorScoped(paths []string) error {
 	cats := categorizeStagedPaths(paths)

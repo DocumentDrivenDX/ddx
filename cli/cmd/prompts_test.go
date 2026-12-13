@@ -104,7 +104,7 @@ library:
     url: "https://github.com/DocumentDrivenDX/ddx-library"
     branch: "main"
 persona_bindings: {}`
-				ddxDir := ddxroot.JoinProject(testDir)
+				ddxDir := ddxroot.JoinLocation(testDir)
 				require.NoError(t, os.MkdirAll(ddxDir, 0755))
 				require.NoError(t, os.WriteFile(filepath.Join(ddxDir, "config.yaml"), []byte(configContent), 0644))
 
@@ -148,7 +148,7 @@ library:
     url: "https://github.com/DocumentDrivenDX/ddx-library"
     branch: "main"
 persona_bindings: {}`
-				ddxDir := ddxroot.JoinProject(testDir)
+				ddxDir := ddxroot.JoinLocation(testDir)
 				require.NoError(t, os.MkdirAll(ddxDir, 0755))
 				require.NoError(t, os.WriteFile(filepath.Join(ddxDir, "config.yaml"), []byte(configContent), 0644))
 
@@ -176,7 +176,7 @@ library:
     url: "https://github.com/DocumentDrivenDX/ddx-library"
     branch: "main"
 persona_bindings: {}`
-				ddxDir := ddxroot.JoinProject(testDir)
+				ddxDir := ddxroot.JoinLocation(testDir)
 				require.NoError(t, os.MkdirAll(ddxDir, 0755))
 				require.NoError(t, os.WriteFile(filepath.Join(ddxDir, "config.yaml"), []byte(configContent), 0644))
 
@@ -224,7 +224,7 @@ library:
     url: "https://github.com/DocumentDrivenDX/ddx-library"
     branch: "main"
 persona_bindings: {}`
-				ddxDir := ddxroot.JoinProject(testDir)
+				ddxDir := ddxroot.JoinLocation(testDir)
 				require.NoError(t, os.MkdirAll(ddxDir, 0755))
 				require.NoError(t, os.WriteFile(filepath.Join(ddxDir, "config.yaml"), []byte(configContent), 0644))
 
@@ -305,7 +305,7 @@ persona_bindings: {}`
 
 func TestPromptsShowUsesFactoryWorkingDir(t *testing.T) {
 	projectDir := t.TempDir()
-	ddxDir := ddxroot.JoinProject(projectDir)
+	ddxDir := ddxroot.JoinLocation(projectDir)
 	promptDir := filepath.Join(projectDir, "library", "prompts", "common")
 	require.NoError(t, os.MkdirAll(ddxDir, 0o755))
 	require.NoError(t, os.MkdirAll(promptDir, 0o755))
@@ -325,10 +325,10 @@ func TestPromptsShowPreservesAbsoluteLibraryPath(t *testing.T) {
 	projectDir := t.TempDir()
 	libraryDir := t.TempDir()
 	promptDir := filepath.Join(libraryDir, "prompts", "common")
-	require.NoError(t, os.MkdirAll(ddxroot.JoinProject(projectDir), 0o755))
+	require.NoError(t, os.MkdirAll(ddxroot.JoinLocation(projectDir), 0o755))
 	require.NoError(t, os.MkdirAll(promptDir, 0o755))
 	require.NoError(t, os.WriteFile(
-		filepath.Join(ddxroot.JoinProject(projectDir), "config.yaml"),
+		filepath.Join(ddxroot.JoinLocation(projectDir), "config.yaml"),
 		[]byte("version: \"1.0\"\nlibrary:\n  path: "+libraryDir+"\n"),
 		0o644,
 	))
@@ -344,10 +344,10 @@ func TestPromptsShowPreservesAbsoluteLibraryEnvironmentOverride(t *testing.T) {
 	projectDir := t.TempDir()
 	libraryDir := t.TempDir()
 	promptDir := filepath.Join(libraryDir, "prompts", "common")
-	require.NoError(t, os.MkdirAll(ddxroot.JoinProject(projectDir), 0o755))
+	require.NoError(t, os.MkdirAll(ddxroot.JoinLocation(projectDir), 0o755))
 	require.NoError(t, os.MkdirAll(promptDir, 0o755))
 	require.NoError(t, os.WriteFile(
-		filepath.Join(ddxroot.JoinProject(projectDir), "config.yaml"),
+		filepath.Join(ddxroot.JoinLocation(projectDir), "config.yaml"),
 		[]byte("version: \"1.0\"\nlibrary:\n  path: ./missing-library\n"),
 		0o644,
 	))
@@ -379,10 +379,10 @@ func TestPromptsListResolvesRelativeAbsoluteAndEnvironmentLibraryPaths(t *testin
 			}
 
 			promptDir := filepath.Join(libraryDir, "prompts", "common")
-			require.NoError(t, os.MkdirAll(ddxroot.JoinProject(projectDir), 0o755))
+			require.NoError(t, os.MkdirAll(ddxroot.JoinLocation(projectDir), 0o755))
 			require.NoError(t, os.MkdirAll(promptDir, 0o755))
 			require.NoError(t, os.WriteFile(
-				filepath.Join(ddxroot.JoinProject(projectDir), "config.yaml"),
+				filepath.Join(ddxroot.JoinLocation(projectDir), "config.yaml"),
 				[]byte("version: \"1.0\"\nlibrary:\n  path: "+configuredPath+"\n"),
 				0o644,
 			))

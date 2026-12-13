@@ -281,8 +281,6 @@ help:
 	@echo "  DATE        - Build date (default: current UTC time)"
 	@echo "  ARGS        - Arguments to pass to 'run' target"
 
-# Run the ddx skill eval suite (validation + routing checks)
-# Use `make eval-skill` for the full suite, or invoke the script directly
-# with `--validate` for structural conformance only (no harness calls).
+# Validate the DDx skill and its references.
 eval-skill: copy-skills
 	@cd .. && scripts/eval-skill.sh

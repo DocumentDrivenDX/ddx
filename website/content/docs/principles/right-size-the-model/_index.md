@@ -21,7 +21,7 @@ agents. This is not just cost optimization — it is a quality strategy.
 Deterministic checks catch what models miss because they are exact;
 strong reviewers catch what cheap implementers miss because they have
 better judgment; cheap implementers handle the bulk of well-specified
-work because most beads are not subtle.
+work because most work items are not subtle.
 
 The corollary is that the model catalog is not a fixed asset. Vendors
 ship new tiers weekly, deprecate old ones quarterly, and prices move
@@ -47,15 +47,6 @@ ladder current as the catalog churns.
 
 See `docs/helix/00-discover/research/RSCH-006-right-size-the-model.md`.
 
-## DDx response
+## Using DDx
 
-- **Harness configuration** selects models according to the task and its constraints.
-- **Deterministic checks gate merge before any model gets a vote.**
-  Tests, lints, and build steps must pass; review and implementation
-  models do not get to override the linters.
-- **Endpoint-first routing** with live model discovery (per the
-  ongoing redesign) replaces named-provider profiles, so the catalog
-  is a runtime query rather than a checked-in constant.
-- **Cost records in `.ddx/executions/`** close the loop: routing
-  decisions are evaluated empirically against closed-bead-per-dollar,
-  not asserted.
+Use `ddx doc deps` to find the source material and supply it to the model or reviewer you choose.

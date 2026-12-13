@@ -1,206 +1,24 @@
 ---
-title: Architecture
+title: Document Graph
 weight: 3
 ---
 
-This page covers the concrete moving parts: how beads flow through the queue,
-how personas attach to roles, and what the project-local install model means on
-disk. For the layered run model in detail, see
-[Run Architecture](../run-architecture/).
+DDx reads the Markdown and YAML files in your checkout. A document’s
+`ddx.id` identifies it, and `depends_on` links it to other documents.
+`ddx doc validate` checks these links and reports missing documents and cycles.
 
-For exhaustive specifications, follow the `FEAT-*` references into
-`docs/helix/01-frame/features/` in the repository.
+`ddx doc browse` opens a read-only browser served by the CLI on the local
+machine. Its index is derived from the checkout. Git provides document
+revision history for `ddx doc history`, `ddx doc diff`, and `ddx doc changed`.
 
-## Bead Lifecycle
+## Document folders
 
-A bead is a self-contained unit of work with an ID, title, description,
-acceptance criteria, labels, and a dependency edge set. Beads live in the
-project's bead store and move through a small set of states.
+`ddx doc browse` and `ddx doc unresolved` use `docs/` when no roots are
+configured. To include other folders, put `roots: [path/to/documents]` in
+`.ddx/graphs/project.yml` using project-relative paths. Both commands also
+read HELIX roots from `.helix.yml`. Commands such as `ddx doc validate`
+search the whole project when no graph roots are configured.
 
-```
-created → ready → in-progress → review → closed
-              ↘ blocked ↗
-```
-
-- **created** — a bead exists but isn't pickable yet (often because deps
-  aren't closed).
-- **ready** — all dependencies are closed; the bead is in the work queue.
-- **in-progress** — an agent or developer has claimed it.
-- **review** — implementation done; an automated or human review is checking
-  the acceptance criteria.
-- **closed** — review passed; the bead is done.
-- **blocked** — surfaced separately when something external prevents
-  progress.
-
-`ddx bead ready` lists pickable work. `ddx bead status` shows the queue
-shape. `ddx bead dep tree` visualizes the DAG. See **FEAT-004** for the bead
-tracker spec.
-
-```mermaid
-stateDiagram-v2
-    [*] --> created: ddx bead create
-    created --> ready: deps closed
-    created --> blocked: external blocker
-    ready --> in_progress: agent claims
-    in_progress --> review: implementation done
-    in_progress --> blocked: surfaces blocker
-    review --> closed: AC pass
-    review --> ready: AC fail (reopen, escalate)
-    review --> declined: push conflict /<br/>cannot reconcile
-    blocked --> ready: blocker cleared
-    closed --> [*]
-    declined --> [*]
-```
-
-{{< callout type="info" >}}
-**Why beads, not tickets?** Beads are local files in JSONL, not records in
-an external tracker. They diff, they merge, they branch with the code.
-Importing from `bd`/`br` keeps you portable.
-{{< /callout >}}
-
-## Personas and Role Binding
-
-A **persona** is a document that shapes how an agent behaves. DDx ships
-personas like `code-reviewer`, `implementer`, `test-engineer`, and
-`architect`. Each is a Markdown file with behavioral instructions.
-
-A **role** is an abstract function — "the thing that reviews code", "the
-thing that implements features". Projects bind specific personas to roles
-in `.ddx.yml`:
-
-```yaml
-persona_bindings:
-  code-reviewer: code-reviewer
-  architect: architect
-  implementer: cheap-implementer
-```
-
-When an agent is dispatched for a role, the bound persona is composed into
-the prompt envelope along with bead context, project config, and any
-relevant patterns. Swapping a persona is a one-line config change, not a
-code change.
-
-This separation is why the layered run architecture's cost tiering works
-cleanly — the implementer role binds to a cheap-tier persona, the reviewer
-role binds to a strong-tier one.
-
-```mermaid
-flowchart LR
-    subgraph Workflow["Workflow (e.g. HELIX)"]
-        RoleR["role:<br/>code-reviewer"]
-        RoleI["role:<br/>implementer"]
-        RoleA["role:<br/>architect"]
-    end
-    subgraph Project[".ddx/config.yaml"]
-        Bind["persona_bindings:<br/>code-reviewer → code-reviewer<br/>implementer → cheap-implementer<br/>architect → architect"]
-    end
-    subgraph Library["library/personas/"]
-        PR["code-reviewer.md"]
-        PI["cheap-implementer.md"]
-        PA["architect.md"]
-    end
-    Envelope["prompt envelope<br/>(persona + bead + context)"]
-    Agent["agent harness"]
-
-    RoleR --> Bind
-    RoleI --> Bind
-    RoleA --> Bind
-    Bind --> PR
-    Bind --> PI
-    Bind --> PA
-    PR --> Envelope
-    PI --> Envelope
-    PA --> Envelope
-    Envelope --> Agent
-
-    classDef cfg fill:#fef3c7,stroke:#b45309,color:#1f2937;
-    class Bind cfg;
-```
-
-## Project-Local Install Model
-
-DDx installs are **project-local**. The only global artifact is the `ddx`
-binary itself (and optionally `ddx-server`). Everything else lives under the
-project root.
-
-After `ddx init`:
-
-```
-<projectRoot>/
-├── .ddx/
-│   ├── config.yaml          # project DDx config
-│   ├── plugins/             # installed plugins (local only)
-│   │   └── ddx/             # the default DDx plugin (library)
-│   ├── executions/          # historical execution evidence
-│   └── beads/               # bead store (JSONL)
-├── .agents/
-│   └── skills/              # agent-facing skills
-└── .claude/
-    └── skills/              # Claude-specific skill installs
-```
-
-`ddx plugin install <plugin>` only writes under those three trees. There is no
-`~/.ddx` home install tree. Package installs are project-scoped (a separate
-global package cache under XDG data may exist for multi-project reuse, but it
-is not a home-directory install). Cloning the repo gives a collaborator the
-entire DDx surface for the project; deleting `.ddx/` removes it.
-
-This is a deliberate inversion of the usual CLI pattern. It makes:
-
-- **Reproducibility** — the repo is the source of truth.
-- **Onboarding** — `git clone && ddx doctor` is enough.
-- **Cleanup** — reversible by file deletion.
-
-See **FEAT-015** for the installation architecture spec.
-
-```mermaid
-flowchart TB
-    subgraph Global["Global (developer machine)"]
-        Bin["ddx binary<br/>(~/.local/bin/ddx)"]
-        Server["ddx-server<br/>(optional, only global artifact)"]
-    end
-    subgraph Project["&lt;projectRoot&gt;/ — everything else lives here"]
-        direction LR
-        DDxDir[".ddx/<br/>config.yaml · plugins/ ·<br/>executions/ · beads/"]
-        AgentsDir[".agents/skills/"]
-        ClaudeDir[".claude/skills/"]
-    end
-
-    Bin -->|"ddx init"| Project
-    Bin -->|"ddx plugin install &lt;plugin&gt;"| DDxDir
-    Bin -->|"ddx plugin install &lt;plugin&gt;"| AgentsDir
-    Bin -->|"ddx plugin install &lt;plugin&gt;"| ClaudeDir
-
-    classDef global fill:#e5e7eb,stroke:#4b5563,color:#1f2937;
-    classDef local fill:#dbeafe,stroke:#1d4ed8,color:#1e293b;
-    class Bin,Server global;
-    class DDxDir,AgentsDir,ClaudeDir local;
-```
-
-## Multi-Machine Sync
-
-DDx is checked out per-project on every machine an operator uses. While
-agents drain the queue, `beads.jsonl` and `executions/` churn every few
-minutes, and manually pulling/stashing/pushing across machines is friction
-that gets skipped — leading to divergent tracker state.
-
-`ddx sync` is the canonical flow for keeping DDx-managed paths
-(`.ddx/beads.jsonl`, `.ddx/executions/`, `.ddx/plugins/`) aligned with
-`origin/main`. Run it as a one-shot (`ddx sync`) or as a daemon
-(`ddx sync --watch`) that loops on an interval. The command is constrained
-to the DDx-managed allowlist — it never touches paths outside it — and any
-condition it cannot auto-resolve (stash-pop conflict, divergent base,
-double push failure) aborts cleanly, writes a failure record, and surfaces
-through `ddx doctor`.
-
-See **FEAT-023** for the full sync specification.
-
-## How the Pieces Fit
-
-The bead tracker decides **what** to do. The persona system decides **how**
-the agent should approach it. Developers run agents directly. The
-project-local install model means all of that is in the repo, not in a
-developer's home directory or a remote service.
-
-That's the whole platform. Phases, gates, and methodology live one layer up
-in HELIX; deterministic verification lives in the check runner.
+Project settings live in `.ddx/config.yaml`. Plugins add documents, templates,
+prompts, and personas. Use the CLI to review and write document metadata,
+and use Git to commit the changes.

@@ -20,7 +20,8 @@ func TestCommandStatePathsUseDDxRoot(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", xdg)
 
-	expectedRoot := ddxroot.Path(context.Background(), projectRoot)
+	expectedRoot := ddxroot.Location(context.Background(), projectRoot)
+	require.NoError(t, os.MkdirAll(expectedRoot, 0o755))
 	expectedConfigPath := filepath.Join(expectedRoot, "config.yaml")
 	configData := []byte(`version: "1.0"
 library:

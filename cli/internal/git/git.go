@@ -51,46 +51,8 @@ func RepositoryRoot(startDir string) string {
 	}
 }
 
-func samePath(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	cleanA, err := filepath.Abs(a)
-	if err != nil {
-		cleanA = filepath.Clean(a)
-	}
-	cleanB, err := filepath.Abs(b)
-	if err != nil {
-		cleanB = filepath.Clean(b)
-	}
-	if resolvedA, err := filepath.EvalSymlinks(cleanA); err == nil {
-		cleanA = resolvedA
-	}
-	if resolvedB, err := filepath.EvalSymlinks(cleanB); err == nil {
-		cleanB = resolvedB
-	}
-	return cleanA == cleanB
-}
-
-// FindNearestDDxWorkspace walks up from startDir to find the nearest ancestor
-// inside the current git repository that contains a .ddx workspace.
-//
-// When startDir is inside a linked git worktree (e.g. an execute-bead
-// isolated worktree under .ddx/.execute-bead-wt-* or a worktrunk sibling
-// like repo.feature-branch/), it resolves to the PRIMARY worktree's .ddx/
-// first, not the linked worktree's own .ddx/. This is critical because:
-//
-//   - bead store mutations must land in the canonical project bead queue,
-//     not in an isolated worktree's private snapshot that will be discarded
-//   - the primary worktree is the operator's source of truth; linked
-//     worktrees are ephemeral execution contexts
-//
-// If no in-tree .ddx/ exists, it falls back to the canonical project root so
-// callers can still route project state through ddxroot.Path for convention-
-// root projects.
-//
-// Returns an empty string only when startDir is not inside a git repository
-// and no ancestor contains .ddx/.
+// FindNearestDDxWorkspace finds an ancestor with project settings,
+// preferring the primary checkout for linked worktrees.
 func FindNearestDDxWorkspace(startDir string) string {
 	abs, err := filepath.Abs(startDir)
 	if err != nil {
@@ -111,22 +73,6 @@ func FindNearestDDxWorkspace(startDir string) string {
 		return gitRoot
 	}
 	return ""
-}
-
-// FindWorktreeDDxWorkspace is like FindNearestDDxWorkspace but does not
-// redirect a linked worktree to the primary worktree when the linked worktree
-// has its own .ddx/. Operator-created worktrees (`git worktree add`, worktrunk
-// siblings) keep their tracker on the branch checked out there. When the
-// current worktree has no .ddx/, it falls back to FindNearestDDxWorkspace.
-func FindWorktreeDDxWorkspace(startDir string) string {
-	abs, err := filepath.Abs(startDir)
-	if err != nil {
-		return ""
-	}
-	if workspace := nearestDDxWorkspaceWithin(abs, FindProjectRoot(abs)); workspace != "" {
-		return workspace
-	}
-	return FindNearestDDxWorkspace(abs)
 }
 
 // nearestDDxWorkspaceWithin walks up from abs, stopping at gitRoot, and

@@ -60,9 +60,8 @@ Before:
 
 After:
 
-> `ddx try` now writes per-attempt evidence under
-> `.ddx/executions/<run-id>/`, so reviewers can inspect prompt, response,
-> and merge result without rerunning the task.
+> `ddx doc diff FEAT-001 HEAD` shows the feature document’s
+> changes since the current commit.
 
 ### 2. AI-slop paragraph → shorter actionable sentence
 
@@ -108,7 +107,7 @@ them. For example, leave this table column intact:
 | Command | Purpose |
 |---|---|
 
-And leave path / API samples such as `.ddx/executions/<run-id>/` or
+And leave path / API samples such as `docs/helix/02-design/` or
 `buildAgentRunner(ctx, cfg)` unchanged.
 
 ## Reporting Exceptions

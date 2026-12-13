@@ -94,7 +94,7 @@ rm -f "$f"
 
 # Should PASS: legitimate fmt.Println without DEBUG prefix
 f=$(mktemp /tmp/test-hooks-XXXXXX.go)
-echo 'fmt.Println("Usage: ddx bead create")' > "$f"
+echo 'fmt.Println("Usage: ddx doc validate")' > "$f"
 if ! rg -q "$NO_DEBUG_PATTERN" "$f"; then
   pass "no-debug passes legitimate fmt.Println"
 else

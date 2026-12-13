@@ -51,18 +51,6 @@ even when a single-vendor path would be cheaper to ship this quarter.
 
 See `docs/helix/00-discover/research/RSCH-007-avoid-vendor-lock-in.md`.
 
-## DDx response
+## Using DDx
 
-- **The bead tracker has a JSONL import/export surface** compatible
-  with `bd`/`br`, so beads are portable across tooling.
-- **The agent service speaks to harnesses through a typed
-  RunOptions/Output contract**, not to vendor SDKs. New harnesses plug
-  in by satisfying the contract, not by being the right brand.
-- **MCP for tool surfaces** uses an open protocol rather than a
-  proprietary interface.
-- **Endpoint-first routing** explicitly replaces named provider
-  profiles with discovery against a generic endpoint contract — the
-  same move LSP made against editor-specific integrations.
-- **Plain files and standard git** for the document library and bead
-  store: `cat`, `diff`, and `git` are the access protocol, not a
-  proprietary API.
+DDx stores documents in Markdown with YAML frontmatter. Keep them with the project and use Git to read their history.

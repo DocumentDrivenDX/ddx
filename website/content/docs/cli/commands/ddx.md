@@ -5,7 +5,7 @@ generated: true
 
 ## ddx
 
-Document-Driven Development eXperience - AI development toolkit
+Manage project documents and personas
 
 ### Synopsis
 
@@ -18,12 +18,8 @@ Document-Driven Development eXperience - AI development toolkit
 
 Document-Driven Development eXperience
 
-DDx is a toolkit for AI-assisted development that helps you:
-
-• Share templates, prompts, and patterns across projects
-• Maintain consistent development practices
-• Integrate AI tooling seamlessly
-• Install personas, prompts, and templates from the library
+DDx keeps project documents, their links, and personas in order.
+Open the local document browser to explore the project and see what needs review.
 
 Get started:
   ddx init          Initialize DDx in your project

@@ -102,8 +102,10 @@ The doctor helps identify and resolve:
 
 	cmd.Flags().BoolP("verbose", "v", false, "Show detailed diagnostic output")
 	cmd.Flags().Bool("plugins", false, "Audit installed plugins for manifest and skill issues")
-	cmd.Flags().Bool("fix", false, "")
-	_ = cmd.Flags().MarkHidden("fix")
+	for _, flag := range []string{"fix", "unjam"} {
+		cmd.Flags().Bool(flag, false, "")
+		_ = cmd.Flags().MarkHidden(flag)
+	}
 	cmd.Flags().String("paths", "", "Space-separated staged file paths; when set, only runs checks relevant to those paths (used by the ddx-validate pre-commit hook)")
 
 	return cmd
@@ -122,8 +124,8 @@ Targets:
                and installed plugins (default)
 
 Before writing, the command lists the files it will change. It stops if a
-target is reached through a link, but skips an AGENTS.md that is a link. It
-never commits.
+target file is reached through a link. Linked project skill trees and linked
+AGENTS.md files are skipped. The command never commits.
 
 ` + backupHelp + `
 
@@ -135,6 +137,8 @@ Examples:
 		RunE: f.runUpdate,
 	}
 
+	cmd.Flags().Bool("discard-local", false, "")
+	_ = cmd.Flags().MarkHidden("discard-local")
 	cmd.Flags().Bool("check", false, "Check for updates without applying")
 	cmd.Flags().Bool("force", false, "Force update even if already latest")
 	cmd.Flags().Bool("global", false, "Update only the machine-wide global plugin tree (${XDG_DATA_HOME}/ddx/global/)")

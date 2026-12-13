@@ -45,12 +45,16 @@ func TestRoots(t *testing.T) {
 		{name: "flows", helix: "flows: [{root: two/}]\n", want: []string{"two"}},
 		{name: "legacy", helix: "methodologies: [{root: two}]\n", want: []string{"two"}},
 		{name: "union", graph: "roots: [one, two]\n", helix: "flows: [{root: two}]\n", want: []string{"one", "two"}},
+		{name: "default docs", want: []string{"docs"}},
 		{name: "neither"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			for _, root := range []string{"one", "two"} {
 				writeFixture(t, dir, root+"/file.md", "---\nddx: {id: "+root+"}\n---\n")
+			}
+			if tc.want != nil {
+				writeFixture(t, dir, "docs/file.md", "---\nddx: {id: docs}\n---\n")
 			}
 			if tc.helix != "" {
 				writeFixture(t, dir, helixConfig, tc.helix)
@@ -60,8 +64,8 @@ func TestRoots(t *testing.T) {
 			}
 			set, err := Load(t.Context(), []Config{{Name: "a", Path: dir}})
 			if tc.want == nil {
-				require.ErrorContains(t, err, ".helix.yml")
-				require.ErrorContains(t, err, ".ddx/graphs/*.yml")
+				require.ErrorContains(t, err, "Create a docs/ folder")
+				require.ErrorContains(t, err, "add roots: [path/to/documents] to .ddx/graphs/project.yml")
 				return
 			}
 			require.NoError(t, err)
@@ -70,6 +74,7 @@ func TestRoots(t *testing.T) {
 				ids = append(ids, doc.ID)
 			}
 			require.Equal(t, tc.want, ids)
+			require.Equal(t, tc.name == "default docs", set.Projects[0].DefaultDocs)
 			require.Empty(t, set.Projects[0].Commit)
 			require.False(t, set.Projects[0].Dirty)
 		})

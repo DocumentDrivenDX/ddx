@@ -66,16 +66,6 @@ when more authority is needed.
 
 See `docs/helix/00-discover/research/RSCH-009-least-privilege-for-agents.md`.
 
-## DDx response
+## Using DDx
 
-- **Per-harness tool declarations** restrict which tools each agent
-  can call; the executing process inherits only the credentials the
-  harness declared.
-- **`settings.json` allowlists** gate Bash and MCP invocations at the
-  Claude Code harness layer — the harness, not the agent, decides
-  what is auto-approved.
-- **Persona definitions** encode role-bounded behavior so the agent's
-  intent is also scoped, not just its syntactic capabilities.
-- **Merge gates and human-in-the-loop confirmation** for destructive
-  or shared-state actions (push, force operations, branch deletion),
-  in line with REF-010's levels-of-automation discipline.
+Share the documents relevant to the work. `ddx doc browse` serves a read-only view on the local machine.

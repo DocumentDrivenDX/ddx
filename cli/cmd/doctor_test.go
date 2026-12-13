@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestDoctorProseChecker_MissingVale(t *testing.T) {
@@ -157,11 +159,11 @@ func TestDoctor_FlagsLegacyDDxSkillSymlinks(t *testing.T) {
 
 	// Stderr must contain the symlink warning and the remediation hint.
 	stderr := stderrBuf.String()
-	if !strings.Contains(stderr, "DDx skill symlink detected under .agents/skills") {
+	if !strings.Contains(stderr, "DDx skill link .agents/skills/ddx is broken") {
 		t.Errorf("stderr missing DDx skill symlink diagnostic; got:\n%s", stderr)
 	}
-	if !strings.Contains(stderr, "run: ddx update --force") {
-		t.Errorf("stderr missing 'run: ddx update --force'; got:\n%s", stderr)
+	if !strings.Contains(stderr, "move the link aside and run ddx update") {
+		t.Errorf("stderr missing 'move the link aside and run ddx update'; got:\n%s", stderr)
 	}
 }
 
@@ -343,7 +345,7 @@ func TestDoctorLegacySkillSymlinkDirsIgnoresNonDDxProjectSkillSymlink(t *testing
 		t.Fatalf("symlink .claude helix: %v", err)
 	}
 
-	got := legacySkillSymlinkDirs(workDir)
+	got := brokenSkillLinks(workDir)
 	if len(got) != 0 {
 		t.Errorf("expected non-DDx skill symlinks to be ignored, got %v", got)
 	}
@@ -368,15 +370,15 @@ func TestDoctorLegacySkillSymlinkDirsFlagsDDxSymlink(t *testing.T) {
 				t.Fatalf("symlink: %v", err)
 			}
 
-			got := legacySkillSymlinkDirs(workDir)
-			if len(got) != 1 || got[0] != tc.rel {
-				t.Fatalf("legacySkillSymlinkDirs() = %v, want [%s]", got, tc.rel)
+			got := brokenSkillLinks(workDir)
+			if len(got) != 1 || got[0] != filepath.Join(tc.rel, "ddx") {
+				t.Fatalf("brokenSkillLinks() = %v, want [%s]", got, tc.rel)
 			}
 		})
 	}
 }
 
-// TestLegacySkillSymlinkDirs_NoSymlinks verifies that legacySkillSymlinkDirs
+// TestLegacySkillSymlinkDirs_NoSymlinks verifies that brokenSkillLinks
 // returns nil when the DDx-managed skill dirs contain only real files.
 func TestLegacySkillSymlinkDirs_NoSymlinks(t *testing.T) {
 	workDir := t.TempDir()
@@ -385,8 +387,35 @@ func TestLegacySkillSymlinkDirs_NoSymlinks(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 
-	got := legacySkillSymlinkDirs(workDir)
+	got := brokenSkillLinks(workDir)
 	if len(got) != 0 {
 		t.Errorf("expected no legacy dirs, got %v", got)
 	}
+}
+
+func TestDoctorRemediationWorksForProjectSkillLinks(t *testing.T) {
+	isolateHome(t)
+	env := NewTestEnvironment(t)
+	linked := filepath.Join(env.Dir, ".agents", "skills")
+	require.NoError(t, os.MkdirAll(filepath.Dir(linked), 0o755))
+	target := filepath.Join(t.TempDir(), "shared-skills")
+	require.NoError(t, os.Symlink(target, linked))
+
+	out, err := env.RunCommand("doctor")
+	require.ErrorContains(t, err, "broken DDx skill links")
+	require.Contains(t, out, "move the link aside and run ddx update")
+	require.NoError(t, os.Rename(linked, linked+".old"))
+	out, err = env.RunCommand("update")
+	require.NoError(t, err, out)
+	require.FileExists(t, filepath.Join(linked, "ddx", "SKILL.md"))
+	out, err = env.RunCommand("doctor")
+	require.NoError(t, err, out)
+
+	// A project-local link from a developer plugin is also supported.
+	local := filepath.Join(env.Dir, ".claude", "skills", "ddx")
+	require.NoError(t, os.Rename(local, local+".copy"))
+	require.NoError(t, os.Symlink(local+".copy", local))
+	out, err = env.RunCommand("doctor")
+	require.NoError(t, err, out)
+	require.NotContains(t, out, "is broken")
 }

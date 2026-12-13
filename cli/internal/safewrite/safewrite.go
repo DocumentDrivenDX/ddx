@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
@@ -29,11 +30,12 @@ import (
 
 // File is one wanted change: a regular file, a link, or a removal.
 type File struct {
-	Path   string
-	Data   []byte
-	Mode   fs.FileMode // only the execute bits count; 0 keeps the current ones
-	Link   string      // when set, Path becomes a link to this target
-	Remove bool
+	Path         string
+	Data         []byte
+	Mode         fs.FileMode // only the execute bits count; 0 keeps the current ones
+	Link         string      // when set, Path becomes a link to this target
+	Remove       bool
+	PruneEmptyTo string // optional ancestor to keep when pruning empty parents after removal
 }
 
 // Writer changes files below its roots, while it holds the one lock of this user.
@@ -425,7 +427,10 @@ func (w *Writer) apply(f File) error {
 		if err := unchanged(target, old); err != nil {
 			return err
 		}
-		return os.Remove(target)
+		if err := os.Remove(target); err != nil {
+			return err
+		}
+		return pruneEmptyParents(target, f)
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
@@ -449,6 +454,31 @@ func (w *Writer) apply(f File) error {
 		return err
 	}
 	atStep("new file in place")
+	return nil
+}
+
+// pruneEmptyParents removes directories emptied by this removal. It stops at
+// the first nonempty directory or at the caller's boundary, whichever comes first.
+func pruneEmptyParents(target string, f File) error {
+	if f.PruneEmptyTo == "" {
+		return nil
+	}
+	rel, err := filepath.Rel(f.PruneEmptyTo, f.Path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil
+	}
+	for parent := filepath.Dir(target); filepath.Dir(rel) != "."; parent, rel = filepath.Dir(parent), filepath.Dir(rel) {
+		info, err := os.Lstat(parent)
+		if err != nil || !info.IsDir() {
+			return err
+		}
+		if err := os.Remove(parent); err != nil {
+			if errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, fs.ErrExist) {
+				return nil
+			}
+			return err
+		}
+	}
 	return nil
 }
 

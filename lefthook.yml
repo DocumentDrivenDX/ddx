@@ -28,7 +28,7 @@ pre-commit:
   commands:
     # Conflict detection using grep on staged files only.
     # Uses git diff --cached directly to avoid {staged_files} tty/expansion issues
-    # when running detached (e.g. ddx work --local, no controlling tty).
+    # when running without a controlling terminal.
     conflicts:
       name: "Check merge conflicts"
       run: |
@@ -457,10 +457,6 @@ ci:
           exit 1
         fi
         exit 0
-
-    docs-routing-lint:
-      name: "Docs Routing Lint (legacy DDx routing surfaces allowlisted)"
-      run: 'bash scripts/check-legacy-routing-docs.sh'
 
     # YAML validation
     yaml-validate:

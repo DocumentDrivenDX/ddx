@@ -132,6 +132,13 @@ func (s *Sync) Refresh(ctx context.Context) error {
 	} else {
 		s.store, s.source = target, source
 	}
+	if s.generation == 0 && s.diagnostics != nil {
+		for _, project := range set.Projects {
+			if project.DefaultDocs {
+				fmt.Fprintf(s.diagnostics, "Using the docs/ folder for %s because no document roots are configured.\n", project.Name)
+			}
+		}
+	}
 	s.lastScan = set
 	s.local = local
 	s.generation++

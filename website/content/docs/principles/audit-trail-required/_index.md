@@ -10,7 +10,7 @@ weight: 3
 ## The principle
 
 Every artifact the factory produces must be traceable to the inputs that
-caused it: which spec, which bead, which agent, which model, which
+caused it: which spec, which work item, which agent, which model, which
 prompt, which commit. Without that chain, debugging becomes guesswork
 and compliance becomes impossible. An audit trail is also the substrate
 for learning — you cannot improve a process whose decisions are
@@ -26,11 +26,8 @@ must capture not only what was decided but what was considered and
 rejected, so that a future maintainer (human or agent) can reconstruct
 the reasoning rather than re-derive it.
 
-DDx treats the audit trail as load-bearing infrastructure, not as
-logging. It is part of the product, not an operational courtesy. Every
-agent action — prompt, tool call, file edit, model used, cost incurred
-— is captured in an append-only, replayable form, and the bead state
-machine itself behaves as an event-sourced store.
+Keep a durable record of what changed and which documents governed the
+change. Record review evidence alongside the decision it supports.
 
 ## Evidence
 
@@ -52,16 +49,6 @@ machine itself behaves as an event-sourced store.
 
 See `docs/helix/00-discover/research/RSCH-003-audit-trail-required.md`.
 
-## DDx response
+## Using DDx
 
-- **`.ddx/executions/<timestamp>-<hash>/`** preserves per-attempt
-  evidence: the prompt the agent saw, the diff it produced, the harness
-  and model it used, cost, and exit reason.
-- **Bead history** records every state transition (created, blocked,
-  ready, closed) durably and replayably; the bead tracker is itself an
-  event-sourced store.
-- **Commits reference the bead id** in the subject (`[ddx-XXXX]`), and
-  bead attempt worktrees are merged with `--no-ff` so the history
-  contains a tamper-evident record of which agent did which work.
-- **Agent-run logs** capture model, harness, prompt, and cost so routing
-  decisions can be evaluated empirically rather than asserted.
+Use Git to preserve document changes and the decisions behind them. Read the changes with `ddx doc history` and `ddx doc diff`.

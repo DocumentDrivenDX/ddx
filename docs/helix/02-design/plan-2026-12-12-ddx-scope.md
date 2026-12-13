@@ -293,12 +293,14 @@ project plugin remains a separate step.
 - **Files:** `config`, `ddxroot` (no repositories or worktree list in the user's data
   folder: after G nothing calls `Path` and `JoinProject`, which create them), `doctor`, `evidence` (one constant moves to `docgraph`), unused parts of
   `internal/git`; hooks and scripts that guard deleted code; README, website,
-  library skills and prompts.
+  library skills, personas and prompts.
 - **Release blockers.** Remove server guidance in `website/content/docs/concepts/_index.md`,
   `website/content/docs/concepts/architecture.md`, `website/content/docs/concepts/software-factory.md`
   and `website/content/docs/ecosystem/_index.md`. Update the recording at
-  `website/static/demos/08-helix-quickstart.cast` and update the shipped skills
-  that teach `ddx run`, `ddx try` or `ddx work` before release.
+  `website/static/demos/08-helix-quickstart.cast` only if the DDx quickstart
+  runs on the document tool. The HELIX DDx install guide still requires the
+  old commands, so H removes this recording. Update shipped skills that
+  teach the retired commands before release.
 - **Part F review found additional release blockers.** Update or retire
   `docs/exec-consumer-guide.md`, `docs/agent-execute.md`,
   `docs/docker-attempt-build-environments.md`, `docs/prose-quality.md:121`,
@@ -317,6 +319,11 @@ project plugin remains a separate step.
   `DelimitUntrustedData`, plus `ddxroot.SetMasterWorktree` and the unused config
   helpers `ResolveLibraryResource`, `NewConfigLoader`, and `DetectConfigFormat`.
 - **Keep:** `internal/git/exec.go`, the repository lookup, and the `merge-policy` hook.
+- **Part G review follow-up.** Refreshing shipped skills removes only retired
+  paths confirmed in the old skill inventory. The safe writer backs them
+  up, the preview lists removals, and custom additions and links stay put.
+  The named release blockers also include the old tracker-only guides,
+  `.helix/context.md`, `docs/dev/engineering-principles.md`, and persona examples.
 - **Proof:** the site builds and has no command page for a removed command. The three trial projects below pass.
 
 ### I. DDx's own tracker data

@@ -4,44 +4,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
 
 	"gopkg.in/yaml.v3"
 )
-
-var configReachabilityOnce sync.Once
-
-func anchorConfigReachability() {
-	configReachabilityOnce.Do(func() {
-		_, _ = NewConfigLoader()
-
-		tmpDir, err := os.MkdirTemp("", "ddx-config-anchor-*")
-		if err == nil {
-			defer func() {
-				_ = os.RemoveAll(tmpDir)
-			}()
-
-			_, _ = NewConfigLoaderWithWorkingDir(tmpDir)
-			loader := &ConfigLoader{workingDir: tmpDir}
-			_, _, _ = loader.DetectConfigFormat()
-			_, _ = ResolveLibraryResource("anchor.md", "", tmpDir)
-		}
-	})
-}
 
 // ConfigLoader handles loading configuration files with validation
 type ConfigLoader struct {
 	validator  Validator
 	workingDir string
-}
-
-// NewConfigLoader creates a new configuration loader with validation
-func NewConfigLoader() (*ConfigLoader, error) {
-	workingDir, err := os.Getwd()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get working directory: %w", err)
-	}
-	return NewConfigLoaderWithWorkingDir(workingDir)
 }
 
 // NewConfigLoaderWithWorkingDir creates a new configuration loader with a specific working directory
@@ -112,14 +82,4 @@ func (cl *ConfigLoader) parse(path string, data []byte) (*NewConfig, error) {
 	config.ApplyDefaults()
 
 	return &config, nil
-}
-
-// DetectConfigFormat determines if .ddx/config.yaml exists in working directory
-func (cl *ConfigLoader) DetectConfigFormat() (string, string, error) {
-	configPath := projectStatePath(cl.workingDir, "config.yaml")
-	if _, err := os.Stat(configPath); err == nil {
-		return "new", configPath, nil
-	}
-
-	return "none", "", fmt.Errorf("no configuration file found at %s", configPath)
 }

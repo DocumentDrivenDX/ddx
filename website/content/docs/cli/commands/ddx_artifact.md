@@ -35,7 +35,7 @@ ddx artifact [flags]
 
 ### SEE ALSO
 
-* [ddx](/docs/cli/commands/ddx/)	 - Document-Driven Development eXperience - AI development toolkit
+* [ddx](/docs/cli/commands/ddx/)	 - Manage project documents and personas
 * [ddx artifact check-in](/docs/cli/commands/ddx_artifact_check-in/)	 - Land an external-tool artifact's exported content into its Markdown body
 * [ddx artifact check-out](/docs/cli/commands/ddx_artifact_check-out/)	 - Mark an external-tool artifact as being authored in its external tool
 

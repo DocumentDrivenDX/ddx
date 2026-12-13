@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
@@ -20,6 +21,9 @@ import (
 // intentionally explicit via `ddx upgrade`; `ddx update` must not replace a
 // locally-built dogfood binary with the latest public release.
 func (f *CommandFactory) runUpdate(cmd *cobra.Command, args []string) error {
+	if cmd.Flags().Changed("discard-local") {
+		return retiredNotice(cmd, "ddx update --discard-local was removed. Use ddx update --check to preview changes; ddx update backs up replaced files.")
+	}
 	check, _ := cmd.Flags().GetBool("check")
 	force, _ := cmd.Flags().GetBool("force")
 	global, _ := cmd.Flags().GetBool("global")
@@ -34,7 +38,7 @@ func (f *CommandFactory) runUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	packages, updated, err := f.fetchUpdates(state, target, global, force)
+	packages, updated, err := f.fetchUpdates(state, target, global, force, out)
 	if err != nil {
 		return err
 	}
@@ -98,7 +102,7 @@ func (f *CommandFactory) runUpdate(cmd *cobra.Command, args []string) error {
 
 // fetchUpdates downloads every package that needs an update. It writes nothing
 // to the project.
-func (f *CommandFactory) fetchUpdates(state *registry.InstalledState, target string, global, force bool) (packages []*registry.Prepared, updated []string, err error) {
+func (f *CommandFactory) fetchUpdates(state *registry.InstalledState, target string, global, force bool, notice io.Writer) (packages []*registry.Prepared, updated []string, err error) {
 	installRoot, agentSkillsDir, claudeSkillsDir, err := f.resolveInstallDirs(global)
 	if err != nil {
 		return nil, nil, err
@@ -111,6 +115,16 @@ func (f *CommandFactory) fetchUpdates(state *registry.InstalledState, target str
 		pkg, err := reg.Find(entry.Name)
 		if err != nil {
 			continue // not in registry, skip
+		}
+		if !global && len(pkg.Install.Skills) != 0 {
+			linked, err := linkedPackageSkills(f.WorkingDir, entry.Name)
+			if err != nil {
+				return nil, nil, err
+			}
+			if linked != "" {
+				fmt.Fprintf(notice, "Skipped updating %s: %s is linked.\n", entry.Name, linked)
+				continue
+			}
 		}
 		latest := *pkg
 		if release, err := f.updateFetchLatestReleaseForRepo(pkg.Source); err == nil {
@@ -136,37 +150,65 @@ func shippedFiles(workingDir string, notice io.Writer) ([]safewrite.File, error)
 	if err != nil {
 		return nil, err
 	}
-	copies, err := projectSkillFiles(workingDir, false)
+	copies, err := projectSkillFiles(workingDir, false, notice)
 	return append(files, copies...), err
 }
 
 // projectSkillFiles refreshes both skill copies. Existing-only refreshes
 // are used by forced init, which leaves fresh project skill paths unused.
-func projectSkillFiles(workingDir string, existingOnly bool) ([]safewrite.File, error) {
+func projectSkillFiles(workingDir string, existingOnly bool, notice io.Writer) ([]safewrite.File, error) {
 	var files []safewrite.File
 	for _, surface := range []string{".agents", ".claude"} {
 		root := filepath.Join(surface, "skills")
-		skillDir := filepath.Join(root, "ddx")
-		info, safe, err := skillPathInfo(workingDir, skillDir)
+		info, safe, err := skillPathInfo(workingDir, root)
 		if err != nil {
 			return nil, err
 		}
-		if !safe || (info != nil && !info.IsDir()) {
-			return nil, fmt.Errorf("refusing to refresh %s: a link or file stands in the way", filepath.Join(workingDir, skillDir))
-		}
-		if existingOnly && info == nil {
+		if skipSkillTree(info, filepath.Join(workingDir, root), notice) {
 			continue
+		}
+		if !safe || (info != nil && !info.IsDir()) {
+			return nil, fmt.Errorf("refusing to refresh %s: a file stands in the way", filepath.Join(workingDir, root))
+		}
+		retired, err := retiredSkillFiles(workingDir, root)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, retired...)
+
+		skillDir := filepath.Join(root, "ddx")
+		info, _, err = skillPathInfo(workingDir, skillDir)
+		if err != nil {
+			return nil, err
+		}
+		if skipSkillTree(info, filepath.Join(workingDir, skillDir), notice) || (existingOnly && info == nil) {
+			continue
+		}
+		if info != nil && !info.IsDir() {
+			return nil, fmt.Errorf("refusing to refresh %s: a file stands in the way", filepath.Join(workingDir, skillDir))
 		}
 		shipped, err := registry.EmbeddedFiles(skills.SkillFiles, filepath.Join(workingDir, root))
 		if err != nil {
 			return nil, err
 		}
-		retired, err := retiredSkillFiles(workingDir, skillDir)
-		if err != nil {
-			return nil, err
-		}
 		files = append(files, shipped...)
-		files = append(files, retired...)
 	}
 	return files, nil
+}
+
+// An installed package is updated as a unit so its version never claims that
+// a linked skill tree was refreshed. The separate embedded copies can still
+// be refreshed on any unlinked surface.
+func linkedPackageSkills(workingDir, name string) (string, error) {
+	for _, surface := range []string{".agents", ".claude"} {
+		root := filepath.Join(surface, "skills", name)
+		info, _, err := skillPathInfo(workingDir, root)
+		if err != nil {
+			return "", err
+		}
+		if info != nil && info.Mode()&fs.ModeSymlink != 0 {
+			return root, nil
+		}
+	}
+	return "", nil
 }

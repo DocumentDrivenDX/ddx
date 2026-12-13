@@ -18,7 +18,7 @@ prose are aspirational; acceptance criteria that compile into runnable
 scenarios are enforceable.
 
 This matters most in an agent-driven factory, where dozens of attempts
-may target the same bead and a human cannot personally adjudicate each
+may target the same work item and a human cannot personally adjudicate each
 one. An LLM will reliably make any prose spec it reads *look* satisfied,
 because plausible-looking code is what LLMs produce by default. The only
 durable check is one the spec itself produces — a test, a contract, a
@@ -31,7 +31,7 @@ than a tolerance in review. The payoff is that quality scales with
 throughput instead of degrading under it. A factory grading dozens of
 agent attempts a day cannot rely on human judgment per attempt; it must
 rely on checks the spec already produced. DDx anchors this principle to
-specs-that-generate-checks: every bead AC item should point to a runnable
+specs-that-generate-checks: every work item AC item should point to a runnable
 test, a file predicate, or a command whose exit code grades the work.
 
 ## Evidence
@@ -51,20 +51,6 @@ test, a file predicate, or a command whose exit code grades the work.
 
 See `docs/helix/00-discover/research/RSCH-002-executable-specifications.md`.
 
-## DDx response
+## Using DDx
 
-- **Bead acceptance criteria** are written as concrete, checkable
-  statements: command invocations, file predicates, test names, exit
-  codes. The bead `<acceptance>` block is intended to be discharged by a
-  *specific* test, file path, or evidence artifact — not by an agent's
-  self-assessment.
-- **The post-merge review pass** re-checks each AC item against the
-  working tree. The same AC the executor saw is what the reviewer
-  grades, item by item.
-- **Failed reviews reopen the bead** with the unmet items surfaced as
-  `<review-findings>` for the next attempt, so the spec's checks drive
-  the iteration loop directly.
-- **Structured AC** (machine-addressable, queryable) over prose AC: the
-  AC needs to be addressable so a later review pass — possibly by a
-  different model — can verify item-by-item that the spec generated its
-  own check.
+Give tests concrete pass and fail conditions. Link each test plan to its governing requirements and check the links with `ddx doc validate`.

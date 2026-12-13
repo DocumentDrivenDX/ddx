@@ -186,7 +186,7 @@ The palette is three accents over a warm-paper foundation. All surfaces are warm
 - **Lever** (`#3B5B7A` light / `#7BA3CC` dark) — the force multiplier. Primary buttons,
   active nav indicators, links, focus rings. Cold Steel Blue.
 - **Load** (`#A8801F` light / `#D4A53D` dark) — the thing being moved. In-progress states,
-  claimed beads, emphasis text, warnings. Aged Brass / Warm Brass.
+  emphasis text and warnings. Aged Brass / Warm Brass.
 - **Fulcrum** (`#3F4147` light / `#9CA0A8` dark) — the pivot point. Neutral structural
   accents, secondary actions, iron-gray elements. Iron Gray / Neutral Silver.
 

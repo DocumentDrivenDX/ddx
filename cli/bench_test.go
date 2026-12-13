@@ -34,3 +34,38 @@ func BenchmarkCLIList(b *testing.B) {
 		}
 	}
 }
+
+// buildBinary compiles the ddx binary once per benchmark suite.
+func buildBinary(b *testing.B) string {
+	b.Helper()
+	binary := b.TempDir() + "/ddx"
+	cmd := exec.Command("go", "build", "-o", binary, ".")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		b.Fatalf("build failed: %v\n%s", err, out)
+	}
+	return binary
+}
+
+// setupTestProject creates a minimal DDx project directory.
+func setupTestProject(b *testing.B) string {
+	b.Helper()
+	dir := b.TempDir()
+
+	// Create minimal .ddx/config.yaml
+	os.MkdirAll(dir+"/.ddx/plugins/ddx/prompts", 0o755)
+	os.MkdirAll(dir+"/.ddx/plugins/ddx/personas", 0o755)
+	os.WriteFile(dir+"/.ddx/config.yaml", []byte(`version: "1.0"
+library:
+  path: .ddx/plugins/ddx
+  repository:
+    url: https://github.com/DocumentDrivenDX/ddx-library
+    branch: main
+`), 0o644)
+
+	// Add a few test documents
+	for i := 0; i < 10; i++ {
+		os.WriteFile(dir+"/.ddx/plugins/ddx/prompts/prompt-"+string(rune('a'+i))+".md",
+			[]byte("# Prompt\nContent"), 0o644)
+	}
+	return dir
+}

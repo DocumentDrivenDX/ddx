@@ -6,7 +6,7 @@ VERSION ?= $(shell git describe --tags --always --dirty)
 CLI_DIR = cli
 CLI_BINARY = $(CLI_DIR)/build/ddx
 
-.PHONY: all build clean test lint install help cli-build cli-clean cli-test cli-lint cli-skill-schema skill-schema docs-routing-lint
+.PHONY: all build clean test lint install help cli-build cli-clean cli-test cli-lint cli-skill-schema skill-schema
 
 # Default target - build CLI
 all: build
@@ -28,11 +28,6 @@ skill-schema: cli-skill-schema
 
 # Run linter
 lint: cli-lint
-
-# Check docs for unallowlisted legacy routing vocabulary
-docs-routing-lint:
-	@echo "Checking docs for legacy routing references..."
-	bash scripts/check-legacy-routing-docs.sh
 
 # Install locally
 install: build

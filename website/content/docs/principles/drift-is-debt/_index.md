@@ -52,20 +52,6 @@ kills document-driven projects.
 
 See `docs/helix/00-discover/research/RSCH-008-drift-is-debt.md`.
 
-## DDx response
+## Using DDx
 
-- **`helix align`** reconciles spec and implementation, and surfaces
-  the divergences that need to be resolved in one direction or the
-  other.
-- **Beads carry their AC inline.** The AC is the test contract;
-  there is no second prose document to keep in sync with the bead
-  description.
-- **Ratchets and lints in CI** detect drift before merge — broken
-  references, stale `depends_on` edges, and AC items that no longer
-  point at runnable evidence all fail the build.
-- **The post-merge review pass** flags AC items the implementation
-  no longer satisfies, so divergence between what was promised and
-  what shipped surfaces as a reopened bead, not as silent rot.
-- **`ddx doc audit`** walks `depends_on` edges and reports broken
-  references — the structural equivalent of a build error for
-  documentation.
+Use `ddx doc stale` to find documents that need review. Read the changes, update the dependent documents, and record the review with `ddx doc stamp`.

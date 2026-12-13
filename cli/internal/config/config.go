@@ -215,56 +215,6 @@ func (c *Config) Merge(other *Config) *Config {
 	return result
 }
 
-// ResolveLibraryResource resolves a library resource path
-// NOTE: This function is now legacy. New code should load config and use cfg.Library.Path directly.
-func ResolveLibraryResource(resourcePath, configPath, workingDir string) (string, error) {
-	// Load config to get the authoritative library path (which includes env var override)
-	cfg, err := LoadWithWorkingDir(workingDir)
-	if err == nil && cfg.Library != nil && cfg.Library.Path != "" {
-		// Check if it's an absolute path
-		if filepath.IsAbs(resourcePath) {
-			return resourcePath, nil
-		}
-
-		// Try relative to library path from config
-		configPath := filepath.Join(cfg.Library.Path, resourcePath)
-		if _, err := os.Stat(configPath); err == nil {
-			return configPath, nil
-		}
-
-		// Return the config path even if it doesn't exist (for consistency)
-		return configPath, nil
-	}
-
-	// Fall back to original logic if config loading fails
-	if workingDir == "" {
-		workingDir, err = os.Getwd()
-		if err != nil {
-			return "", err
-		}
-	}
-
-	// Check if it's an absolute path
-	if filepath.IsAbs(resourcePath) {
-		return resourcePath, nil
-	}
-
-	// Try relative to working directory first
-	fullPath := filepath.Join(workingDir, resourcePath)
-	if _, err := os.Stat(fullPath); err == nil {
-		return fullPath, nil
-	}
-
-	// Try relative to library directory
-	libraryPath := filepath.Join(workingDir, "library", resourcePath)
-	if _, err := os.Stat(libraryPath); err == nil {
-		return libraryPath, nil
-	}
-
-	// Return the original path even if it doesn't exist
-	return fullPath, nil
-}
-
 // LoadFromFile loads configuration from a specific file path
 func LoadFromFile(configPath string) (*Config, error) {
 	absPath, err := filepath.Abs(configPath)

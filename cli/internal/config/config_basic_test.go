@@ -168,7 +168,8 @@ func TestLoadWithWorkingDir_ConventionRoot(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", xdg)
 
-	conventionRoot := ddxroot.Path(context.Background(), projectRoot)
+	conventionRoot := ddxroot.Location(context.Background(), projectRoot)
+	require.NoError(t, os.MkdirAll(conventionRoot, 0o755))
 	configData := []byte(`version: "1.0"
 library:
   path: "./convention-library"
@@ -188,13 +189,6 @@ persona_bindings:
 	require.NotNil(t, cfg.Library)
 	assert.Equal(t, "./convention-library", cfg.Library.Path)
 	assert.Equal(t, "Convention User", cfg.PersonaBindings["author"])
-
-	loader, err := NewConfigLoaderWithWorkingDir(subdir)
-	require.NoError(t, err)
-	format, configPath, err := loader.DetectConfigFormat()
-	require.NoError(t, err)
-	assert.Equal(t, "new", format)
-	assert.Equal(t, filepath.Join(conventionRoot, "config.yaml"), configPath)
 }
 
 // TestSaveLocal tests SaveLocal function

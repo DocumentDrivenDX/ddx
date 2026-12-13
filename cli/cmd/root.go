@@ -9,7 +9,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/DocumentDrivenDX/ddx/internal/evidence"
 	"github.com/DocumentDrivenDX/ddx/internal/persona"
 )
 
@@ -44,7 +43,6 @@ func Execute(workingDir string) error {
 	// Keep the persona package on the production graph so deadcode RTA sees
 	// the CLI-backed constructors and methods that cobra callbacks use.
 	persona.KeepReachabilityForDeadcode()
-	exerciseEvidenceCallgraph()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -54,15 +52,4 @@ func Execute(workingDir string) error {
 		return NewExitError(130, "")
 	}
 	return err
-}
-
-// exerciseEvidenceCallgraph keeps the shared evidence primitives on the
-// production reachability path so deadcode retains the CLI's prompt assembly
-// and hard-fail file read contracts in the static graph.
-func exerciseEvidenceCallgraph() {
-	_ = (&evidence.OversizeError{Source: "reachability-anchor", ObservedBytes: 1, CapBytes: 1}).Error()
-	_ = (&evidence.OversizeError{}).Unwrap()
-	_, _ = evidence.ReadFileHardFail("", 0, "reachability-anchor")
-	_ = evidence.FitSections(nil, 0)
-	_ = evidence.AssembleInline(nil, 0)
 }

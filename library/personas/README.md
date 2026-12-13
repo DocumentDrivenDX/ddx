@@ -117,28 +117,12 @@ Provide examples of how this persona responds...
 ### Interactive Mode
 When you run `ddx persona load`, the persona content is injected into your project's `CLAUDE.md` file. The AI assistant reads this file and adopts the specified personalities.
 
-### Workflow Mode
-Workflows can specify required roles:
-```yaml
-phases:
-  - id: test
-    required_role: test-engineer
-```
+### Use a persona with another assistant
 
-When the workflow runs, DDX automatically uses the persona bound to that role.
-
-## Cross-Harness Consumption Contract
-
-**Personas are consumed by DDx itself, not by the underlying harness.**
-When `ddx agent run --persona <name>` is invoked (or when a role is
-bound in `.ddx/config.yaml` and a workflow resolves it), DDx loads the
-persona Markdown file, strips the frontmatter, and injects the body as
-a system-prompt addendum to the agent invocation. The harness sees a
-flat system prompt, not a persona file — so the same persona file
-produces equivalent behavior across Claude, Codex, Gemini, and any
-other harness behind `ddx agent run`. Personas do not need per-harness
-portability markers. See `docs/helix/01-frame/features/FEAT-006-agent-service.md`
-(Personas section) for the authoritative contract.
+Read the persona’s Markdown file and give its instructions to the
+assistant you use. Project role bindings in `.ddx/config.yaml` record which
+persona to use for each role. Use `ddx persona --show <name>` to inspect a
+persona and `ddx persona --role <role> --bind <name>` to change a binding.
 
 ## Quality Bar (for shipped personas)
 
@@ -219,11 +203,8 @@ ddx persona load
 # Now Claude/AI has all bound personas active
 ```
 
-3. **Run Workflow**:
-```bash
-ddx workflow run helix
-# Workflow automatically uses bound personas for each phase
-```
+3. Give the relevant persona’s Markdown instructions to the person or agent
+   doing the review.
 
 ## FAQ
 

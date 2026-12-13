@@ -17,14 +17,13 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
-	"github.com/DocumentDrivenDX/ddx/internal/evidence"
 	"github.com/DocumentDrivenDX/ddx/internal/safewrite"
 )
 
 // docgraphPromptCapBytes caps the size of prompt-metadata strings parsed
 // from doc frontmatter. FEAT-022 §9 / Stage D2. Package-level variable so
 // tests can lower the cap; production callers must not mutate it.
-var docgraphPromptCapBytes = evidence.DefaultMaxPromptBytes
+var docgraphPromptCapBytes = 4 * 1024 * 1024
 
 // ErrPromptMetadataOversize is returned when a doc's `prompt:` metadata
 // exceeds the configured cap. Graph-build callers treat it as fatal so the

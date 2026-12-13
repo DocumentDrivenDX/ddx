@@ -435,6 +435,11 @@ main() {
         update_path
     fi
     verify_installation
+    if [ -f "$HOME/Library/LaunchAgents/com.documentdrivendx.ddx-server.plist" ] ||
+       [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ddx-server.service" ] ||
+       [ -f "$HOME/.config/systemd/user/ddx-server.service" ]; then
+        warn "An old DDx background service is installed. Remove it using ${DDX_REPO}/blob/main/CHANGELOG.md#upgrade-notes-for-the-document-tool-release"
+    fi
     show_getting_started
 }
 

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,22 @@ import (
 	"github.com/DocumentDrivenDX/ddx/internal/docgraph"
 	"github.com/stretchr/testify/require"
 )
+
+func TestDocUnresolvedReportsDefaultDocsOnStderr(t *testing.T) {
+	env := NewTestEnvironment(t)
+	env.CreateDefaultConfig()
+	env.CreateFile("docs/guide.md", "---\nddx: {id: GUIDE}\n---\n")
+	env.CreateFile("specs/spec.md", "---\nddx: {id: SPEC, depends_on: [MISSING]}\n---\n")
+
+	command := NewCommandFactory(env.Dir).NewRootCommand()
+	command.SetArgs([]string{"doc", "unresolved", "--project", "example=" + env.Dir})
+	var stdout, stderr bytes.Buffer
+	command.SetOut(&stdout)
+	command.SetErr(&stderr)
+	require.NoError(t, command.Execute())
+	require.Equal(t, "No unresolved references.\n", stdout.String())
+	require.Equal(t, "Using the docs/ folder for example because no document roots are configured.\n", stderr.String())
+}
 
 func TestDocUnresolved(t *testing.T) {
 	t.Setenv("DDX_DISABLE_UPDATE_CHECK", "1")

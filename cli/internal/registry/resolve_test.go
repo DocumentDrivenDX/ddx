@@ -10,7 +10,7 @@ import (
 	"github.com/DocumentDrivenDX/ddx/internal/testutils"
 )
 
-// makeInTreeRoot creates a projectRoot with an in-tree .ddx/ so ddxroot.Path()
+// makeInTreeRoot creates a projectRoot with an in-tree .ddx/ so ddxroot.Location()
 // returns <projectRoot>/.ddx without attempting git bootstrapping.
 func makeInTreeRoot(t *testing.T) string {
 	t.Helper()

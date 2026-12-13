@@ -7,7 +7,8 @@ import (
 )
 
 const (
-	retiredDoctorFix = "ddx doctor --fix was removed. See the upgrade notes in CHANGELOG.md for manual Git config repair."
+	upgradeNotesURL  = "https://github.com/DocumentDrivenDX/ddx/blob/main/CHANGELOG.md#upgrade-notes-for-the-document-tool-release"
+	retiredDoctorFix = "ddx doctor --fix was removed. See " + upgradeNotesURL + " for manual Git config repair."
 )
 
 func retiredNotice(cmd *cobra.Command, message string) error {
@@ -19,7 +20,7 @@ func retiredNotice(cmd *cobra.Command, message string) error {
 
 func registerRetiredCommands(root *cobra.Command) {
 	messages := map[string]string{
-		"server": "ddx server was removed. Remove any installed background service using the README instructions at https://github.com/DocumentDrivenDX/ddx#upgrading-from-a-release-with-the-server. Use ddx doc browse for documents.",
+		"server": "ddx server was removed. Remove any installed background service using the upgrade instructions at " + upgradeNotesURL + ". Use ddx doc browse for documents.",
 		"worker": "ddx worker was removed with the DDx work loop. Run your agent directly.",
 		"try":    "ddx try was removed with the DDx work loop. Run your agent directly.",
 		"work":   "ddx work was removed. Run your agent directly.",
@@ -35,7 +36,7 @@ func registerRetiredCommands(root *cobra.Command) {
 		"bead":                "ddx bead was removed. Existing project records can still be read as files or from Git history.",
 		"checkpoint":          "ddx checkpoint was removed. Review and commit the files using Git.",
 		"project":             "ddx project was removed. Run DDx from the desired project directory.",
-		"cleanup":             "ddx cleanup was removed. See the upgrade notes in CHANGELOG.md for manual cleanup.",
+		"cleanup":             "ddx cleanup was removed. See " + upgradeNotesURL + " for manual cleanup.",
 		"artifact regenerate": "ddx artifact regenerate was removed. Update the artifact directly and use ddx artifact check-in.",
 	}
 	for path, message := range messages {

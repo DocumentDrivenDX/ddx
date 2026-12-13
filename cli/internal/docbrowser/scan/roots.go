@@ -25,7 +25,7 @@ func projectPath(path string) (string, error) {
 	return filepath.EvalSymlinks(abs)
 }
 
-func loadRoots(project *os.Root, dir string, digests map[string][sha256.Size]byte) ([]string, []Issue, error) {
+func loadRoots(project *os.Root, dir string, digests map[string][sha256.Size]byte) ([]string, []Issue, bool, error) {
 	graphs := ddxroot.JoinRelative("graphs")
 	entries, err := fs.ReadDir(project.FS(), filepath.ToSlash(graphs))
 	var issues []Issue
@@ -66,11 +66,16 @@ func loadRoots(project *os.Root, dir string, digests map[string][sha256.Size]byt
 	}
 
 	declared = slices.DeleteFunc(declared, func(path string) bool { return strings.TrimSpace(path) == "" })
-	if len(declared) == 0 {
+	defaultDocs := len(declared) == 0
+	if defaultDocs {
 		if len(issues) > 0 {
-			return nil, issues, unusableRoots(issues)
+			return nil, issues, false, unusableRoots(issues)
 		}
-		return nil, issues, fmt.Errorf("no document roots declared in %s/*.yml or %s", filepath.ToSlash(graphs), helixConfig)
+		info, err := project.Lstat("docs")
+		if err != nil || !info.IsDir() {
+			return nil, issues, false, errors.New("no document folder found. Create a docs/ folder, or add roots: [path/to/documents] to .ddx/graphs/project.yml")
+		}
+		declared = []string{"docs"}
 	}
 
 	var roots []string
@@ -117,10 +122,10 @@ func loadRoots(project *os.Root, dir string, digests map[string][sha256.Size]byt
 		}
 	}
 	if len(roots) == 0 {
-		return nil, issues, unusableRoots(issues)
+		return nil, issues, false, unusableRoots(issues)
 	}
 	slices.Sort(roots)
-	return roots, issues, nil
+	return roots, issues, defaultDocs, nil
 }
 
 func unusableRoots(issues []Issue) error {

@@ -23,10 +23,9 @@ A plugin is a git repository that ships some combination of:
 | **Root** | The entire plugin tree | `.ddx/plugins/<name>/` |
 | **Skills** | SKILL.md files agents discover as slash commands | `.agents/skills/` and `.claude/skills/` |
 
-All install outputs are project-local — DDx writes nothing under `~/`.
-Skills are real-file copies, not symlinks. The project-local tree
-(`.ddx/plugins/`, `.agents/skills/`, `.claude/skills/`) is committed to
-git so teammates and CI get the same skills on clone.
+A regular install copies the plugin and its skills into the project. Review
+and commit those files so teammates and CI get the same copies. DDx keeps
+backups of replaced files in `${XDG_DATA_HOME:-$HOME/.local/share}/ddx/backups/`.
 
 The plugin root at `.ddx/plugins/<name>/` can contain any DDx resource type:
 
@@ -55,9 +54,7 @@ When you run `ddx plugin install <name>`:
    `.claude/skills/` as real files (no symlinks)
 5. Records the installation in the project's local install manifest
 
-Every file written is a real file under the project root. DDx creates
-zero symlinks and writes nothing under `~/` — the resulting tree is
-portable across Linux, macOS, and Windows and can be committed to git.
+The installed copies are portable across Linux, macOS, and Windows.
 
 ## Plugin Structure
 
@@ -198,8 +195,8 @@ install:
 | `skills` | Copy skill directories into agent paths | Each entry in source dir is copied into target dir |
 | `executable` | Paths (relative to root) that must be +x | Execute bit set after root copy |
 
-All install outputs are real files under the project root. DDx never
-creates symlinks during install and never writes outside `<projectRoot>/`.
+The `--local` option links the plugin and its skills to a local source
+checkout for development.
 
 ## Registering Your Plugin
 
@@ -225,7 +222,7 @@ Package{
     Version:     "1.0.0",
     Description: "Supervisory autopilot for AI-assisted software delivery",
     Type:        PackageTypeWorkflow,
-    Source:      "https://github.com/DocumentDrivenDX/helix",
+    Source:      "https://github.com/easel/helix",
     Install: PackageInstall{
         Root: &InstallMapping{
             Source: ".",
@@ -254,7 +251,7 @@ ddx plugin install <name>           # Install a plugin or workflow
 ddx plugin install <name> --force   # Reinstall even if up to date
 ddx plugin list                # List installed packages
 ddx outdated                 # Check for available updates
-ddx plugin show <name>         # Remove an installed package
+ddx plugin show <name>         # Show package details
 ```
 
 ### Individual resources

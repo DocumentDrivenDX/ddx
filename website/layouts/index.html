@@ -35,181 +35,58 @@
 
     <main class="ddx-home-main">
 
-      <!-- Section 1: Hero -->
       <section class="ddx-home-hero" aria-labelledby="ddx-home-title">
         <div class="ddx-home-hero__lede">
-          <p class="ddx-home-kicker">Document-driven AI development</p>
-          <h1 id="ddx-home-title" class="ddx-home-title">Documents drive the agents. DDx drives the documents.</h1>
+          <h1 id="ddx-home-title" class="ddx-home-title">Keep project documents in order</h1>
           <p class="ddx-home-prose">
-            AI agents write code fast. DDx keeps the work structured — every task
-            has acceptance criteria, every run executes in isolation, and every
-            result leaves auditable evidence behind.
+            DDx keeps a project’s documents, their links, and its personas in order.
+            Open the document browser to explore the project and see what needs review.
           </p>
-
-          <div class="ddx-home-actions" aria-label="Install">
-            <a class="ddx-home-action-primary" href="{{ relLangURL "docs/getting-started/" }}">Get Started</a>
-            <a href="{{ relLangURL "features/" }}">See Features</a>
+          <div class="ddx-home-actions">
+            <a class="ddx-home-action-primary" href="{{ relLangURL "docs/getting-started/" }}">Get started</a>
+            <a href="{{ relLangURL "features/" }}">See features</a>
           </div>
         </div>
 
         <div class="ddx-home-hero__install">
           <pre class="ddx-home-install-block"><code>brew install ddx
 ddx init
-ddx plugin install helix
+ddx plugin install ddx
 ddx doc validate
 ddx doc browse</code></pre>
-          <p class="ddx-home-install-caption">HELIX is the opinionated workflow that runs on top of DDx — phases, gates, and bounded actions for teams that want a methodology out of the box.</p>
         </div>
       </section>
 
-      <!-- Section 2: The gap AI agents cannot close alone -->
-      <section class="ddx-home-problem" aria-labelledby="ddx-problem-title">
-        <p id="ddx-problem-title" class="ddx-home-section-label">The problem</p>
-        <div class="ddx-home-problem__body">
-          <h2 class="ddx-home-problem__headline">AI agents can write code. They cannot hold context across a codebase, a sprint, or a team.</h2>
-          <p class="ddx-home-problem__prose">Without structure, agents drift — regenerating work, ignoring dependencies, reverting to bad states. DDx gives agents a contract to execute against: acceptance criteria on every task, specs that encode intent, and evidence that makes every run inspectable.</p>
-        </div>
-      </section>
-
-      <!-- Section 3: How it works — three moving parts -->
-      <section class="ddx-home-how" aria-labelledby="ddx-how-title">
-        <p id="ddx-how-title" class="ddx-home-section-label">How it works</p>
-        <div class="ddx-home-how__steps">
-          <div class="ddx-home-how__step">
-            <span class="ddx-home-how__step-num">01</span>
-            <h3>Define the work</h3>
-            <p>Each task declares acceptance criteria and its dependencies upfront. Nothing runs without a contract.</p>
-          </div>
-          <div class="ddx-home-how__step">
-            <span class="ddx-home-how__step-num">02</span>
-            <h3>Execute in isolation</h3>
-            <p>Agents run in dedicated git worktrees — no shared state, no context bleed. Results merge cleanly or are preserved for review.</p>
-          </div>
-          <div class="ddx-home-how__step">
-            <span class="ddx-home-how__step-num">03</span>
-            <h3>Review against criteria</h3>
-            <p>Every run is graded against its acceptance criteria. Work that passes closes. Work that fails re-queues with the findings attached.</p>
-          </div>
-        </div>
-      </section>
-
-      <!-- Section 4: Features preview -->
       <section class="ddx-home-features" aria-labelledby="ddx-features-title">
         <div class="ddx-home-features__header">
-          <p id="ddx-features-title" class="ddx-home-section-label">Capabilities</p>
-          <a class="ddx-home-features__all" href="{{ relLangURL "features/" }}">All features →</a>
+          <h2 id="ddx-features-title" class="ddx-home-section-label">What you can do</h2>
         </div>
         <div class="ddx-home-grid ddx-home-grid--4">
           <article class="ddx-home-card ddx-home-card--feature">
-            <span class="ddx-home-card__number">01</span>
             <div>
-              <h2>Structured Work Queue</h2>
-              <p>Tasks carry acceptance criteria, dependency graphs, and a full history of every agent attempt.</p>
+              <h2>Link documents</h2>
+              <p>Connect requirements, designs, and tests. Check for missing links and cycles.</p>
             </div>
           </article>
           <article class="ddx-home-card ddx-home-card--feature">
-            <span class="ddx-home-card__number">02</span>
             <div>
-              <h2>Isolated Execution</h2>
-              <p>Every task runs in its own git worktree. Inputs, outputs, cost, and diffs are captured automatically.</p>
+              <h2>Find what needs review</h2>
+              <p>See which documents depend on changed material. Record your review when they are current.</p>
             </div>
           </article>
           <article class="ddx-home-card ddx-home-card--feature">
-            <span class="ddx-home-card__number">03</span>
             <div>
-              <h2>Installable Workflows</h2>
-              <p>One command adds a full methodology to your project. HELIX is the first. Build your own or share one.</p>
+              <h2>Read changes</h2>
+              <p>Browse related documents and inspect their Git history from the CLI.</p>
             </div>
           </article>
           <article class="ddx-home-card ddx-home-card--feature">
-            <span class="ddx-home-card__number">04</span>
             <div>
-              <h2>MCP Access</h2>
-              <p>Expose your work queue and documents over MCP so any agent or supervisor can observe and steer.</p>
+              <h2>Organize personas</h2>
+              <p>Install reusable prompts and personas. Bind a persona to a project role.</p>
             </div>
           </article>
         </div>
-      </section>
-
-      <!-- Section 5: Principles -->
-      <section class="ddx-home-principles" aria-labelledby="ddx-principles-title">
-        <p id="ddx-principles-title" class="ddx-home-section-label">Principles</p>
-        <figure class="ddx-home-visual">
-          <img src="{{ relURL "visuals/principle-composite.jpg" }}" alt="Lever metaphor composite: stacked abstraction beam pivoting on the human-AI fulcrum, lifting a probabilistic load, driven by interchangeable methodology handles, leaving an audit trail of receipts through cyclic iteration." />
-          <figcaption>The DDx physics, in one figure: a lever with stacked levels of abstraction, pivoting on the human-AI fulcrum, lifting a probabilistic load, driven by interchangeable methodology handles, leaving an audit trail through cyclic iteration.</figcaption>
-        </figure>
-        <div class="ddx-home-grid">
-          <article class="ddx-home-card">
-            <span class="ddx-home-card__number">01</span>
-            <div>
-              <h3>Platform, Not Methodology</h3>
-              <p>DDx ships primitives — beads, agent dispatch, document library. Workflow opinions live in plugins like HELIX, never in the core.</p>
-            </div>
-          </article>
-          <article class="ddx-home-card">
-            <span class="ddx-home-card__number">02</span>
-            <div>
-              <h3>Project-Local by Default</h3>
-              <p>Every plugin, persona, and bead lives under the project root. No global state, no machine-wide side effects, no surprises.</p>
-            </div>
-          </article>
-          <article class="ddx-home-card">
-            <span class="ddx-home-card__number">03</span>
-            <div>
-              <h3>Validate Your Work</h3>
-              <p>Every bead carries acceptance criteria. Every agent run leaves evidence. Reviews gate close — failing beads re-queue with findings.</p>
-            </div>
-          </article>
-          <article class="ddx-home-card">
-            <span class="ddx-home-card__number">04</span>
-            <div>
-              <h3>Evidence Over Promises</h3>
-              <p>Each agent invocation writes inputs, outputs, and cost into the execution bundle. You can always tell which model produced which diff.</p>
-            </div>
-          </article>
-          <article class="ddx-home-card">
-            <span class="ddx-home-card__number">05</span>
-            <div>
-              <h3>Cost-Tiered Routing</h3>
-              <p>Cheap models do routine work, strong models review, deterministic checks sit at the top of the ladder. Optimize closed-work-per-dollar.</p>
-            </div>
-          </article>
-          <article class="ddx-home-card">
-            <span class="ddx-home-card__number">06</span>
-            <div>
-              <h3>Shared Library, Not Silos</h3>
-              <p>Patterns, prompts, and personas install from the shared library registry. Agent-facing skills come from the DDx Library marketplace; workflow packages install with <code>ddx plugin install</code>.</p>
-            </div>
-          </article>
-        </div>
-      </section>
-
-      <!-- Section 5b: Tools -->
-      <section class="ddx-home-tools" aria-labelledby="ddx-tools-title">
-        <p id="ddx-tools-title" class="ddx-home-section-label">DDx tools</p>
-        <div class="ddx-home-tools__grid">
-          <figure class="ddx-home-tool">
-            <img src="{{ relURL "visuals/tool-tracker.png" }}" alt="Bead tracker: priority queue with ready and blocked states, dependency DAG with closed predecessors marked with a check." />
-            <figcaption><strong>Bead tracker</strong> — work items with acceptance criteria, ordered by a dependency DAG and a ready/blocked queue.</figcaption>
-          </figure>
-          <figure class="ddx-home-tool">
-            <img src="{{ relURL "visuals/tool-doc-graph.jpg" }}" alt="Document graph: nodes for vision, PRD, design plans, beads, and generated artifacts, connected by depends_on (solid blue) and generated_by (dashed) edges." />
-            <figcaption><strong>Document graph</strong> — every artifact's <code>depends_on</code> and <code>generated_by</code> edges, queryable and verifiable.</figcaption>
-          </figure>
-          <figure class="ddx-home-tool">
-            <img src="{{ relURL "visuals/tool-plugins.png" }}" alt="Plugins: modular components like HELIX and Dun snapping into a shared DDx core." />
-            <figcaption><strong>Plugins</strong> — modular composition. HELIX, Dun, and your own packs snap into the shared DDx core.</figcaption>
-          </figure>
-        </div>
-      </section>
-
-      <!-- Section 5c: Workflow capstone -->
-      <section class="ddx-home-workflow" aria-labelledby="ddx-workflow-title">
-        <p id="ddx-workflow-title" class="ddx-home-section-label">Working with DDx</p>
-        <figure class="ddx-home-visual">
-          <img src="{{ relURL "visuals/user-workflow.png" }}" alt="Six-step DDx loop: author or refine an artifact, the graph synthesizes context, a bead is created, the agent runs in an isolated worktree, evidence is captured, the human re-aligns and the loop continues." />
-          <figcaption>The loop closes; the artifact improves. Author → graph synthesizes context → bead → agent run → evidence → human re-aligns → repeat.</figcaption>
-        </figure>
       </section>
 
       <!-- Section 6: See it in action -->
@@ -248,8 +125,7 @@ ddx doc browse</code></pre>
 
       <!-- Section 7: Get started CTA -->
       <section class="ddx-home-cta" aria-labelledby="ddx-cta-title">
-        <h2 id="ddx-cta-title" class="ddx-home-cta__headline">Ready to bring structure to your AI workflow?</h2>
-        <p class="ddx-home-cta__prose">Install DDx and have your first bead running in under five minutes.</p>
+        <h2 id="ddx-cta-title" class="ddx-home-cta__headline">Ready to browse your documents?</h2>
         <div class="ddx-home-actions">
           <a class="ddx-home-action-primary" href="{{ relLangURL "docs/getting-started/" }}">Get Started</a>
           <a href="https://github.com/DocumentDrivenDX/ddx">View on GitHub</a>
@@ -258,7 +134,7 @@ ddx doc browse</code></pre>
 
       <footer class="ddx-home-footer">
         <span class="ddx-home-footer__mark">DDX</span>
-        <span>Agent work infrastructure for document-driven development</span>
+        <span>Project documents, links, and personas</span>
       </footer>
 
     </main>

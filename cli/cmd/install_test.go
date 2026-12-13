@@ -297,7 +297,7 @@ func TestInstall_ConventionMode_WritesXdgProjectTreeAndLinks(t *testing.T) {
 	output, err := executeCommand(factory.NewRootCommand(), "plugin", "install", "myplugin", "--local", localPlugin, "--force")
 	require.NoError(t, err, output)
 
-	conventionRoot := ddxroot.Path(context.Background(), workDir)
+	conventionRoot := ddxroot.Location(context.Background(), workDir)
 	assert.True(t, strings.HasPrefix(conventionRoot, xdgDataHome),
 		"convention root must be under XDG_DATA_HOME; got %s", conventionRoot)
 
