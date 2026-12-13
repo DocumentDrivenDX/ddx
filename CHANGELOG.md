@@ -4,6 +4,14 @@ All notable changes to DDx are documented in this file.
 
 ## [Unreleased]
 
+### Removed the DDx tracker
+
+Projects that still use DDx's tracker can stay on the last published tracker
+release, `v0.6.2-alpha164`. This release removes the tracker and its commands,
+including its acceptance checks. It leaves existing settings, tracker files,
+archives, and attachments on disk. Read committed records from Git history.
+The release installs no tracking integration.
+
 ### Removed: DDx server and work loop
 
 Before upgrading a host where the DDx background service is installed, run

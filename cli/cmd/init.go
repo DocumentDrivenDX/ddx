@@ -21,31 +21,10 @@ import (
 )
 
 var initGitignoreRules = []string{
-	// DDx runtime scratch — ignored
+	// Keep legacy private run output ignored on existing installations.
 	".ddx/agent-logs/",
-	".ddx/attachments/",
-	".ddx/workers/",
-	// Offline coordination journal (shared client bootstrap; ADR-022).
-	".ddx/coordination/",
-	".ddx/exec-runs.d/",
-	".ddx/.execute-bead-wt-*/",
-	// Execution evidence is per-machine working state and is NEVER committed;
-	// the durable audit trail lives in the events stream, not the execution
-	// dirs. Ignore the whole tree with no un-ignore exceptions (ddx-*).
 	".ddx/executions/",
-	// Durable run-record substrate (.ddx/runs/<attempt-id>/record.json) is
-	// per-machine orchestration state. Concurrent try/work writers use
-	// atomic temp+rename under this tree; leaving it unignored makes
-	// pre-dispatch checkpoints race on disappearing temp paths and dirties
-	// the worktree after provider-connectivity failures (ddx-77385153 AC6).
 	".ddx/runs/",
-	// Ephemeral lock-contention metrics ledger: rewritten on every tracker
-	// lock acquisition (including the ones the pre-land checkpoint itself
-	// takes), so tracking it makes checkpointLandingWorktreeLocalChanges
-	// commit it in a ~1/s loop. Keep it per-machine and untracked. Note
-	// attempts.jsonl stays managed/durable; only locks.jsonl is ephemeral.
-	".ddx/metrics/locks.jsonl",
-	".ddx/metrics/locks.jsonl.lock",
 	".ddx/*.lock",
 	".ddx/*.tmp",
 	".ddx/server.env",
@@ -163,23 +142,8 @@ func initProject(workingDir string, opts InitOptions) (*InitResult, error) {
 		}
 	}
 
-	// Guard against running inside an execute-bead context.
-	if os.Getenv("DDX_EXECUTE_BEAD_ID") != "" {
-		return nil, NewExitError(1,
-			"ddx init cannot be run inside an execute-bead context (DDX_EXECUTE_BEAD_ID is set)")
-	}
-	// Guard against running inside an execute-bead worktree. These are isolated
-	// execution environments under .ddx/.execute-bead-wt-*; running ddx init
-	// inside one would overwrite the project's .ddx/ config and beads.jsonl.
-	if isExecuteBeadWorktree(workingDir) {
-		return nil, NewExitError(1,
-			"ddx init cannot be run inside an execute-bead worktree (.ddx/.execute-bead-wt-*)")
-	}
-
 	// Guard against nested workspaces: if a parent directory already has a
 	// .ddx/ workspace, refuse to create a second one in a subdirectory.
-	// This prevents the split-tracker bug where commands from different
-	// directories operate on different .ddx/beads.jsonl files.
 	if parent := findParentDDxWorkspace(workingDir); parent != "" {
 		return nil, NewExitError(1, fmt.Sprintf(
 			".ddx/ workspace already exists at %s. "+
@@ -263,6 +227,13 @@ func initFiles(workingDir string, opts InitOptions, cfg *config.Config) ([]safew
 		return nil, fmt.Errorf("reading .gitignore: %w", err)
 	}
 	files = append(files, ignore...)
+	if opts.Force {
+		skills, err := projectSkillFiles(workingDir, true)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, skills...)
+	}
 	if opts.NoGit {
 		return files, nil
 	}
@@ -287,7 +258,7 @@ func initFiles(workingDir string, opts InitOptions, cfg *config.Config) ([]safew
 //  1. Installs the bundled default ddx plugin into ${XDG_DATA_HOME}/ddx/global/plugins/ddx.
 //  2. Links ~/.claude/skills/ddx and ~/.agents/skills/ddx to the skill in it, so
 //     every harness on this machine discovers it. Where a folder already
-//     stands, the shipped files are copied into it and others are left alone.
+//     stands, refresh its shipped files and back up retired ones.
 //  3. Writes ${XDG_DATA_HOME}/ddx/global/config.yaml with convention defaults.
 func initGlobal(out, notice io.Writer) error {
 	globalDir := ddxroot.GlobalDir()
@@ -305,8 +276,23 @@ func initGlobal(out, notice io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("resolving home directory: %w", err)
 	}
-	surfaces := []string{filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".agents", "skills")}
-	w, err := safewrite.New("", append([]string{globalDir}, surfaces...)...)
+	var surfaces []string
+	for _, surface := range []string{".claude", ".agents"} {
+		root := filepath.Join(surface, "skills")
+		info, safe, err := skillPathInfo(home, root)
+		if err != nil {
+			return err
+		}
+		if !safe || (info != nil && !info.IsDir()) {
+			return fmt.Errorf("refusing to refresh %s: a link or file stands in the way", filepath.Join(home, root))
+		}
+		surfaces = append(surfaces, root)
+	}
+	roots := []string{globalDir}
+	for _, surface := range surfaces {
+		roots = append(roots, filepath.Join(home, filepath.Dir(surface)))
+	}
+	w, err := safewrite.New("", roots...)
 	if err != nil {
 		return err
 	}
@@ -315,8 +301,13 @@ func initGlobal(out, notice io.Writer) error {
 		return err
 	}
 	defer w.Close()
+	retired, err := retiredSkillFiles(globalDir, filepath.Join("plugins", "ddx", "skills", "ddx"))
+	if err != nil {
+		return err
+	}
+	files = append(files, retired...)
 	for _, root := range surfaces {
-		dst := filepath.Join(root, "ddx")
+		dst := filepath.Join(home, root, "ddx")
 		if info, err := os.Lstat(dst); err != nil || !info.IsDir() {
 			files = append(files, safewrite.File{Path: dst, Link: filepath.Join(pluginDir, "skills", "ddx")})
 			continue
@@ -325,7 +316,12 @@ func initGlobal(out, notice io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("reading bundled skill: %w", err)
 		}
+		retired, err := retiredSkillFiles(home, filepath.Join(root, "ddx"))
+		if err != nil {
+			return err
+		}
 		files = append(files, copied...)
+		files = append(files, retired...)
 	}
 	configPath := filepath.Join(globalDir, "config.yaml")
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
@@ -433,45 +429,6 @@ func findParentDDxWorkspace(dir string) string {
 	return ""
 }
 
-// isExecuteBeadWorktree reports whether dir is inside an execute-bead
-// workspace. Detects both linked worktrees and clone-backed attempt
-// workspaces under the configured out-of-repo execution temp root. These
-// are attempt-local repositories and must not be re-initialized.
-func isExecuteBeadWorktree(dir string) bool {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return false
-	}
-	slash := filepath.ToSlash(abs)
-	// Legacy: a path component starting with .execute-bead-wt-.
-	for _, part := range strings.Split(slash, "/") {
-		if strings.HasPrefix(part, ".execute-bead-wt-") || strings.HasPrefix(part, ".execute-bead-clone-") {
-			return true
-		}
-	}
-	// Current: configured execution temp root.
-	currentContainer := filepath.ToSlash(config.ExecutionWorktreeRoot(""))
-	if currentContainer == "" {
-		if cache, err := os.UserCacheDir(); err == nil {
-			currentContainer = filepath.ToSlash(filepath.Join(cache, "ddx", "exec-wt"))
-		}
-	}
-	if strings.HasPrefix(slash, currentContainer+"/") {
-		return true
-	}
-	// Legacy fallback: older binaries always used $TMPDIR/ddx-exec-wt.
-	legacyContainer := filepath.ToSlash(config.LegacyExecutionTempRoot())
-	if strings.HasPrefix(slash, legacyContainer+"/") {
-		return true
-	}
-	if override := os.Getenv("DDX_EXEC_WT_DIR"); override != "" {
-		if strings.HasPrefix(slash, filepath.ToSlash(override)+"/") {
-			return true
-		}
-	}
-	return false
-}
-
 // AGENTS.md marker-delimited injection. Codex and other harnesses read
 // AGENTS.md as primary guidance before work; users (and other tools) may
 // add content of their own. We own only the content between markers —
@@ -491,66 +448,18 @@ func ddxAgentsBlock() string {
 # DDx
 
 This project uses [DDx](https://github.com/DocumentDrivenDX/ddx) for
-document-driven development. Use the ` + "`" + `ddx` + "`" + ` skill for documents, beads, review, and status — every skills-compatible harness (Claude
-Code, OpenAI Codex, Gemini CLI, etc.) discovers it from
-` + "`" + `.claude/skills/ddx/` + "`" + ` and ` + "`" + `.agents/skills/ddx/` + "`" + `.
+document-driven development. Use the DDx skill for documents, personas,
+and review.
 
-## Default Interactive Mode
+## Working with documents
 
-Broad conversational DDx prompts — queue orientation, planning, review,
-guidance folding, spec alignment, and bead breakdown — use
-` + "`" + `interactive-steward` + "`" + ` / ` + "`" + `queue_steward` + "`" + `. Explicit code or document edit
-requests route to ` + "`" + `direct_user_implementation` + "`" + `. Explicit review-only requests route to
-` + "`" + `review` + "`" + `.
-
-Tracker, merge, and safety policies apply in every mode.
-
-### Mutation policy
-
-- **read / plan / fresh-eyes review / fold guidance / align specs** — non-mutating
-  by default; no tracker writes, no code edits.
-- **Tracker mutation** (e.g. ` + "`" + `ddx bead create` + "`" + `, ` + "`" + `ddx bead update` + "`" + `) requires an
-  explicit durable-output verb: "create a bead", "file this as work",
-  "break down into beads".
-- **Code edits** require explicit implementation intent ("fix this",
-  "implement X").
-
-## Files to commit
-
-After modifying any of these paths, stage and commit them:
-
-- ` + "`" + `.ddx/beads.jsonl` + "`" + ` — work item tracker
-- ` + "`" + `.ddx/config.yaml` + "`" + ` — project configuration
-- ` + "`" + `.agents/skills/ddx/` + "`" + ` — the ddx skill (shipped by ddx init)
-- ` + "`" + `.claude/skills/ddx/` + "`" + ` — same skill, Claude Code location
-- ` + "`" + `docs/` + "`" + ` — project documentation and artifacts
-
-## Conventions
-
-- Use ` + "`" + `ddx bead` + "`" + ` for work tracking (not custom issue files).
-- Documents with ` + "`" + `ddx:` + "`" + ` frontmatter are tracked in the document graph.
-- Run ` + "`" + `ddx doctor` + "`" + ` to check environment health.
-- Run ` + "`" + `ddx doc stale` + "`" + ` to find documents needing review.
-
-## Merge Policy
-
-Historical execution branches carry a per-attempt execution audit trail:
-
-- ` + "`" + `chore: update tracker (execute-bead <TIMESTAMP>)` + "`" + ` — attempt heartbeats
-- ` + "`" + `Merge bead <bead-id> attempt <TIMESTAMP>- into <branch>` + "`" + ` — successful lands
-- ` + "`" + `feat|fix|...: ... [ddx-<id>]` + "`" + ` — substantive bead work
-
-Bead records store ` + "`" + `closing_commit_sha` + "`" + ` pointers into this history. Any
-SHA rewrite breaks the trail. **Never squash, rebase, or filter** these
-branches. Use only:
-
-- ` + "`" + `git merge --ff-only` + "`" + ` when the target is a strict ancestor, or
-- ` + "`" + `git merge --no-ff` + "`" + ` when divergence exists
-
-Forbidden on execute-bead branches: ` + "`" + `gh pr merge --squash` + "`" + `,
-` + "`" + `gh pr merge --rebase` + "`" + `, ` + "`" + `git rebase -i` + "`" + ` with fixup/squash/drop,
-` + "`" + `git filter-branch` + "`" + `, ` + "`" + `git filter-repo` + "`" + `, and ` + "`" + `git commit --amend` + "`" + ` on
-any commit already in the trail.
+- Read governing documents before editing. Use ` + "`" + `ddx doc deps <id>` + "`" + `
+  to find the documents a specification depends on.
+- Review and plan without edits unless the user authorizes implementation.
+- Run ` + "`" + `ddx doc validate` + "`" + ` to check the document graph and
+  ` + "`" + `ddx doc stale` + "`" + ` to find documents that need review.
+- Review changes and commit project settings and documents with Git.
+- Preserve commit IDs on branches with historical execution audit trails.
 ` + agentsMarkerEnd + "\n"
 }
 

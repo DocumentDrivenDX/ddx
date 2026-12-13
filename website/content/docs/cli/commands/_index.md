@@ -8,7 +8,6 @@ Auto-generated reference for every `ddx` command.
 | Command | Description |
 |---------|-------------|
 | [`ddx artifact`](/docs/cli/commands/ddx_artifact/) | Check artifacts in and out |
-| [`ddx bead`](/docs/cli/commands/ddx_bead/) | Manage beads (portable work items) |
 | [`ddx completion`](/docs/cli/commands/ddx_completion/) | Generate completion script |
 | [`ddx config`](/docs/cli/commands/ddx_config/) | Configure DDx settings |
 | [`ddx doc`](/docs/cli/commands/ddx_doc/) | Document dependency graph and staleness tracking |

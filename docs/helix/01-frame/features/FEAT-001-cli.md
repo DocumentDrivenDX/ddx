@@ -22,7 +22,7 @@ Active scope follows [ADR-031](../../02-design/adr/ADR-031-ddx-is-a-document-too
 ## Overview
 
 The `ddx` CLI manages the document library, graph, browser, history, skills,
-plugins and personas. The tracker remains available during the transition.
+plugins and personas.
 
 ## Requirements
 
@@ -42,21 +42,10 @@ plugins and personas. The tracker remains available during the transition.
    `ddx init --force` for shipped project skill/bootstrap refresh, and
    `ddx plugin upgrade` for plugins.
 9. `ddx upgrade` — self-upgrade binary
-10. `ddx status` / `ddx log` — show sync state and change history
+10. `ddx doc history`, `ddx doc diff` and `ddx doc changed` show document changes
 11. Meta-prompt injection into CLAUDE.md during init
 11b. Project version tracking via `.ddx/versions.yaml` — stamps `ddx_version` on init, gates old binaries from running against newer projects, hints when skills are stale (FEAT-015)
-11c. Retired settings — `agent`, `cost`, `evidence_caps`, `executions`, `git`, `review_max_retries`, `server`, `triage` and `workers` remain valid in old files. After one leaves the schema, a project or global file that still has it loads, and every command that saves settings keeps its value on disk, with YAML aliases resolved. A key that was never valid still fails validation
-
-**Bead Tracker (implemented — FEAT-004)**
-12. `ddx bead create/show/update/close` — work item CRUD with `--set key=value` for custom fields
-13. `ddx bead list/ready/blocked/status` — query and filter beads
-14. `ddx bead dep add/remove/tree` — dependency DAG management
-15. `ddx bead import/export` — JSONL interchange
-15b. `ddx bead evidence` — attach execution evidence to a bead
-16. Claim/unclaim semantics for agent coordination
-17. Tracker schema includes issue_type, owner, created_at and dependencies
-18. Configurable ID prefix (auto-detected from repo name)
-19. Tracker storage backend abstraction
+11c. Retired settings — `agent`, `bead`, `bead-quality`, `cost`, `evidence_caps`, `executions`, `git`, `intake`, `review_max_retries`, `server`, `triage` and `workers` remain valid in old files. After one leaves the schema, a project or global file that still has it loads, and every command that saves settings keeps its value on disk, with YAML aliases resolved. A key that was never valid still fails validation
 
 **Retired commands**
 
@@ -97,7 +86,7 @@ removal and an alternative in one line, then exit with a nonzero status.
 **DDx Skills (not started — FEAT-011)**
 42. DDx ships one agent-facing `ddx` skill for its own CLI operations
 43. Skills are installed project-locally to `<projectRoot>/.agents/skills/ddx` and `<projectRoot>/.claude/skills/ddx` (FEAT-015: home-directory targets retired)
-44. The core `ddx` skill covers documents, tracker, review and installation guidance.
+44. The core `ddx` skill covers documents, review and installation guidance.
 45. Skills validate inputs, suggest flags, and provide contextual guidance that the raw CLI doesn't
 46. `ddx init` registers DDx skills alongside library content
 
@@ -105,15 +94,15 @@ removal and an alternative in one line, then exit with a nonzero status.
 
 - **Repo-root awareness:** On startup, `ddx` resolves the git repository root
   via `git rev-parse --show-toplevel` and uses it as the project working
-  directory. All `.ddx/` operations (config, beads, plugins) are
+  directory. All `.ddx/` operations (config, plugins) are
   anchored to the repo root regardless of which subdirectory the user invokes
   `ddx` from. If the current directory is not inside a git repository, `ddx`
   falls back to the current working directory. This prevents silent workspace
-  duplication when `ddx init` or `ddx bead` are run from subdirectories.
-- **Performance:** All local operations <1 second, with a startup ratchet on the hot paths. Current benchmarks: CLI startup 7.5ms, `ddx bead create` 10ms with async update checks, config load 0.46ms. Update checks run asynchronously and failures back off for 5 minutes instead of re-firing on every startup. Version gate and staleness hints are sync but zero-cost (local YAML read + string compare, no network). Ratchet coverage lives in `cli/bench_test.go` and `cli/internal/config/benchmark_test.go`; keep `ddx bead create` below 20ms and config load below 1ms on the local perf harness.
+  duplication when `ddx init` is run from subdirectories.
+- **Performance:** All local operations <1 second, with a startup ratchet on the hot paths. Current benchmarks: CLI startup 7.5ms and config load 0.46ms. Update checks run asynchronously and failures back off for 5 minutes instead of re-firing on every startup. Version gate and staleness hints are sync but zero-cost (local YAML read + string compare, no network). Ratchet coverage lives in `cli/bench_test.go` and `cli/internal/config/benchmark_test.go`; keep config load below 1ms on the local perf harness.
 - **Portability:** Single binary, no runtime dependencies. macOS, Linux, Windows.
 - **Installability:** `curl | bash` or `go install`
-- **E2E smoke tests:** The install-to-use journey must be validated end-to-end in CI: `ddx init` → `ddx list` → `ddx doctor` → `ddx persona list` → `ddx persona bind` → `ddx bead create` → `ddx bead list`. Tests run against the real binary in a temp directory, not mocked. Lefthook orchestrates test execution; CI adds the E2E stage.
+- **E2E smoke tests:** The install-to-use journey must be validated end-to-end in CI: `ddx init` → `ddx list` → `ddx doctor` → `ddx persona list` → `ddx persona bind` → `ddx doc validate` → `ddx doc graph`. Tests run against the real binary in a temp directory, not mocked. Lefthook orchestrates test execution; CI adds the E2E stage.
 
 ## Out of Scope
 

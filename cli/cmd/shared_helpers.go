@@ -31,30 +31,6 @@ func resolveDDxProjectRoot(workingDir string) string {
 	return workingDir
 }
 
-// resolveBeadStoreRoot prefers an existing in-tree .ddx directory when one is
-// already present, which keeps command fixtures that seed a bare tracker store
-// in-tree from drifting to the XDG convention root.
-func resolveBeadStoreRoot(projectRoot string) string {
-	if projectRoot == "" {
-		return ddxroot.JoinProject(projectRoot)
-	}
-	inTree := filepath.Join(projectRoot, ddxroot.DirName)
-	if info, err := os.Stat(inTree); err == nil && info.IsDir() {
-		return inTree
-	}
-	return ddxroot.JoinProject(projectRoot)
-}
-
-func (f *CommandFactory) commandBeadStoreRoot(projectFlag, projectRoot string) string {
-	if projectFlag != "" || os.Getenv("DDX_PROJECT_ROOT") != "" {
-		return resolveBeadStoreRoot(projectRoot)
-	}
-	if root := f.beadStoreRoot(); root != "" {
-		return root
-	}
-	return resolveBeadStoreRoot(projectRoot)
-}
-
 // commandStatePath never creates the state folder.
 func commandStatePath(workingDir string, elems ...string) string {
 	root := ddxroot.Location(context.Background(), resolveDDxProjectRoot(workingDir))

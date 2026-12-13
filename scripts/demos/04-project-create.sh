@@ -2,19 +2,18 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=_lib.sh
 source "$SCRIPT_DIR/_lib.sh"
+export DDX_DISABLE_UPDATE_CHECK=1
 
 setup_demo_dir
-
 type_command ddx init
 
-type_command ddx bead create "Build task tracker" --type epic --labels "helix,phase:build"
+mkdir -p docs
+printf '%s\n' '---' 'ddx:' '  id: PRD-001' '---' '# Reading List' > docs/prd.md
+printf '%s\n' '---' 'ddx:' '  id: FEAT-001' '  depends_on: [PRD-001]' '---' '# Save a link' > docs/save.md
 
-type_command ddx bead create "Add task CRUD" --type task --labels "helix,phase:build"
-
-type_command ddx bead list
-
-type_command ddx bead ready
+type_command ddx doc validate
+type_command ddx doc graph
+type_command ddx doc deps FEAT-001
 
 cleanup_demo_dir

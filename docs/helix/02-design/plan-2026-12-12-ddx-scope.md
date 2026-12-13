@@ -74,7 +74,7 @@ counts are production/test Go.
 | **D** | Give the document browser its own folder | 18 files moved, about 200 lines | pull request 72 | Medium |
 | **E** | Delete the server, its pages and the work loop commands | −98,700/−58,900 and −38,700 web lines | C, D | Medium |
 | **F** | Delete the agent package and the remaining commands around it | −69,400/−109,400 | E | Medium |
-| **G** | Delete the tracker | −17,300/−22,700 | F and the published acceptance-check updates | Medium |
+| **G** | Delete the tracker | −17,300/−22,700 | F and the updated acceptance-check callers | Medium |
 | **H** | Shrink what is left, fix the public text | −2,100/−5,000 or more | G | Large |
 | **I** | Take DDx's own tracker data out of the checkout | about 2,200 files, 47 MB | G, and the three gates listed there | Small, after a person checks the gates |
 
@@ -234,11 +234,11 @@ folders and is checked by a file list and a build.
   Vale in `ddx doc prose`, the tool and network checks in `ddx doctor`, the document
   browser's own database, and the tracker's checks and hooks until G.
 
-**Release gate: publish compatible skills.** Part F can land locally. Before G
-removes the acceptance commands, publish updated callers of `bead lint`,
-`bead validate-ready` and `bead ac-check`. Before releasing the combined
-changes, publish the updates for `bead review` too. These are the published
-locations to update (line numbers refer to the versions checked for Part F).
+**Release gate: publish compatible skills.** The reviewed ddx-library changes
+can be copied into Part G before publication. Publish the updated callers of
+`bead lint`, `bead validate-ready`, `bead ac-check`, and `bead review` with
+the combined release. These are the locations in the previously published
+versions checked for Part F.
 
 | Repository | File | Lines |
 | --- | --- | --- |
@@ -261,8 +261,8 @@ is skipped in the recording workflow.
 
 ### G. Tracker
 
-- **Not before** the skills that call `bead lint`, `validate-ready` and `ac-check` have
-  changed and that change is published.
+- **Skills:** the document-tool branch of ddx-library removes the old command
+  calls. Sync the copies here. Publication gates the combined release.
 - **Folders:** `cli/internal/bead`, `cmd/bead*.go`, `internal/gitlock`, `lockmetrics`,
   `jsonl`, the lock linter.
 - **First move the file lock.** The safe writer uses it and stays. `lock_unix.go` and
@@ -279,6 +279,14 @@ is skipped in the recording workflow.
   or skills, outside the list of retired settings. `ddx init` creates no tracker file. A
   project that has `.ddx/beads.jsonl` passes `doctor`, `doc validate` and `install`, and
   the file's hash does not change.
+
+**Part G implementation.** The shared advisory lock moved to `safewrite`.
+The repository's historical data and merge guard stay in place. The optional
+production reachability check detects unreachable functions without reading
+old project records. Demos 04–06 now use the document graph and Git history,
+and demo 07 remains the document quickstart. The pre-Part-C binary also
+reports no personas after plain init in a fresh home. Installing the default
+project plugin remains a separate step.
 
 ### H. The rest
 
@@ -299,9 +307,12 @@ is skipped in the recording workflow.
   `website/content/docs/concepts/architecture.md:187-190`,
   `website/content/docs/skills.md:40,57`, `website/content/features/_index.md:50`,
   `scripts/test-doc-snippets.sh`, `scripts/capture-omlx-fixture.sh`, and
-  `scripts/eval-skill.sh`. Clean up stale comments in
-  `cli/cmd/artifact_authoring.go:254`, `cli/cmd/doctor.go:1043`,
-  `cli/internal/config/types.go:57`, `.gitignore:480`, and `lefthook.yml:31`.
+  `scripts/eval-skill.sh`, and the former full-journey prompts in
+  `scripts/demos/prompts/`. Clean up stale comments in
+  `cli/cmd/artifact_authoring.go:254`, `.gitignore:480`, and `lefthook.yml:31`.
+  Part G removed the retired worktree diagnostic in `cli/cmd/doctor.go:1043`
+  and the acceptance settings in `cli/internal/config/types.go:57` identified
+  by the Part F review.
   Drop the unused evidence helpers in `caps.go`, `diff.go`, and
   `DelimitUntrustedData`, plus `ddxroot.SetMasterWorktree` and the unused config
   helpers `ResolveLibraryResource`, `NewConfigLoader`, and `DetectConfigFormat`.
@@ -331,7 +342,7 @@ is skipped in the recording workflow.
 | --- | --- | --- |
 | HELIX | Its context digest scripts and test read the tracker file directly, the recorded demos assert `ddx bead` commands, and its install document teaches the queue. The install tests keep working | pull request I |
 | `ddx-library` | The `ddx` skill, its tracker and work pages, and `evals/routing.jsonl:7-14` | the release |
-| `easel-skills` | Three copies of the sloptimizer adapter call `bead lint`, `validate-ready`, `ac-check` and `review`; `doc prose` stays. The adversarial-review adapter offers `ddx run` beside two other ways | G for the acceptance checks, the release for `review` and `run` |
+| `easel-skills` | Three copies of the sloptimizer adapter call `bead lint`, `validate-ready`, `ac-check` and `review`; `doc prose` stays. The adversarial-review adapter offers `ddx run` beside two other ways | the combined release |
 | Private projects with a live queue | Two have large ones: 185 and 56 open rows with dependencies. They stay on the old release or move their work themselves | upgrading |
 | One private project | Its CI checks an index kept in the tracker file. The check reads the file itself and does not need DDx. The project replaces the check or takes over the file | pull request I |
 | `stemma` | Nothing found | – |

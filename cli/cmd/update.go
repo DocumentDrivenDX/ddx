@@ -136,12 +136,37 @@ func shippedFiles(workingDir string, notice io.Writer) ([]safewrite.File, error)
 	if err != nil {
 		return nil, err
 	}
+	copies, err := projectSkillFiles(workingDir, false)
+	return append(files, copies...), err
+}
+
+// projectSkillFiles refreshes both skill copies. Existing-only refreshes
+// are used by forced init, which leaves fresh project skill paths unused.
+func projectSkillFiles(workingDir string, existingOnly bool) ([]safewrite.File, error) {
+	var files []safewrite.File
 	for _, surface := range []string{".agents", ".claude"} {
-		skill, err := registry.EmbeddedFiles(skills.SkillFiles, filepath.Join(workingDir, surface, "skills"))
+		root := filepath.Join(surface, "skills")
+		skillDir := filepath.Join(root, "ddx")
+		info, safe, err := skillPathInfo(workingDir, skillDir)
 		if err != nil {
 			return nil, err
 		}
-		files = append(files, skill...)
+		if !safe || (info != nil && !info.IsDir()) {
+			return nil, fmt.Errorf("refusing to refresh %s: a link or file stands in the way", filepath.Join(workingDir, skillDir))
+		}
+		if existingOnly && info == nil {
+			continue
+		}
+		shipped, err := registry.EmbeddedFiles(skills.SkillFiles, filepath.Join(workingDir, root))
+		if err != nil {
+			return nil, err
+		}
+		retired, err := retiredSkillFiles(workingDir, skillDir)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, shipped...)
+		files = append(files, retired...)
 	}
 	return files, nil
 }

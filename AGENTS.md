@@ -1,54 +1,6 @@
 # DDx Agent Instructions
 
-This repository uses DDx's built-in bead tracker for durable work management.
-
-## Default Interactive Mode
-
-When an agent is opened in this repository without an explicit execution
-directive, the default mode is **`queue_steward`**: survey, triage, and
-advise on the DDx bead queue without claiming or editing anything unless
-the user explicitly asks.
-
-| Mode | Trigger | Allowed | Prohibited |
-|---|---|---|---|
-| `queue_steward` | Broad DDx questions about the queue | Read tracker and docs; report status; advise on bead quality |
-| `direct_user_implementation` | The user explicitly asks to edit code or docs | Edit the requested files and commit to the current branch |
-| `review` | The user explicitly asks for a review | Read-only evidence-based review per §Reviewer Mode |
-
-Claim or edit tracker entries only when the user explicitly requests a tracker change.
-
-## Bead Policy
-
-- Treat `.ddx/beads.jsonl` as DDx-managed data, not as a hand-edited document.
-- Create beads only with `ddx bead create`. Before filing, conform to `docs/helix/06-iterate/bead-authoring-template.md` — descriptions + AC must be standalone (no `/tmp/*`, no chat refs), cite root cause by file:line, name specific `Test*` symbols, and include the `cd cli && go test ./<pkg>/...` + `lefthook run pre-commit` gate. Sub-agent execution depends on this floor (principle P7).
-- Modify bead metadata only with `ddx bead update`.
-- Manage dependencies only with `ddx bead dep add` and `ddx bead dep remove`.
-- Close work only with `ddx bead close`.
-- Use `ddx bead import` and `ddx bead export` for bulk migration or interchange.
-- Commit tracker mutations by default after bead commands.
-- If the tracker change stands alone, make a tracker-only commit promptly.
-- If it belongs to related implementation/docs work already being prepared for
-  commit, fold the tracker change into that same commit instead of leaving
-  `.ddx/beads.jsonl` dirty.
-
-## When filing beads — bead-authoring template
-
-Every bead must satisfy the 8-criterion rubric documented in
-`docs/helix/06-iterate/bead-authoring-template.md` before it is filed
-or dispatched to a sub-agent. The bead body is the entire prompt the
-sub-agent will see; if a competent agent given only the bead text
-cannot pick a file to edit and run tests without asking, the bead
-must be retrofitted before dispatch.
-
-Required template fields: title (imperative + subsystem), description
-with PROBLEM + ROOT CAUSE WITH FILE:LINE + PROPOSED FIX + NON-SCOPE,
-numbered AC including specific `Test*` names + `cd cli && go test ...`
-+ `lefthook run pre-commit`, labels (phase + area + kind + cross-refs),
-and explicit parent + deps.
-
-Do not cite `/tmp/...` plan files as load-bearing context — they do
-not survive between machines or sessions. Inline the relevant excerpt
-into the description instead.
+Read governing documents before editing. Use read-only review or planning unless the user authorizes implementation.
 
 ## Merge Policy
 
@@ -107,13 +59,8 @@ this repo; a red main line is a regression to fix, not background noise.
   (`gh run view <id> --log-failed`). Fix root causes; do not paper over with
   skipped suites or disabled hooks.
 - **Known failure classes to watch:**
-  - Collection-lock re-entry: never call `Store.WriteAll` inside `WithLock` —
-    use `WriteAllLocked` (enforced by `lockreentrylint` + reentry tests;
-    regression: ddx-2a319f04 / ddx-79148c01).
   - Latency-budget tests skip under `-race` and `-short`; the pollution-guard
     step must not re-enforce those budgets without race (shared runners flake).
-  - Tracker-heartbeat floods: CI has concurrency cancel-in-progress; still
-    avoid treating tracker-only push noise as a reason to ignore real reds.
 - **Prevention over hope:** if a class of failure lands twice, add a
   pre-commit and/or CI lint/test so it cannot silently recur. Prefer the
   existing `cli/tools/lint/*` + lefthook patterns.
@@ -126,33 +73,6 @@ this repo; a red main line is a regression to fix, not background noise.
 - On agent/worker-only hosts, use `cd cli && make install-cli` to refresh the
   binary without rebuilding the embedded frontend.
 - Keep `make install` for the full embedded build path.
-
-## Prohibited Actions
-
-- Do not edit `.ddx/beads.jsonl` manually.
-- Do not add, remove, or rewrite bead rows with `apply_patch`, editors, scripts, or ad hoc JSONL manipulation.
-- Do not invent bead IDs or prefixes such as `hx-*` or `ddx-*`.
-- Do not treat nearby tracker entries as a naming pattern to copy.
-- Do not squash, rebase, or filter branches containing execute-bead commits (see Merge Policy above).
-
-## If The CLI Seems Insufficient
-
-- Prefer the nearest supported `ddx bead` command.
-- If the required tracker operation is not supported by `ddx bead`, stop and ask rather than editing tracker storage directly.
-
-## Verification
-
-- Use `ddx bead show <id>` to inspect one bead.
-- Use `ddx bead list`, `ddx bead ready`, and `ddx bead status` to inspect queue state.
-- Use `ddx bead --help` and `ddx bead create --help` before assuming a flag exists.
-
-### Historical attempt diagnostics
-
-`ddx bead operator-attention` reads historical lease releases. Older workers
-recorded a route-resolution timeout after 60s by default. Their progress
-watchdog used 5m while resolving and 30m while running. The consecutive-wedge
-guard parked an item after two consecutive wedges
-(`DefaultConsecutiveWedgeThreshold`).
 
 ## Skill Policy
 
@@ -178,44 +98,16 @@ guard parked an item after two consecutive wedges
 # DDx
 
 This project uses [DDx](https://github.com/DocumentDrivenDX/ddx) for
-document-driven development. Use the `ddx` skill for documents, beads, review, and status — every skills-compatible harness (Claude
-Code, OpenAI Codex, Gemini CLI, etc.) discovers it from
-`.claude/skills/ddx/` and `.agents/skills/ddx/`.
+document-driven development. Use the DDx skill for documents, personas,
+and review.
 
-## Files to commit
+## Working with documents
 
-After modifying any of these paths, stage and commit them:
-
-- `.ddx/beads.jsonl` — work item tracker
-- `.ddx/config.yaml` — project configuration
-- `.agents/skills/ddx/` — the ddx skill (shipped by ddx init)
-- `.claude/skills/ddx/` — same skill, Claude Code location
-- `docs/` — project documentation and artifacts
-
-## Conventions
-
-- Use `ddx bead` for work tracking (not custom issue files).
-- Documents with `ddx:` frontmatter are tracked in the document graph.
-- Run `ddx doctor` to check environment health.
-- Run `ddx doc stale` to find documents needing review.
-
-## Merge Policy
-
-Historical execution branches carry a per-attempt execution audit trail:
-
-- `chore: update tracker (execute-bead <TIMESTAMP>)` — attempt heartbeats
-- `Merge bead <bead-id> attempt <TIMESTAMP>- into <branch>` — successful lands
-- `feat|fix|...: ... [ddx-<id>]` — substantive bead work
-
-Bead records store `closing_commit_sha` pointers into this history. Any
-SHA rewrite breaks the trail. **Never squash, rebase, or filter** these
-branches. Use only:
-
-- `git merge --ff-only` when the target is a strict ancestor, or
-- `git merge --no-ff` when divergence exists
-
-Forbidden on execute-bead branches: `gh pr merge --squash`,
-`gh pr merge --rebase`, `git rebase -i` with fixup/squash/drop,
-`git filter-branch`, `git filter-repo`, and `git commit --amend` on
-any commit already in the trail.
+- Read governing documents before editing. Use `ddx doc deps <id>`
+  to find the documents a specification depends on.
+- Review and plan without edits unless the user authorizes implementation.
+- Run `ddx doc validate` to check the document graph and
+  `ddx doc stale` to find documents that need review.
+- Review changes and commit project settings and documents with Git.
+- Preserve commit IDs on branches with historical execution audit trails.
 <!-- DDX-AGENTS:END -->

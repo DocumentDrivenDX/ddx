@@ -6,7 +6,7 @@ description: Support DDx prose work by preserving voice, improving execution-use
 # Human Writing Support
 
 Trigger: any writing, rewriting, editing, or reviewing of Markdown under
-`docs/` (specs, ADRs, plans, beads, release notes, website copy).
+`docs/` (specs, ADRs, plans, release notes, website copy).
 
 This is guidance for better human writing, not an AI detector and not a
 detector bypass tool. The goal is prose that helps a maintainer or agent
@@ -62,7 +62,7 @@ After:
 
 > `ddx try` now writes per-attempt evidence under
 > `.ddx/executions/<run-id>/`, so reviewers can inspect prompt, response,
-> and merge result without rerunning the bead.
+> and merge result without rerunning the task.
 
 ### 2. AI-slop paragraph → shorter actionable sentence
 
@@ -81,14 +81,14 @@ After:
 
 Before (38 words):
 
-> It is worth noting that, in order to ensure that the bead is properly
+> It is worth noting that, in order to ensure that the change is properly
 > closed out, the agent should make sure to verify that all of the
 > acceptance criteria have been satisfied before committing the change.
 
 After (15 words):
 
 > Verify every acceptance criterion before committing; do not close the
-> bead with red tests.
+> change with failing tests.
 
 ### 4. False positive → leave unchanged
 
@@ -107,8 +107,6 @@ them. For example, leave this table column intact:
 
 | Command | Purpose |
 |---|---|
-| `ddx bead ready` | List beads with all deps satisfied. |
-| `ddx try <id>` | Run one bead in an isolated worktree. |
 
 And leave path / API samples such as `.ddx/executions/<run-id>/` or
 `buildAgentRunner(ctx, cfg)` unchanged.

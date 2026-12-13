@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,7 +42,6 @@ func setupFixture(t *testing.T, headMain string) *fixture {
 
 	writeFile(t, filepath.Join(root, "go.mod"), "module example.com/m\n\ngo 1.21\n")
 	writeFile(t, filepath.Join(root, "main.go"), initialMain)
-	writeFile(t, filepath.Join(root, ".ddx", "beads.jsonl"), "")
 
 	gitInit(t, root)
 	gitCommit(t, root, "initial")
@@ -54,12 +54,10 @@ func setupFixture(t *testing.T, headMain string) *fixture {
 	return &fixture{root: root, base: base, head: head}
 }
 
-func runCheck(t *testing.T, f *fixture, beadsLine string) result {
+func runCheck(t *testing.T, f *fixture) result {
 	t.Helper()
-	if beadsLine != "" {
-		writeFile(t, filepath.Join(f.root, ".ddx", "beads.jsonl"), beadsLine+"\n")
-	}
-	evidenceDir := filepath.Join(f.root, ".ddx", "executions", "test")
+
+	evidenceDir := t.TempDir()
 	if err := os.MkdirAll(evidenceDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -76,13 +74,17 @@ func runCheck(t *testing.T, f *fixture, beadsLine string) result {
 		"EVIDENCE_DIR="+evidenceDir,
 		"DIFF_BASE="+f.base,
 		"DIFF_HEAD="+f.head,
-		"BEAD_ID=test-bead",
 		"CHECK_NAME=production-reachability",
 		"RUN_ID=test",
 	)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("check binary failed: %v\n%s", err, out)
+	out, runErr := cmd.CombinedOutput()
+	code := 0
+	if runErr != nil {
+		var exit *exec.ExitError
+		if !errors.As(runErr, &exit) {
+			t.Fatalf("run check: %v", runErr)
+		}
+		code = exit.ExitCode()
 	}
 
 	resultFile := filepath.Join(evidenceDir, "production-reachability.json")
@@ -93,6 +95,13 @@ func runCheck(t *testing.T, f *fixture, beadsLine string) result {
 	var r result
 	if err := json.Unmarshal(data, &r); err != nil {
 		t.Fatalf("parse result %s: %v", data, err)
+	}
+	wantCode := 0
+	if r.Status != "pass" {
+		wantCode = 1
+	}
+	if code != wantCode {
+		t.Fatalf("status %q exited %d, want %d", r.Status, code, wantCode)
 	}
 	return r
 }
@@ -113,11 +122,12 @@ func Reachable() string {
 }
 
 // Unwired is exported but never called from main.
+// wiring:pending historical-reference
 func Unwired() string {
 	return "dead"
 }
 `)
-	r := runCheck(t, f, "")
+	r := runCheck(t, f)
 	if r.Status != "block" {
 		t.Fatalf("status=%q; want block. msg=%s violations=%v", r.Status, r.Message, r.Violations)
 	}
@@ -151,101 +161,12 @@ func NowWired() string {
 	return "alive"
 }
 `)
-	r := runCheck(t, f, "")
+	r := runCheck(t, f)
 	if r.Status != "pass" {
 		t.Fatalf("status=%q; want pass. msg=%s violations=%v", r.Status, r.Message, r.Violations)
 	}
 }
 
-// AC #7a: unwired but annotated with `// wiring:pending` citing an OPEN
-// bead → status=pass.
-func TestPendingAnnotationOpenBeadPasses(t *testing.T) {
-	f := setupFixture(t, `package main
-
-import "fmt"
-
-func main() {
-	fmt.Println(Reachable())
-}
-
-func Reachable() string {
-	return "ok"
-}
-
-// wiring:pending ddx-pending01
-//
-// Will be wired in once the dispatcher lands.
-func ToBeWired() string {
-	return "later"
-}
-`)
-	r := runCheck(t, f, `{"id":"ddx-pending01","status":"open","title":"future bead"}`)
-	if r.Status != "pass" {
-		t.Fatalf("status=%q; want pass (annotation). msg=%s violations=%v", r.Status, r.Message, r.Violations)
-	}
-}
-
-// AC #7b: annotation citing a CLOSED or MISSING bead → status=block with
-// kind=invalid_annotation.
-func TestPendingAnnotationClosedBeadBlocks(t *testing.T) {
-	f := setupFixture(t, `package main
-
-import "fmt"
-
-func main() {
-	fmt.Println(Reachable())
-}
-
-func Reachable() string {
-	return "ok"
-}
-
-// wiring:pending ddx-closed01
-func ToBeWired() string {
-	return "later"
-}
-`)
-	r := runCheck(t, f, `{"id":"ddx-closed01","status":"closed","title":"already done"}`)
-	if r.Status != "block" {
-		t.Fatalf("status=%q; want block (closed bead). violations=%v", r.Status, r.Violations)
-	}
-	hasInvalid := false
-	for _, v := range r.Violations {
-		if v.Kind == "invalid_annotation" {
-			hasInvalid = true
-		}
-	}
-	if !hasInvalid {
-		t.Fatalf("want invalid_annotation violation; got %+v", r.Violations)
-	}
-}
-
-func TestPendingAnnotationMissingBeadBlocks(t *testing.T) {
-	f := setupFixture(t, `package main
-
-import "fmt"
-
-func main() {
-	fmt.Println(Reachable())
-}
-
-func Reachable() string {
-	return "ok"
-}
-
-// wiring:pending ddx-doesnotexist
-func ToBeWired() string {
-	return "later"
-}
-`)
-	r := runCheck(t, f, `{"id":"ddx-someother","status":"open"}`)
-	if r.Status != "block" {
-		t.Fatalf("status=%q; want block (missing bead). violations=%v", r.Status, r.Violations)
-	}
-}
-
-// AC #4: a unit-test-only reference must NOT satisfy reachability. Add a
-// new exported function that is only called from a _test.go file.
 func TestTestOnlyReferenceDoesNotSatisfy(t *testing.T) {
 	f := setupFixture(t, `package main
 
@@ -280,7 +201,7 @@ func TestUses(t *testing.T) {
 	gitCommit(t, f.root, "add test")
 	f.head = gitRev(t, f.root, "HEAD")
 
-	r := runCheck(t, f, "")
+	r := runCheck(t, f)
 	if r.Status != "block" {
 		t.Fatalf("status=%q; want block (test-only call should not satisfy). violations=%v", r.Status, r.Violations)
 	}

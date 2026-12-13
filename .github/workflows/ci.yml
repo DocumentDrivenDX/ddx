@@ -17,8 +17,6 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - '.ddx/**'   # tracker heartbeat commits
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, labeled]
@@ -93,9 +91,6 @@ jobs:
       run: |
         cd cli
         make build
-
-    - name: Validate bead schema
-      run: make bead-schema
 
     - name: Validate skill metadata
       run: make skill-schema

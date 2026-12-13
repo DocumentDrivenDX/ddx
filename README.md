@@ -99,7 +99,6 @@ DDX_BROWSER_ORDINARY_BINARY="$PWD/../../../build/ddx" bun run test:e2e --grep-in
 | `ddx plugin install <name>` | Install a workflow plugin |
 | `ddx doctor` | Validate installation health |
 | [Prose quality support](docs/prose-quality.md) | Guidance for `ddx doc prose --changed` and prose config |
-| `ddx bead create/list/ready` | Track work items |
 | `ddx doc validate` | Check the document graph |
 | `ddx doc browse` | Open the document browser |
 | `ddx doc history/diff/changed` | Inspect document history and changes |

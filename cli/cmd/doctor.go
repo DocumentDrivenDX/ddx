@@ -14,8 +14,6 @@ import (
 	"time"
 
 	"github.com/DocumentDrivenDX/ddx/internal/config"
-	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
-	gitpkg "github.com/DocumentDrivenDX/ddx/internal/git"
 	"github.com/DocumentDrivenDX/ddx/internal/metaprompt"
 	"github.com/DocumentDrivenDX/ddx/internal/registry"
 	"github.com/spf13/cobra"
@@ -138,49 +136,6 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 		fmt.Println("❌ Git Not Found")
 		fmt.Println("   Git is required for DDx document history")
 		allGood = false
-	}
-
-	// Check 4b2: Default-branch tracking (network-free; no fetch). Surfaces
-	// detached HEAD / upstream vs origin/HEAD mismatch for tracker workspaces.
-	fmt.Print("✓ Checking Default Branch Tracking... ")
-	dbpIssues := checkDefaultBranchPreflight(f.WorkingDir)
-	if len(dbpIssues) == 0 {
-		fmt.Println("✅ Default Branch Tracking")
-	} else {
-		// Hard-fail kinds are reported as ❌; advisory kinds as ⚠️.
-		hard := false
-		for _, issue := range dbpIssues {
-			if issue.Type == "default_branch_hard_fail" {
-				hard = true
-				break
-			}
-		}
-		if hard {
-			fmt.Printf("❌ Default Branch Tracking Issues (%d)\n", len(dbpIssues))
-			allGood = false
-		} else {
-			fmt.Printf("⚠️  Default Branch Tracking Advisories (%d)\n", len(dbpIssues))
-		}
-		for _, issue := range dbpIssues {
-			fmt.Printf("   ⚠️  %s\n", issue.Description)
-			for _, r := range issue.Remediation {
-				fmt.Printf("   💡 %s\n", r)
-			}
-		}
-		issues = append(issues, dbpIssues...)
-	}
-
-	// Check 4c: Worktrees master — detect stale execute-bead paths in worktrees.json.
-	fmt.Print("✓ Checking Worktrees Registry... ")
-	if masterIssue := checkStaleWorktreesMaster(f.WorkingDir); masterIssue != nil {
-		fmt.Println("⚠️  Stale worktrees.json master pointer")
-		fmt.Printf("   ⚠️  %s\n", masterIssue.Description)
-		for _, r := range masterIssue.Remediation {
-			fmt.Printf("   💡 %s\n", r)
-		}
-		issues = append(issues, *masterIssue)
-	} else {
-		fmt.Println("✅ Worktrees Registry")
 	}
 
 	// Check 5: Network Connectivity
@@ -874,68 +829,6 @@ func installedEntryRootCandidate(entry registry.InstalledEntry) string {
 	return strings.TrimSpace(entry.Source)
 }
 
-func checkDefaultBranchPreflight(workingDir string) []DiagnosticIssue {
-	res := gitpkg.CheckDefaultBranchPreflight(workingDir)
-	if res.Pass() {
-		return nil
-	}
-	issueType := "default_branch_advisory"
-	if res.HardFail() {
-		issueType = "default_branch_hard_fail"
-	} else if res.Warn() {
-		issueType = "default_branch_advisory"
-	}
-	remediation := []string{res.Message}
-	switch res.Kind {
-	case gitpkg.DefaultBranchDetachedHEAD:
-		remediation = []string{
-			res.Message,
-			"git switch <default-branch>",
-		}
-	case gitpkg.DefaultBranchMismatch:
-		// Tell operators how to return to the default branch, retarget
-		// upstream tracking, or deliberately drain a feature branch.
-		switchHint := "git switch " + res.DefaultBranch
-		if res.DefaultBranch == "" {
-			switchHint = "git switch <default-branch>"
-		}
-		remediation = []string{
-			res.Message,
-			switchHint + "  # switch to the default branch",
-			"git branch -u origin/" + res.DefaultBranch + "  # update upstream tracking",
-			"or: git config branch." + res.CurrentBranch + ".merge refs/heads/" + res.DefaultBranch,
-		}
-	case gitpkg.DefaultBranchBehind:
-		remediation = []string{
-			res.Message,
-			"git pull --ff-only",
-		}
-	case gitpkg.DefaultBranchMissingOriginHEAD:
-		remediation = []string{
-			res.Message,
-			"git remote set-head origin -a",
-		}
-	case gitpkg.DefaultBranchMissingUpstream:
-		remediation = []string{
-			res.Message,
-			"git branch -u origin/" + res.DefaultBranch,
-		}
-	}
-	return []DiagnosticIssue{{
-		Type:        issueType,
-		Description: res.Message,
-		Remediation: remediation,
-		SystemInfo: map[string]string{
-			"kind":            string(res.Kind),
-			"current_branch":  res.CurrentBranch,
-			"upstream_branch": res.UpstreamBranch,
-			"default_branch":  res.DefaultBranch,
-			"upstream_ref":    res.UpstreamRef,
-			"origin_head_ref": res.OriginHEADRef,
-		},
-	}}
-}
-
 // packageJSONCheck holds the result of scanning one package.json location.
 type packageJSONCheck struct {
 	Dir      string // relative path from project root (e.g. "website")
@@ -1036,48 +929,4 @@ func checkMetaPromptSync(workingDir string) error {
 	}
 
 	return nil
-}
-
-// checkStaleWorktreesMaster detects when worktrees.json contains a Master
-// pointer that no longer exists on disk. A stale master causes ddx bead
-// commands and ddx work plan to potentially resolve different physical stores,
-// producing split-brain state where a bead appears open in one view and
-// closed in another.
-func checkStaleWorktreesMaster(workingDir string) *DiagnosticIssue {
-	projectRoot := resolveProjectRoot("", workingDir)
-	if projectRoot == "" {
-		projectRoot = workingDir
-	}
-
-	ctx := context.Background()
-	registry, err := ddxroot.LoadWorktreeRegistry(ctx, projectRoot)
-	if err != nil || registry.Master == "" {
-		return nil
-	}
-
-	if _, statErr := os.Stat(registry.Master); statErr == nil {
-		return nil
-	}
-
-	desc := fmt.Sprintf("worktrees.json master path does not exist: %s", registry.Master)
-	remediation := []string{
-		"Inspect worktree paths with 'git worktree list'",
-		"Or remove the stale master entry from .ddx/worktrees.json manually",
-	}
-
-	if strings.Contains(registry.Master, "execute-bead-wt") {
-		desc = fmt.Sprintf("worktrees.json master points at a missing execute-bead temporary path: %s", registry.Master)
-		remediation = append([]string{
-			"The master pointer was set from an ephemeral execute-bead worktree that no longer exists; bead commands may read a stale store",
-		}, remediation...)
-	}
-
-	return &DiagnosticIssue{
-		Type:        "stale_worktrees_master",
-		Description: desc,
-		Remediation: remediation,
-		SystemInfo: map[string]string{
-			"master_path": registry.Master,
-		},
-	}
 }

@@ -276,52 +276,6 @@ server:
 	assert.NoError(t, err, "config with server.addr and server.tsnet fields should pass schema validation")
 }
 
-func TestLoadConfig_BeadPrefixField(t *testing.T) {
-	tempDir := t.TempDir()
-
-	content := `version: "1.0"
-library:
-  path: "./library"
-  repository:
-    url: "https://github.com/test/repo"
-    branch: "main"
-bead:
-  id_prefix: "nif"
-`
-
-	ddxDir := filepath.Join(tempDir, ddxroot.DirName)
-	require.NoError(t, os.MkdirAll(ddxDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(ddxDir, "config.yaml"), []byte(content), 0o644))
-
-	cfg, err := LoadWithWorkingDir(tempDir)
-	require.NoError(t, err)
-	require.NotNil(t, cfg.Bead)
-	assert.Equal(t, "nif", cfg.Bead.IDPrefix)
-}
-
-func TestLoadConfig_BeadBackendField(t *testing.T) {
-	tempDir := t.TempDir()
-
-	content := `version: "1.0"
-library:
-  path: "./library"
-  repository:
-    url: "https://github.com/test/repo"
-    branch: "main"
-bead:
-  backend: axon
-`
-
-	ddxDir := filepath.Join(tempDir, ddxroot.DirName)
-	require.NoError(t, os.MkdirAll(ddxDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(ddxDir, "config.yaml"), []byte(content), 0o644))
-
-	cfg, err := LoadWithWorkingDir(tempDir)
-	require.NoError(t, err)
-	require.NotNil(t, cfg.Bead)
-	assert.Equal(t, "axon", cfg.Bead.Backend)
-}
-
 func initConfigTestRepo(t *testing.T, dir string) {
 	t.Helper()
 	out, err := gitpkg.Command(context.Background(), dir, "init").CombinedOutput()

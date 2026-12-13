@@ -1,7 +1,6 @@
 #!/bin/sh
 # Targeted pre-commit Go tests for staged packages.
 #
-# For tracker changes, also run command tests that exercise tracker locking.
 set -u
 
 if [ "$#" -eq 0 ]; then
@@ -66,29 +65,10 @@ if [ -z "${packages:-}" ]; then
   exit 0
 fi
 
-# True when the staged package list includes exactly path $1 as a whole line.
-has_pkg() {
-  printf '%s\n' "$packages" | grep -qx "$1"
-}
-
-# Expand bead package changes to dependents that nest collection locks.
-expanded="$packages"
-if has_pkg "internal/bead"; then
-  expanded=$(printf '%s\n%s\n' $packages cmd | sort -u)
-fi
-
 status=0
-for pkg in $expanded; do
+for pkg in $packages; do
   [ -d "$module_root/$pkg" ] || continue
   if ls "$module_root/$pkg"/*_test.go >/dev/null 2>&1; then
-    # cmd is huge; when pulled in only as a bead-dependent, run the acceptance
-    # tests that cover tracker locking.
-    if [ "$pkg" = "cmd" ] && ! has_pkg "cmd"; then
-      if ! (cd "$module_root" && go test -short -race -timeout 10m "./$pkg" -run 'TestBeadAutoCommitSerializesThroughMainGitLock|TestBead.*AutoCommitRecoversStaleIndexLock'); then
-        status=1
-      fi
-      continue
-    fi
     if ! (cd "$module_root" && go test -short -race -timeout 30m "./$pkg"); then
       status=1
     fi

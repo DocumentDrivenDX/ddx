@@ -3,7 +3,6 @@ package cmd
 import (
 	"archive/tar"
 	"compress/gzip"
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -651,7 +650,7 @@ func TestInitGlobal_RefusesSkillsFolderInAnotherCheckout(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(other, "skills"), 0o755))
 	require.NoError(t, os.Symlink(filepath.Join(other, "skills"), filepath.Join(home, ".claude", "skills")))
 	_, err := executeCommand(NewCommandFactory(t.TempDir()).NewRootCommand(), "init", "--global")
-	require.ErrorContains(t, err, "into another checkout")
+	require.ErrorContains(t, err, "link")
 	entries, err := os.ReadDir(filepath.Join(other, "skills"))
 	require.NoError(t, err)
 	assert.Empty(t, entries)
@@ -842,17 +841,6 @@ func TestDocumentCommands_UnderAFileSizeLimit(t *testing.T) {
 // TestRetiredSettings_SurviveEverySave saves a file whose `agent` and `git`
 // settings the schema no longer knows, through each command that saves settings.
 func TestRetiredSettings_SurviveEverySave(t *testing.T) {
-	schema := config.SchemaForTest()
-	saved := *schema
-	t.Cleanup(func() { *schema = saved })
-	var parsed map[string]any
-	require.NoError(t, json.Unmarshal(saved, &parsed))
-	delete(parsed["properties"].(map[string]any), "agent")
-	delete(parsed["properties"].(map[string]any), "git")
-	var err error
-	*schema, err = json.Marshal(parsed)
-	require.NoError(t, err)
-
 	const text = `version: "1.0"
 library: &old
   path: p

@@ -26,8 +26,6 @@ func anchorConfigReachability() {
 			_, _, _ = loader.DetectConfigFormat()
 			_, _ = ResolveLibraryResource("anchor.md", "", tmpDir)
 		}
-
-		_ = SchemaForTest()
 	})
 }
 

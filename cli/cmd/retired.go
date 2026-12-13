@@ -7,8 +7,7 @@ import (
 )
 
 const (
-	retiredDoctorFix          = "ddx doctor --fix was removed. See the upgrade notes in CHANGELOG.md for manual Git config repair."
-	retiredBeadDoctorDangling = "ddx bead doctor --dangling was removed with agent execution. Inspect existing tracker records with ddx bead show."
+	retiredDoctorFix = "ddx doctor --fix was removed. See the upgrade notes in CHANGELOG.md for manual Git config repair."
 )
 
 func retiredNotice(cmd *cobra.Command, message string) error {
@@ -29,19 +28,15 @@ func registerRetiredCommands(root *cobra.Command) {
 		"exec":                "ddx exec was removed. Run your agent directly.",
 		"metric":              "ddx metric was removed. Use your agent's reporting.",
 		"metrics":             "ddx metrics was removed. Use your agent's reporting.",
-		"ac":                  "ddx ac was removed. For tracker acceptance criteria, use ddx bead ac-check.",
+		"ac":                  "ddx ac was removed. Run the acceptance checks directly.",
 		"log":                 "ddx log was removed. Use ddx doc history for document history or your agent's logs for runs.",
-		"status":              "ddx status was removed. Use ddx doc changed for documents or ddx bead status for the queue.",
+		"status":              "ddx status was removed. Use ddx doc changed to inspect document changes.",
 		"sync":                "ddx sync was removed. Use your usual Git workflow.",
+		"bead":                "ddx bead was removed. Existing project records can still be read as files or from Git history.",
 		"checkpoint":          "ddx checkpoint was removed. Review and commit the files using Git.",
 		"project":             "ddx project was removed. Run DDx from the desired project directory.",
 		"cleanup":             "ddx cleanup was removed. See the upgrade notes in CHANGELOG.md for manual cleanup.",
 		"artifact regenerate": "ddx artifact regenerate was removed. Update the artifact directly and use ddx artifact check-in.",
-		"bead replay":         "ddx bead replay was removed. Inspect prior bead records with ddx bead show and run your agent directly.",
-		"bead replay-bench":   "ddx bead replay-bench was removed. Use your agent's benchmarking tools.",
-		"bead review":         "ddx bead review was removed. Run your reviewer directly.",
-		"bead routing":        "ddx bead routing was removed. Configure routing in your agent.",
-		"bead metrics":        "ddx bead metrics was removed. Use your agent's reporting.",
 	}
 	for path, message := range messages {
 		parent := root
@@ -50,8 +45,13 @@ func registerRetiredCommands(root *cobra.Command) {
 			parent, _, _ = root.Find([]string{group})
 			name = child
 		}
+		var aliases []string
+		if name == "bead" {
+			aliases = []string{"beads"}
+		}
 		parent.AddCommand(&cobra.Command{
 			Use:                name,
+			Aliases:            aliases,
 			Hidden:             true,
 			DisableFlagParsing: true,
 			PersistentPreRun:   func(*cobra.Command, []string) {},

@@ -111,43 +111,16 @@ ddx doc changed --since HEAD~20  # shows all artifacts touched
 
 ## Demo Script: Full Journey
 
-`scripts/demos/06-full-journey.sh` — the asciinema-recordable version:
-
-```bash
-# Phase 1: Setup (mechanical, ~10s)
-ddx init
-ddx plugin install helix
-ddx doctor
-
-# Phase 2: Frame (~60s, requires agent)
-ddx run --harness claude --effort high \
-  --prompt "$(cat scripts/demos/prompts/frame-tracker.md)"
-
-# Phase 3: Build (~120s, requires agent)
-ddx run --harness claude --effort high \
-  --prompt "$(cat scripts/demos/prompts/build-tracker.md)"
-
-# Phase 4: Verify
-ddx bead list
-ddx bead status
-
-# Phase 5: Evolve (~90s, requires agent)
-ddx run --harness claude --effort high \
-  --prompt "$(cat scripts/demos/prompts/evolve-priorities.md)"
-
-# Phase 6: Inspect
-ddx bead list
-ddx metrics cost --since today
-ddx doc changed --since HEAD~20
-```
+`scripts/demos/06-full-journey.sh` records project initialization, graph
+validation, and a dependency change. The recording shows how to find a stale
+document, inspect its diff and stamp the downstream document after review.
 
 ## Pass Criteria
 
 - **Tier 1:** All TC-020 through TC-024 pass in CI
 - **Tier 2:** TC-030 through TC-033 pass with claude harness; agent creates
   working code, tests pass, beads are properly managed
-- **Demo script:** Produces a compelling asciinema recording showing the
-  full DDx + HELIX experience
+- **Demo script:** Records the document changes and a clean final validation.
 
 
 <!-- HELIX v0.26.0 required sections. The body above remains the record. -->

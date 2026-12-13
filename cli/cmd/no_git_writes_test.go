@@ -181,3 +181,36 @@ func TestKeptCommandsAskGitOnlyToRead(t *testing.T) {
 	}
 	assert.Equal(t, before, gitState(t, dir))
 }
+
+// TestRetiredTrackerDataSurvivesProjectCommands uses a project containing
+// retired settings and a legacy data file with a byte-sensitive payload.
+func TestRetiredTrackerDataSurvivesProjectCommands(t *testing.T) {
+	isolateHome(t)
+	dir, plugin := t.TempDir(), t.TempDir()
+	t.Chdir(dir)
+	gitIn(t, dir, "init", "-b", "main")
+	f := NewCommandFactory(dir)
+	out, err := executeCommand(f.NewRootCommand(), "init")
+	require.NoError(t, err, out)
+
+	legacy := filepath.Join(dir, ".ddx", "beads.jsonl")
+	require.NoFileExists(t, legacy)
+	const rows = "{\"id\":\"old-record\",\"unknown\":true}\n\n"
+	writeString(t, legacy, rows)
+	settings := filepath.Join(dir, ".ddx", "config.yaml")
+	oldSettings := readString(t, settings) + "bead: {backend: old}\nbead-quality: {mode: old}\ngit: {auto_commit: always}\nintake: {ac_quality: {min_score: 0.7}}\n"
+	writeString(t, settings, oldSettings)
+	writeString(t, filepath.Join(dir, "docs", "feature.md"), "---\nddx:\n  id: FEAT-001\n---\n# Feature\n")
+	makeLocalPlugin(t, plugin, "sample")
+
+	for _, args := range [][]string{
+		{"doctor"},
+		{"doc", "validate"},
+		{"plugin", "install", "sample", "--local", plugin},
+	} {
+		out, err = executeCommand(f.NewRootCommand(), args...)
+		require.NoError(t, err, "%v: %s", args, out)
+		assert.Equal(t, rows, readString(t, legacy), "%v changed legacy data", args)
+		assert.Equal(t, oldSettings, readString(t, settings), "%v changed old settings", args)
+	}
+}

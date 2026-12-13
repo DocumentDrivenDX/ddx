@@ -28,19 +28,16 @@ func TestRetiredCommandsPrintOneLineAndFail(t *testing.T) {
 		{[]string{"exec", "run", "x"}, "exec", "Run your agent directly"},
 		{[]string{"metric", "validate"}, "metric", "Use your agent's reporting"},
 		{[]string{"metrics", "summary"}, "metrics", "Use your agent's reporting"},
-		{[]string{"ac", "run"}, "ac", "ddx bead ac-check"},
+		{[]string{"ac", "run"}, "ac", "Run the acceptance checks directly"},
 		{[]string{"log"}, "log", "ddx doc history"},
 		{[]string{"status"}, "status", "ddx doc changed"},
 		{[]string{"sync"}, "sync", "Git workflow"},
 		{[]string{"checkpoint"}, "checkpoint", "using Git"},
 		{[]string{"project", "worktree"}, "project", "desired project directory"},
+		{[]string{"bead", "review"}, "bead", "Existing project records"},
+		{[]string{"beads", "list"}, "bead", "Existing project records"},
 		{[]string{"cleanup", "--dry-run"}, "cleanup", "manual cleanup"},
 		{[]string{"artifact", "regenerate", "ART-001"}, "artifact regenerate", "ddx artifact check-in"},
-		{[]string{"bead", "replay"}, "bead replay", "ddx bead show"},
-		{[]string{"bead", "replay-bench"}, "bead replay-bench", "benchmarking tools"},
-		{[]string{"bead", "review"}, "bead review", "Run your reviewer directly"},
-		{[]string{"bead", "routing"}, "bead routing", "Configure routing in your agent"},
-		{[]string{"bead", "metrics"}, "bead metrics", "Use your agent's reporting"},
 	} {
 		out, code := runInDir(t, binary, dir, tc.args...)
 		require.NotZero(t, code, "%v: %s", tc.args, out)
@@ -51,11 +48,15 @@ func TestRetiredCommandsPrintOneLineAndFail(t *testing.T) {
 			assert.Contains(t, out, "Use ddx doc browse")
 		}
 		assert.Equal(t, 1, strings.Count(out, "\n"), "%v: %s", tc.args, out)
-		help, helpCode := runInDir(t, binary, dir, append([]string{"help"}, strings.Fields(tc.name)...)...)
+		helpPath := strings.Fields(tc.name)
+		if tc.args[0] == "beads" {
+			helpPath = []string{"beads"}
+		}
+		help, helpCode := runInDir(t, binary, dir, append([]string{"help"}, helpPath...)...)
 		assert.Equal(t, code, helpCode, "%s help exit code", tc.args[0])
 		assert.Equal(t, out, help, "%s help text", tc.args[0])
 	}
-	for _, args := range [][]string{{"doctor", "--fix"}, {"bead", "doctor", "--dangling"}} {
+	for _, args := range [][]string{{"doctor", "--fix"}} {
 		out, code := runInDir(t, binary, dir, args...)
 		require.NotZero(t, code, "%v: %s", args, out)
 		assert.Contains(t, out, "ddx "+strings.Join(args, " ")+" was removed")
@@ -72,9 +73,6 @@ func runInDir(t *testing.T, binary, dir string, args ...string) (string, int) {
 	// Build a clean environment: keep PATH/HOME/USER/TMPDIR but strip DDx overrides
 	// so the binary resolves config and storage from dir, not from the parent shell.
 	ddxOverrides := map[string]bool{
-		"DDX_BEAD_DIR":          true,
-		"DDX_BEAD_PREFIX":       true,
-		"DDX_BEAD_BACKEND":      true,
 		"DDX_LIBRARY_BASE_PATH": true,
 	}
 	for _, kv := range os.Environ() {
@@ -206,20 +204,18 @@ You are a code reviewer.`
 		assert.Equal(t, 0, code, "ddx persona bind should exit 0; output: %s", out)
 	})
 
-	// TC-006: Bead create
-	t.Run("TC-006-BeadCreate", func(t *testing.T) {
-		out, code := runInDir(t, binary, workDir, "bead", "create", "Smoke test", "--type", "task")
-		t.Logf("bead create output: %s", out)
-		assert.Equal(t, 0, code, "ddx bead create should exit 0")
-		// Output should be a bead ID (non-empty trimmed string)
-		assert.NotEmpty(t, strings.TrimSpace(out), "bead create should output a bead ID")
+	t.Run("TC-006-ValidateDocuments", func(t *testing.T) {
+		out, code := runInDir(t, binary, workDir, "doc", "validate")
+		assert.Zero(t, code, "%s", out)
 	})
 
-	// TC-007: Bead list
-	t.Run("TC-007-BeadList", func(t *testing.T) {
-		out, code := runInDir(t, binary, workDir, "bead", "list")
-		t.Logf("bead list output: %s", out)
-		assert.Equal(t, 0, code, "ddx bead list should exit 0")
-		assert.Contains(t, out, "Smoke test", "bead list should contain the created bead title")
+	t.Run("TC-007-DocumentGraph", func(t *testing.T) {
+		docs := filepath.Join(workDir, "docs")
+		require.NoError(t, os.MkdirAll(docs, 0o755))
+		spec := "---\nddx:\n  id: FEAT-001\n---\n# Example feature\n"
+		require.NoError(t, os.WriteFile(filepath.Join(docs, "feature.md"), []byte(spec), 0o644))
+		out, code := runInDir(t, binary, workDir, "doc", "graph")
+		assert.Zero(t, code, "%s", out)
+		assert.Contains(t, out, "FEAT-001")
 	})
 }

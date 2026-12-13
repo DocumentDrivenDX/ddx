@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DocumentDrivenDX/ddx/internal/bead"
 	"github.com/DocumentDrivenDX/ddx/internal/config"
 	gitpkg "github.com/DocumentDrivenDX/ddx/internal/git"
 	"github.com/DocumentDrivenDX/ddx/internal/metaprompt"
@@ -35,11 +34,6 @@ type CommandFactory struct {
 
 	// Working directory (injected once at startup)
 	WorkingDir string
-
-	// beadMigratorOverride, when non-nil, replaces the bead migrator factory
-	// so tests can capture migration options without hitting the real importer.
-	// The argument is the store root directory (same value as MigratorOptions.Dir).
-	beadMigratorOverride func(dir string) (bead.Migrator, error)
 
 	// Custom viper instance for isolation
 	viperInstance *viper.Viper
@@ -130,7 +124,7 @@ More information:
 		if _, path, ok := strings.Cut(cmd.CommandPath(), " "); ok {
 			group, _, _ := strings.Cut(path, " ")
 			switch group {
-			case "doc", "artifact", "bead":
+			case "doc", "artifact":
 				return nil
 			}
 		}
@@ -559,7 +553,6 @@ PowerShell:
 	rootCmd.AddCommand(f.newUpgradeCommand())
 	rootCmd.AddCommand(f.newConfigCommand())
 	rootCmd.AddCommand(f.newPersonaCommand())
-	rootCmd.AddCommand(f.newBeadCommand())
 	rootCmd.AddCommand(f.newArtifactCommand())
 	rootCmd.AddCommand(f.newDocCommand())
 	rootCmd.AddCommand(f.newSkillsCommand())

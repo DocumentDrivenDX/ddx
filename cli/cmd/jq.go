@@ -22,7 +22,7 @@ Reads from stdin when no file arguments are given.
 
 Examples:
   echo '{"a":1}' | ddx jq '.a'
-  ddx jq '.[] | select(.status=="open")' beads.jsonl
+  ddx jq '.[] | select(.status=="open")' records.jsonl
   ddx jq -r '.name' package.json
   ddx jq -n '[range(5)]'
   ddx jq --arg name foo '.name == $name' data.json

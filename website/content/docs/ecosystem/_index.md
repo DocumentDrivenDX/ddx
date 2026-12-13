@@ -119,7 +119,7 @@ ddx plugin install helix
 
 {{< asciinema src="03-plugin-install" >}}
 
-Watch the full DDx + HELIX journey — from init to a working application:
+Watch DDx validate a document graph, find a stale feature, and record its review.
 
 {{< asciinema src="06-full-journey" cols="100" rows="30" >}}
 

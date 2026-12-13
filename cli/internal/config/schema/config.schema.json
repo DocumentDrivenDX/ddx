@@ -60,36 +60,6 @@
       },
       "additionalProperties": false
     },
-    "bead": {
-      "type": "object",
-      "description": "Bead tracker configuration",
-      "properties": {
-        "id_prefix": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Override the bead ID prefix used by the tracker",
-          "examples": [
-            "nif",
-            "bx"
-          ]
-        },
-        "backend": {
-          "type": "string",
-          "enum": [
-            "jsonl",
-            "bd",
-            "br",
-            "axon"
-          ],
-          "description": "Select the bead storage backend",
-          "examples": [
-            "jsonl",
-            "axon"
-          ]
-        }
-      },
-      "additionalProperties": false
-    },
     "known_repos": {
       "type": "object",
       "description": "Named repository aliases DDx can resolve for cross-repo references",
@@ -131,30 +101,6 @@
           }
         ]
       }
-    },
-    "bead-quality": {
-      "type": "object",
-      "description": "Bead quality gates that run before dispatch",
-      "properties": {
-        "mode": {
-          "type": "string",
-          "enum": ["warn-only", "block", "factory"],
-          "description": "Whether bead-quality findings warn and proceed or may block dispatch"
-        },
-        "lint": {
-          "type": "object",
-          "description": "Pre-dispatch bead quality lint settings",
-          "properties": {
-            "block_threshold_score": {
-              "type": "integer",
-              "minimum": 0,
-              "description": "If positive, block dispatch when lint score falls below this threshold. Zero or unset keeps warn-only behavior."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      "additionalProperties": false
     },
     "prose": {
       "type": "object",
@@ -268,64 +214,6 @@
             "7d",
             "1w"
           ]
-        }
-      },
-      "additionalProperties": false
-    },
-    "git": {
-      "type": "object",
-      "description": "Git integration configuration",
-      "properties": {
-        "auto_commit": {
-          "type": "string",
-          "enum": [
-            "always",
-            "prompt",
-            "never"
-          ],
-          "default": "never",
-          "description": "Auto-commit mode for document writes (always | prompt | never)"
-        },
-        "commit_prefix": {
-          "type": "string",
-          "default": "docs",
-          "description": "Prefix for auto-commit messages",
-          "examples": [
-            "docs",
-            "chore"
-          ]
-        },
-        "checkpoint_prefix": {
-          "type": "string",
-          "description": "Prefix for checkpoint commit messages",
-          "examples": [
-            "checkpoint",
-            "wip"
-          ]
-        },
-        "post_land_command": {
-          "type": "array",
-          "description": "Command argv to run after a local automatic land advances the target ref and before push",
-          "items": {
-            "type": "string"
-          },
-          "examples": [
-            [
-              "make",
-              "test"
-            ],
-            [
-              "sh",
-              "-c",
-              "go test ./..."
-            ]
-          ]
-        },
-        "large_deletion_line_threshold": {
-          "type": "integer",
-          "minimum": 1,
-          "default": 200,
-          "description": "Per-file deleted-line threshold for preserving unacknowledged large-deletion land results"
         }
       },
       "additionalProperties": false

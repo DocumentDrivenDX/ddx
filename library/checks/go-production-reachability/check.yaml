@@ -14,13 +14,6 @@
 #     check can `go run golang.org/x/tools/cmd/deadcode@v0.42.0` on demand.
 #   - PROJECT_ROOT is a git working tree.
 #
-# ESCAPE HATCH
-#   Annotate a deliberately-unwired declaration with
-#       // wiring:pending <bead-id>
-#   on the doc-comment line preceding the func. The check looks up the bead
-#   in .ddx/beads.jsonl and accepts the annotation only if the bead exists
-#   and is open / in_progress / ready. Closed or missing beads → violation.
-
 name: production-reachability
 when: pre_merge
 applies_to:

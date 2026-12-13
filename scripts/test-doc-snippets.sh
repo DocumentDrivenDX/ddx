@@ -48,15 +48,6 @@ else
 fi
 
 echo ""
-echo "=== Beads ==="
-BEAD_ID=$(ddx bead create "Test bead" --type task --labels "helix,phase:build" --acceptance "test" 2>/dev/null | head -1)
-check "ddx bead create"     test -n "$BEAD_ID"
-check "ddx bead list"       ddx bead list
-check "ddx bead show"       ddx bead show "$BEAD_ID"
-check "ddx bead ready"      ddx bead ready
-check "ddx bead close"      ddx bead close "$BEAD_ID"
-
-echo ""
 echo "=== Agent ==="
 check "ddx agent list"         ddx agent list
 check "ddx agent usage"        ddx agent usage

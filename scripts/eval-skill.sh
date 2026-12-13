@@ -113,22 +113,22 @@ row_count=0
 while IFS= read -r line; do
   [[ -z "$line" ]] && continue
   row_count=$((row_count + 1))
-  for field in phrase mode references queue_commands tracker_mutation_allowed code_edits_allowed expected_next_action; do
+  for field in phrase mode references commands doc_edits_allowed code_edits_allowed expected_next_action; do
     if ! echo "$line" | jq -e "has(\"$field\")" >/dev/null 2>&1; then
       echo "  SCHEMA FAIL row $row_count: missing field '$field'" >&2
       schema_fail=1
     fi
   done
-  # references and queue_commands must be arrays
-  for arr_field in references queue_commands; do
+  # references and commands must be arrays
+  for arr_field in references commands; do
     arr_type="$(echo "$line" | jq -r ".${arr_field} | type" 2>/dev/null)"
     if [[ "$arr_type" != "array" ]]; then
       echo "  SCHEMA FAIL row $row_count: '$arr_field' must be an array (got $arr_type)" >&2
       schema_fail=1
     fi
   done
-  # tracker_mutation_allowed and code_edits_allowed must be booleans
-  for bool_field in tracker_mutation_allowed code_edits_allowed; do
+  # doc_edits_allowed and code_edits_allowed must be booleans
+  for bool_field in doc_edits_allowed code_edits_allowed; do
     bool_type="$(echo "$line" | jq -r ".${bool_field} | type" 2>/dev/null)"
     if [[ "$bool_type" != "boolean" ]]; then
       echo "  SCHEMA FAIL row $row_count: '$bool_field' must be a boolean (got $bool_type)" >&2
@@ -174,7 +174,7 @@ while IFS= read -r line; do
       fi
     done < <(echo "$line" | jq -r '.references[]' 2>/dev/null)
 
-    # If no ref matched, check queue_commands
+    # If no ref matched, check commands
     if [[ "$matched" -eq 0 ]]; then
       while IFS= read -r cmd; do
         [[ -z "$cmd" ]] && continue
@@ -182,7 +182,7 @@ while IFS= read -r line; do
           matched=1
           break
         fi
-      done < <(echo "$line" | jq -r '.queue_commands[]' 2>/dev/null)
+      done < <(echo "$line" | jq -r '.commands[]' 2>/dev/null)
     fi
 
     if [[ "$matched" -eq 1 ]]; then
@@ -190,7 +190,7 @@ while IFS= read -r line; do
     else
       fail_count=$((fail_count+1))
       refs_str="$(echo "$line" | jq -r '[.references[]] | join(", ")' 2>/dev/null)"
-      cmds_str="$(echo "$line" | jq -r '[.queue_commands[]] | join(", ")' 2>/dev/null)"
+      cmds_str="$(echo "$line" | jq -r '[.commands[]] | join(", ")' 2>/dev/null)"
       echo "  ✗ [$h] '$phrase' (mode=$mode, next=$expected_next_action)" >&2
       echo "      expected ref in: ${refs_str:-none}" >&2
       echo "      expected cmd in: ${cmds_str:-none}" >&2

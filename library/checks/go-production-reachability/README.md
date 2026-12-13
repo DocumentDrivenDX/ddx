@@ -33,11 +33,7 @@ Given the protocol-injected env vars `DIFF_BASE`, `DIFF_HEAD`,
    check.
 4. For each new symbol whose declaration line matches a dead-function
    entry → emit a `kind=unreachable` violation.
-5. Looks for `// wiring:pending <bead-id>` on the symbol's doc comment.
-   If present, validates the bead exists in `.ddx/beads.jsonl` and is
-   `open` / `in_progress` / `ready`. Invalid annotations are themselves
-   violations (`kind=invalid_annotation`).
-6. Writes `${EVIDENCE_DIR}/${CHECK_NAME}.json` with the protocol schema:
+5. Writes `${EVIDENCE_DIR}/${CHECK_NAME}.json` with the protocol schema:
 
    ```json
    {
@@ -56,10 +52,17 @@ cp library/checks/go-production-reachability/check.yaml \
 $EDITOR .ddx/checks/production-reachability.yaml   # set --module-dir / --packages
 ```
 
-Verify with:
+Run it directly from this repository with a committed range. It writes the
+result JSON and exits 1 when the result blocks or the check fails.
 
 ```bash
-ddx ac run <bead-id>
+repo=$(git rev-parse --show-toplevel)
+evidence=$(mktemp -d)
+(
+  cd "$repo/library/checks/go-production-reachability"
+  PROJECT_ROOT="$repo" EVIDENCE_DIR="$evidence" DIFF_BASE=HEAD~1 DIFF_HEAD=HEAD     go run . --module-dir=cli --packages=./...
+)
+cat "$evidence/production-reachability.json"
 ```
 
 ## Flags
@@ -69,22 +72,7 @@ ddx ac run <bead-id>
 | `--module-dir` | `.`                     | directory containing `go.mod` (relative to `PROJECT_ROOT`) |
 | `--packages`   | `./...`                 | comma-separated package patterns passed to deadcode  |
 | `--deadcode`   | (auto)                  | path to deadcode binary; auto-detects PATH or `go run` |
-| `--beads-file` | `.ddx/beads.jsonl`      | beads ledger used to validate `wiring:pending`       |
 | `--name`       | `$CHECK_NAME`           | basename for the result file                         |
-
-## Escape hatch
-
-```go
-// wiring:pending ddx-1234abcd
-//
-// Will be called from cmd/migrate.go once the migration plan lands.
-func MigrateOrders(ctx context.Context) error { /* ... */ }
-```
-
-The annotation is rejected (and itself becomes a violation) when:
-
-- the named bead does not exist in `.ddx/beads.jsonl`, or
-- the bead's status is closed (only `open`, `in_progress`, `ready` accepted).
 
 ## Limitations
 

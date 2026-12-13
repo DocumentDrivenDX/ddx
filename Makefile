@@ -6,7 +6,7 @@ VERSION ?= $(shell git describe --tags --always --dirty)
 CLI_DIR = cli
 CLI_BINARY = $(CLI_DIR)/build/ddx
 
-.PHONY: all build clean test lint install help cli-build cli-clean cli-test cli-lint cli-bead-schema cli-skill-schema bead-schema skill-schema docs-routing-lint
+.PHONY: all build clean test lint install help cli-build cli-clean cli-test cli-lint cli-skill-schema skill-schema docs-routing-lint
 
 # Default target - build CLI
 all: build
@@ -22,9 +22,6 @@ clean: cli-clean
 
 # Run tests
 test: cli-test
-
-# Validate the shared bead schema
-bead-schema: cli-bead-schema
 
 # Validate bundled skill metadata
 skill-schema: cli-skill-schema
@@ -59,10 +56,6 @@ cli-clean:
 cli-test:
 	@echo "Running CLI tests..."
 	cd $(CLI_DIR) && $(MAKE) test
-
-cli-bead-schema:
-	@echo "Validating bead schema..."
-	cd $(CLI_DIR) && $(MAKE) bead-schema
 
 cli-skill-schema:
 	@echo "Validating skill metadata..."
@@ -153,7 +146,6 @@ help:
 	@echo "  cli-clean    - Clean CLI build artifacts"
 	@echo "  cli-test     - Run CLI tests"
 	@echo "  cli-lint     - Run CLI linter"
-	@echo "  cli-bead-schema - Validate the shared bead schema"
 	@echo "  cli-skill-schema - Validate bundled skill metadata"
 	@echo "  cli-deps     - Install CLI dependencies"
 	@echo ""
@@ -173,7 +165,6 @@ help:
 	@echo ""
 	@echo "Examples:"
 	@echo "  make build                           # Build CLI"
-	@echo "  make bead-schema                    # Validate bead schema"
 	@echo "  make skill-schema                   # Validate SKILL.md metadata"
 	@echo "  make dev ARGS='mcp list'             # Run with arguments"
 	@echo "  make mcp-install SERVER=filesystem   # Install to local project"

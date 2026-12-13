@@ -18,7 +18,7 @@ PLATFORMS = \
 	linux/arm64 \
 	windows/amd64
 
-.PHONY: all build build-cli install-cli clean test test-full coverage-ratchet lint deps help obsidian-migrate obsidian-validate obsidian-test obsidian-dry-run obsidian-nav obsidian-revert bead-schema skill-schema gendocs frontend-build frontend-rebuild frontend-verify copy-skills go-discovery-verify eval-skill
+.PHONY: all build build-cli install-cli clean test test-full coverage-ratchet lint deps help obsidian-migrate obsidian-validate obsidian-test obsidian-dry-run obsidian-nav obsidian-revert skill-schema gendocs frontend-build frontend-rebuild frontend-verify copy-skills go-discovery-verify eval-skill
 
 # Default target
 all: clean deps test build
@@ -144,11 +144,6 @@ coverage-ratchet: copy-skills
 	@$(TEST_ENV) go test -coverprofile=$(COVERAGE_PROFILE) -timeout 30m ./...
 	@go run ./tools/coverage-ratchet -profile $(COVERAGE_PROFILE) -baseline $(COVERAGE_BASELINE)
 
-# Validate the shared bead record schema
-bead-schema:
-	@echo "Validating bead record schema..."
-	$(TEST_ENV) go test ./internal/bead -run 'TestBeadRecordSchema' -count=1
-
 # Validate bundled skill metadata
 skill-schema:
 	@echo "Validating bundled skill metadata..."
@@ -260,7 +255,6 @@ help:
 	@echo "  test-full   - Run full test suite with race detector + coverage (mirrors CI)"
 	@echo "  coverage-ratchet - Run go test with coverage and enforce baseline in coverage-baseline.yml"
 	@echo "  lint        - Run linter"
-	@echo "  bead-schema - Validate the shared bead record schema"
 	@echo "  skill-schema - Validate bundled SKILL.md metadata"
 	@echo "  install     - Install locally for development"
 	@echo "  install-cli - Install CLI only without the embedded frontend"
