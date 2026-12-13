@@ -11,10 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestGitAttributes_TrackerJSONLUnionMergePreservesBeads verifies that the repo-root
-// .gitattributes configures the append-only tracker files for the built-in
-// union merge driver and that a real git merge preserves concurrent appends to
-// .ddx/beads.jsonl without conflict.
+// TestGitAttributes_TrackerJSONLUnionMergePreservesBeads verifies that a
+// fixture .gitattributes with the union merge driver preserves concurrent
+// appends to an invented tracker JSONL file.
 func TestGitAttributes_TrackerJSONLUnionMergePreservesBeads(t *testing.T) {
 	repoDir := t.TempDir()
 

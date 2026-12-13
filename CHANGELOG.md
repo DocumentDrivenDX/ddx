@@ -4,6 +4,8 @@ All notable changes to DDx are documented in this file.
 
 ## [Unreleased]
 
+## [0.7.0-alpha1] - 2026-12-12
+
 ### DDx documents, links, and personas
 
 The last published release with the old commands is `v0.6.2-alpha164`.

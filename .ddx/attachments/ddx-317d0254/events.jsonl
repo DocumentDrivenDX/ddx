@@ -1,1 +1,0 @@
-{"actor":"ddx bead doctor","body":"dependencies→removed dangling ddx-9d466892 (1 edge(s))\ndependencies→removed dangling ddx-b74e66f3 (1 edge(s))","created_at":"2026-06-08T04:25:18.441754595Z","kind":"repair","source":"ddx bead doctor --fix","summary":"doctor repair applied: 2 change(s)"}

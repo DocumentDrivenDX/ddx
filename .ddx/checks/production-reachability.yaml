@@ -1,11 +1,9 @@
 # production-reachability — installed for the ddx project itself.
 #
-# This project opts in to the Go reachability check: every bead-merge that
-# touches *.go files runs the check across the cli/ Go module, ensuring new
-# functions/methods are wired into the production call graph reachable from
-# main(). Backfill of existing unwired symbols is tracked under REACH-BACKFILL
-# (ddx-83440482). Until that lands, this check gates only violations in files
-# changed by the candidate diff.
+# This project opts in to the Go reachability check. A candidate diff that
+# touches *.go files runs deadcode across the cli/ Go module and reports
+# unreachable symbols on the changed lines. A new unreachable function or
+# method in that diff fails the check.
 #
 # Keep this check self-contained. The built-in ddx plugin is a minimal
 # cache-backed bootstrap package, so project checks must not depend on
