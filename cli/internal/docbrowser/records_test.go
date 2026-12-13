@@ -62,13 +62,13 @@ func TestPublishFingerprintPerField(t *testing.T) {
 	}{
 		{"project name", func(p []graphstore.Project, _ []string, _ *localRecords) { p[0].Name = "r" }},
 		{"node key", func(p []graphstore.Project, _ []string, _ *localRecords) {
-			p[0].Nodes[0].Ref.Key = [2]string{"p", "docs"}
+			p[0].Nodes[0].Key = [2]string{"p", "docs"}
 		}},
 		{"node fields", func(p []graphstore.Project, _ []string, _ *localRecords) {
 			p[0].Nodes[0].Fields = json.RawMessage(`{"path":"doc.md","title":"Renamed"}`)
 		}},
 		{"link key", func(p []graphstore.Project, _ []string, _ *localRecords) {
-			p[0].Links[0].Ref.Key = [2]string{"p", "a/c"}
+			p[0].Links[0].Key = [2]string{"p", "a/c"}
 		}},
 		{"retain list", func(_ []graphstore.Project, r []string, _ *localRecords) { r[0] = "z" }},
 		{"revision", func(_ []graphstore.Project, _ []string, l *localRecords) { l.Projects[0].Revision = "rev2" }},
