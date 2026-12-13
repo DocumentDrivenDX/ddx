@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { applySync } from './apply';
 import { readDocument, searchDocuments } from './queries';
 import { openDocumentDatabase, schema } from './schema';
-import { fullCopy } from './testdata';
+import { encode, fullCopy } from './testdata';
 
 it('finds case-insensitive literal substrings and links in both directions across projects', async () => {
 	const db = await openDocumentDatabase();
@@ -17,7 +17,7 @@ it('finds case-insensitive literal substrings and links in both directions acros
 			target: copy.nodes[1],
 			fields: { origin: 'links', kind: 'informed_by' }
 		});
-		await applySync(db, copy);
+		await applySync(db, encode(copy));
 		for (const query of ['LiKe', '%_']) {
 			const actual = await searchDocuments(db, query);
 			const independent = copy.content.filter((item) =>

@@ -12,7 +12,6 @@ import {
 } from './storage';
 
 declare const __DDX_WEFT_COPY__: boolean;
-const copyFormat = __DDX_WEFT_COPY__ ? 2 : format;
 
 async function open(archive?: Blob) {
 	if (__DDX_WEFT_COPY__) {
@@ -40,15 +39,13 @@ async function open(archive?: Blob) {
 		db,
 		prepare: async (token: string) => {
 			const before = await copyStatus(db);
-			const answer = await withRequestTimeout(async (signal) =>
-				(
-					await post('/api/sync', token, { format, position: before?.position ?? '' }, signal)
-				).json()
-			);
-			return async () => {
-				await applySync(db, answer);
-				return 'reset' in answer;
-			};
+			const body = await withRequestTimeout(async (signal) => {
+				const response = await post('/api/sync', token, { format, position: before?.position ?? '' }, signal);
+				if (!response.body || !response.headers.get('Content-Type')?.startsWith('application/x-ndjson'))
+					throw new Error('Invalid copy response');
+				return new Uint8Array(await response.arrayBuffer());
+			});
+			return () => applySync(db, body);
 		},
 		list: () => browseList(db),
 		document: (key: Key) => readDocument(db, key),
@@ -96,7 +93,7 @@ async function restore() {
 	return navigator.locks.request(copyLock, () =>
 		change(async () => {
 			const disk = await readSavedCopy();
-			if (disk && disk.format !== copyFormat) {
+			if (disk && disk.format !== format) {
 				if (backend || saved) {
 					throw new CopyStorageError('The saved copy was updated. Reload this page to open it.');
 				}
@@ -110,7 +107,7 @@ async function restore() {
 			if (disk && (saved?.revision !== disk.revision || !backend)) {
 				try {
 					await load(disk);
-					if (!(await copyStatus(readBackend().db, copyFormat)))
+					if (!(await copyStatus(readBackend().db, format)))
 						throw new Error('Missing copy data');
 				} catch {
 					await deleteSavedCopy();
@@ -118,7 +115,7 @@ async function restore() {
 					return { copy: undefined, problem: 'The saved copy could not be read and was cleared.' };
 				}
 			}
-			return { copy: backend && disk ? await copyStatus(backend.db, copyFormat) : undefined };
+			return { copy: backend && disk ? await copyStatus(backend.db, format) : undefined };
 		})
 	);
 }
@@ -137,7 +134,7 @@ async function sync(token: string, save = true) {
 				storageProblem = err.message;
 				save = false;
 			}
-			if ((disk && disk.format !== copyFormat) || (saved && !disk)) {
+			if ((disk && disk.format !== format) || (saved && !disk)) {
 				throw new CopyStorageError('The saved copy changed. Reload this page and sign in again.');
 			}
 			if (disk && saved?.revision !== disk.revision) {
@@ -149,7 +146,7 @@ async function sync(token: string, save = true) {
 					reset: false,
 					saved: true,
 					storageProblem: undefined,
-					copy: await copyStatus(readBackend().db, copyFormat)
+					copy: await copyStatus(readBackend().db, format)
 				};
 			}
 			if (saved && !save)
@@ -166,11 +163,11 @@ async function sync(token: string, save = true) {
 					console.warn('Document copy maintenance failed', err)
 				);
 			}
-			const copy = await copyStatus(current.db, copyFormat);
+			const copy = await copyStatus(current.db, format);
 			if (copy && save && (reset || !saved)) {
 				try {
 					const archive = await current.db.dumpDataDir('gzip');
-					const next = { format: copyFormat, archive, revision: crypto.randomUUID() };
+					const next = { format, archive, revision: crypto.randomUUID() };
 					await writeSavedCopy(next);
 					saved = next;
 				} catch (err) {

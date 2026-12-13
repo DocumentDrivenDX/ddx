@@ -1,5 +1,3 @@
-//go:build truss
-
 package graphstore
 
 import (
@@ -23,7 +21,7 @@ import (
 //go:embed truss.catalog
 var trussCatalog []byte
 
-const TrussEnabled = true
+const catalogDocument = "ddx-doc-browser"
 
 var (
 	nodeType = truss.NodeType{DocumentID: catalogDocument, ModuleID: "docs", RecordID: "Document"}
@@ -44,6 +42,10 @@ func OpenTruss(ctx context.Context, dir, cache string) (ManagedStore, error) {
 	}
 	db, err := local.Open(ctx, local.Options{Dir: dir, Cache: cache, Catalog: catalog})
 	if err != nil {
+		var refused *local.RefusedError
+		if errors.As(err, &refused) && (refused.Reason == "platform" || refused.Reason == "root") {
+			return nil, fmt.Errorf("%w: ddx doc browse does not run here; the Truss store needs Linux (amd64 or arm64) or an Apple Silicon Mac running as a non-root user, so Intel Macs, Windows and root sessions are unsupported", err)
+		}
 		return nil, err
 	}
 	return &trussStore{local: db, run: rand.Text()}, nil
@@ -51,8 +53,8 @@ func OpenTruss(ctx context.Context, dir, cache string) (ManagedStore, error) {
 
 func (s *trussStore) Close() error { return s.local.Close() }
 
-func (s *trussStore) Replace(ctx context.Context, projects []Project) error {
-	if _, err := buildGeneration(ctx, projects); err != nil {
+func (s *trussStore) Replace(ctx context.Context, projects []Project, retain []string) error {
+	if err := validateProjects(ctx, projects); err != nil {
 		return err
 	}
 	scopes, err := encodeScopes(projects)
@@ -63,8 +65,11 @@ func (s *trussStore) Replace(ctx context.Context, projects []Project) error {
 	defer s.mu.Unlock()
 
 	replace := func(remove []string) error {
+		// The module refuses an empty scope set unless the caller says so;
+		// an emptied library still needs its stored scopes removed.
+		options := truss.ReplaceOptions{Remove: remove, AllowEmpty: len(scopes) == 0}
 		return s.local.Write(ctx, func(tx pgx.Tx) error {
-			_, err := s.local.Graph().Replace(ctx, tx, scopes, truss.ReplaceOptions{Remove: remove})
+			_, err := s.local.Graph().Replace(ctx, tx, scopes, options)
 			return err
 		})
 	}
@@ -75,12 +80,27 @@ func (s *trussStore) Replace(ctx context.Context, projects []Project) error {
 		for _, scope := range scopes {
 			listed[scope.Name] = true
 		}
+		kept := make(map[string]bool, len(retain))
+		for _, name := range retain {
+			kept[name] = true
+		}
+		var remove []string
 		for _, name := range refused.Scopes {
-			if listed[name] {
+			switch {
+			case listed[name]:
 				return fmt.Errorf("Truss requested removal of listed project %q: %w", name, err)
+			case kept[name]:
+				// A configured project whose scan failed keeps its stored
+				// scope; only projects dropped from the configuration go.
+			default:
+				remove = append(remove, name)
 			}
 		}
-		err = replace(refused.Scopes)
+		if len(remove) != 0 {
+			err = replace(remove)
+		} else {
+			err = nil
+		}
 	}
 	if err == nil {
 		s.generation++

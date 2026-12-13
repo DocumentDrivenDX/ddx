@@ -9,10 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestStore(t *testing.T) {
-	runStoreContract(t, func() Store { return &Memory{} })
-}
-
 func runStoreContract(t *testing.T, newStore func() Store) {
 	t.Helper()
 	store := newStore()
@@ -44,27 +40,26 @@ func runStoreContract(t *testing.T, newStore func() Store) {
 		},
 		{Name: "b", Nodes: []Node{{Ref: b, Fields: json.RawMessage(`{"title":"B"}`)}}},
 	}
-	require.NoError(t, store.Replace(t.Context(), projects))
+	require.NoError(t, store.Replace(t.Context(), projects, nil))
 
 	first, err := read(store, "")
 	require.NoError(t, err)
 	require.NotEmpty(t, first.position)
 	require.ElementsMatch(t, []map[string]map[string]any{
-		expectedWire(t, Change{Node: &projects[0].Nodes[0]}),
-		expectedWire(t, Change{Node: &projects[1].Nodes[0]}),
-		expectedWire(t, Change{Link: &projects[0].Links[0]}),
+		expectedWire(t, wireChange{Node: &projects[0].Nodes[0]}),
+		expectedWire(t, wireChange{Node: &projects[1].Nodes[0]}),
+		expectedWire(t, wireChange{Link: &projects[0].Links[0]}),
 	}, first.changes)
 	current, err := read(store, first.position)
 	require.NoError(t, err)
 	require.Equal(t, result{position: first.position}, current)
 
 	for _, bad := range [][]Project{
-		nil,
 		projects[:1], // Link target is omitted.
 		{projects[0], projects[1], projects[1]},
 		{{Name: "a", Nodes: []Node{{Ref: a, Fields: json.RawMessage(`"` + strings.Repeat("x", maxRecordBytes) + `"`)}}}},
 	} {
-		require.Error(t, store.Replace(t.Context(), bad))
+		require.Error(t, store.Replace(t.Context(), bad, nil))
 		unchanged, err := read(store, "")
 		require.NoError(t, err)
 		require.Equal(t, first.position, unchanged.position)
@@ -87,26 +82,35 @@ func runStoreContract(t *testing.T, newStore func() Store) {
 	require.NoError(t, err)
 	require.ElementsMatch(t, first.changes, unmodified.changes)
 
+	// A replacement may retain omitted projects whose scan failed; a retained
+	// project keeps its stored scope while the others update.
+	require.NoError(t, store.Replace(t.Context(), projects[1:], []string{"a"}))
+	kept, err := read(store, "")
+	require.NoError(t, err)
+	require.NotEqual(t, first.position, kept.position)
+	// The retained scope streams its stored records unchanged; only b republishes.
+	require.ElementsMatch(t, first.changes, kept.changes)
+
 	// A successful replace removes omitted projects and invalidates positions.
-	require.NoError(t, store.Replace(t.Context(), projects[1:]))
+	require.NoError(t, store.Replace(t.Context(), projects[1:], nil))
 	old, err := read(store, first.position)
 	require.ErrorIs(t, err, ErrStartOver)
 	require.Empty(t, old)
 	next, err := read(store, "")
 	require.NoError(t, err)
 	require.NotEqual(t, first.position, next.position)
-	require.Equal(t, []map[string]map[string]any{expectedWire(t, Change{Node: &projects[1].Nodes[0]})}, next.changes)
+	require.Equal(t, []map[string]map[string]any{expectedWire(t, wireChange{Node: &projects[1].Nodes[0]})}, next.changes)
 
 	restarted := newStore()
-	require.NoError(t, restarted.Replace(t.Context(), projects[1:]))
+	require.NoError(t, restarted.Replace(t.Context(), projects[1:], nil))
 	priorRun, err := read(restarted, next.position)
 	require.ErrorIs(t, err, ErrStartOver)
 	require.Empty(t, priorRun)
 }
 
-func expectedWire(t *testing.T, change Change) map[string]map[string]any {
+func expectedWire(t *testing.T, change wireChange) map[string]map[string]any {
 	t.Helper()
-	raw, err := encodeCopyChange(change)
+	raw, err := encodeWireCopyChange(change)
 	require.NoError(t, err)
 	return withoutVersion(t, raw)
 }

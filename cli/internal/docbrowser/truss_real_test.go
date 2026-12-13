@@ -1,13 +1,9 @@
-//go:build truss
-
 package docbrowser
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,11 +15,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestTrussReal exercises the browser against two real document corpora. It
+// stays opt-in because the checkouts belong to other repositories.
 func TestTrussReal(t *testing.T) {
 	helix, stemma := os.Getenv("DDX_TRUSS_TEST_HELIX"), os.Getenv("DDX_TRUSS_TEST_STEMMA")
 	if helix == "" || stemma == "" {
 		t.Skip("set DDX_TRUSS_TEST_HELIX and DDX_TRUSS_TEST_STEMMA to the read-only checkouts")
 	}
+	skipUnlessTrussHost(t)
 	configs := []scan.Config{{Name: "helix", Path: helix}, {Name: "stemma", Path: stemma}}
 	set, err := scan.Load(t.Context(), configs)
 	require.NoError(t, err)
@@ -43,19 +42,19 @@ func TestTrussReal(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { require.NoError(t, store.Close()) }()
 			client := newSyncClient(t)
-			s := NewSyncWithTruss(client.server, store, nil, configs, nil)
+			s := NewSync(client.server, store, configs, nil)
 			s.load = func(context.Context, []scan.Config) (*scan.Set, error) { return set, nil }
 			start = time.Now()
 			require.NoError(t, s.Refresh(t.Context()))
 			replace := time.Since(start)
 
 			start = time.Now()
-			reply, lines := readTrussCopy(t, client, prior)
+			reply, items := readTrussCopy(t, client, prior)
 			sync := time.Since(start)
 			require.Equal(t, trussSource, reply.Source)
 			require.NotEqual(t, prior, reply.Position)
 			prior = reply.Position
-			requireTrussWire(t, expected, lines)
+			requireTrussWire(t, expected, items)
 			nodes, links := 0, 0
 			for _, project := range expected {
 				nodes += len(project.Nodes)
@@ -93,6 +92,17 @@ func TestTrussReal(t *testing.T) {
 				require.Len(t, reply.Projects, 2)
 				requireTrussWire(t, oneGraph, items)
 
+				// An entirely empty scan empties the library while local
+				// records keep their catalog metadata.
+				s.load = func(context.Context, []scan.Config) (*scan.Set, error) {
+					return &scan.Set{Projects: []scan.Project{{Name: "helix"}}}, nil
+				}
+				require.NoError(t, s.Refresh(t.Context()))
+				reply, items = readTrussCopy(t, client, reply.Position)
+				require.Equal(t, trussSource, reply.Source)
+				require.Len(t, reply.Projects, 1)
+				require.Empty(t, items)
+
 				// A project removed from the configuration has no metadata.
 				s.projects = configs[:1]
 				s.load = func(context.Context, []scan.Config) (*scan.Set, error) { return one, nil }
@@ -102,34 +112,24 @@ func TestTrussReal(t *testing.T) {
 				require.Len(t, reply.Projects, 1)
 				require.Equal(t, "helix", reply.Projects[0].Name)
 				requireTrussWire(t, oneGraph, items)
-
 			}
 		})
 	}
 }
 
-func readTrussCopy(t *testing.T, client syncClient, prior string) (fullAnswer, [][]byte) {
+func readTrussCopy(t *testing.T, client syncTestClient, prior string) (copyReply, []json.RawMessage) {
 	t.Helper()
 	wire := client.post("/api/sync", jsonBytes(t, syncRequest{Format: copySyncFormat, Position: prior}), true)
-	require.Equal(t, http.StatusOK, wire.Code)
-	require.Equal(t, "application/x-ndjson", wire.Header().Get("Content-Type"))
-	lines := bytes.Split(bytes.TrimSpace(wire.Body.Bytes()), []byte("\n"))
-	require.GreaterOrEqual(t, len(lines), 2)
-	var reply fullAnswer
-	require.NoError(t, json.Unmarshal(lines[0], &reply))
-	var finish struct {
-		positionAnswer
-		Items int
-	}
-	require.NoError(t, json.Unmarshal(lines[len(lines)-1], &finish))
-	items := lines[1 : len(lines)-1]
-	require.Equal(t, len(items), finish.Items)
-	require.NotEmpty(t, finish.Position)
-	reply.Position = finish.Position
-	return reply, items
+	require.Equal(t, 200, wire.Code, wire.Body.String())
+	reply := parseCopy(t, wire)
+	require.NotEmpty(t, reply.Position)
+	return reply, reply.Items
 }
 
-func requireTrussWire(t *testing.T, graph []graphstore.Project, raw [][]byte) {
+// requireTrussWire compares store output against the canonical wire format
+// built literally in wire_test.go, independent of any encoding path in the
+// store implementation.
+func requireTrussWire(t *testing.T, graph []graphstore.Project, raw []json.RawMessage) {
 	t.Helper()
 	type item map[string]map[string]any
 	normalize := func(raw []byte) item {
@@ -137,18 +137,23 @@ func requireTrussWire(t *testing.T, graph []graphstore.Project, raw [][]byte) {
 		require.NoError(t, json.Unmarshal(raw, &value))
 		for _, record := range value {
 			require.NotEmpty(t, record["version"])
-			delete(record, "version")
+			delete(record, "version") // Versions are opaque backend details.
 		}
 		return value
 	}
-	store := &graphstore.Memory{}
-	require.NoError(t, store.Replace(t.Context(), graph))
 	want := []item{}
-	_, err := store.CopyChanges(t.Context(), "", func(raw json.RawMessage) error {
-		want = append(want, normalize(raw))
-		return nil
-	})
-	require.NoError(t, err)
+	for _, project := range graph {
+		for i := range project.Nodes {
+			encoded, err := encodeWireCopyChange(wireChange{Node: &project.Nodes[i]})
+			require.NoError(t, err)
+			want = append(want, normalize(encoded))
+		}
+		for i := range project.Links {
+			encoded, err := encodeWireCopyChange(wireChange{Link: &project.Links[i]})
+			require.NoError(t, err)
+			want = append(want, normalize(encoded))
+		}
+	}
 	got := []item{}
 	for _, line := range raw {
 		got = append(got, normalize(line))
@@ -157,8 +162,10 @@ func requireTrussWire(t *testing.T, graph []graphstore.Project, raw [][]byte) {
 }
 
 func TestTrussIncompatibleStateDoesNotTouchWorkspace(t *testing.T) {
-	// Bind fails when the private state root is a regular file. The
-	// successful fallback leaves that file exactly where the owner put it.
+	skipUnlessTrussHost(t)
+	// Bind fails when the private state root is a regular file. The command
+	// reports the failure instead of silently switching stores; the file the
+	// owner placed stays exactly where it is.
 	root := t.TempDir()
 	path := filepath.Join(root, "incompatible")
 	sentinel := []byte("existing state")

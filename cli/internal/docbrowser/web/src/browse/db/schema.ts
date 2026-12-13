@@ -1,6 +1,7 @@
 import { PGlite } from '@electric-sql/pglite';
 
-export const format = 1;
+// The server publishes one sync format; the Truss copy is the only store.
+export const format = 2;
 
 export function openDocumentDatabase(archive?: Blob): Promise<PGlite> {
 	return PGlite.create('memory://', {

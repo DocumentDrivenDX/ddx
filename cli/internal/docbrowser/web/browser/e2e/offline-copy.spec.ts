@@ -105,9 +105,7 @@ for (const [variant, selectedBinary] of variants) {
 			expect(await counts(page)).toEqual({ databases: [], caches: 0, workers: 0 });
 			await load.click();
 			await expect(page.getByRole('status')).toContainText('Synced');
-			await expect(page.getByRole('status')).toHaveText(
-				variant === 'Truss' ? /· truss / : /· ddx$/
-			);
+			await expect(page.getByRole('status')).toHaveText(/· truss /);
 			expect(await counts(page)).toEqual({ databases: ['ddx-docs'], caches: 1, workers: 1 });
 			const cached = await page.evaluate(async () => {
 				const [key] = await caches.keys();

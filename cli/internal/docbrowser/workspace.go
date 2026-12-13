@@ -63,19 +63,42 @@ func PrepareWorkspace(name string, port int, explicitPort bool) (WorkspacePlan, 
 	return WorkspacePlan{Dir: filepath.Join(dir, "truss"), Port: port, name: name, root: root}, nil
 }
 
-// Reserve records the loopback origin once it is actually in use.
-func (w WorkspacePlan) Reserve() error {
+// Reserve records the loopback origin once it is actually in use. It returns
+// a release function that removes exactly the records this call created; a
+// run that fails before the store opens calls it, so a failed start leaves no
+// port reservation behind. Releasing repeats safely and never removes a
+// record an earlier run left.
+func (w WorkspacePlan) Reserve() (func() error, error) {
 	claim := filepath.Join(w.root, ".ports", strconv.Itoa(w.Port))
 	created, err := reserve(claim, w.name)
 	if err != nil {
-		return workspaceStateError(fmt.Errorf("reserve port %d for workspace %q: %w", w.Port, w.name, err))
+		return nil, workspaceStateError(fmt.Errorf("reserve port %d for workspace %q: %w", w.Port, w.name, err))
 	}
 	record := filepath.Join(w.root, w.name, "port")
-	if _, err := reserve(record, strconv.Itoa(w.Port)); err != nil {
+	recorded, err := reserve(record, strconv.Itoa(w.Port))
+	if err != nil {
 		if created {
 			err = errors.Join(err, os.Remove(claim))
 		}
-		return workspaceStateError(err)
+		return nil, workspaceStateError(err)
+	}
+	return func() error {
+		var removals []error
+		if recorded {
+			removals = append(removals, removeReservation(record))
+		}
+		if created {
+			removals = append(removals, removeReservation(claim))
+		}
+		return errors.Join(removals...)
+	}, nil
+}
+
+// removeReservation drops one record this run created. A missing record is
+// not an error because releasing may repeat.
+func removeReservation(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	return nil
 }

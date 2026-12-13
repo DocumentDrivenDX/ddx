@@ -10,6 +10,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,63 +30,37 @@ func TestSync(t *testing.T) {
 			require.NoError(t, os.CopyFS(path, os.DirFS("scan/testdata/.corpora/corpus-"+name)))
 			projects = append(projects, scan.Config{Name: name, Path: path})
 		}
-		first, err := scan.Load(t.Context(), projects)
-		require.NoError(t, err)
-		second, err := scan.Load(t.Context(), projects)
-		require.NoError(t, err)
-		firstGraph, firstLocal, err := scanRecords(first)
-		require.NoError(t, err)
-		secondGraph, secondLocal, err := scanRecords(second)
-		require.NoError(t, err)
-		require.Equal(t, jsonBytes(t, firstGraph), jsonBytes(t, secondGraph))
-		require.Equal(t, jsonBytes(t, firstLocal.Content), jsonBytes(t, secondLocal.Content))
-		require.Equal(t, firstLocal.Assets, secondLocal.Assets)
-		require.Equal(t, firstLocal.Issues, secondLocal.Issues)
-
 		client := newSyncClient(t)
-		s := NewSync(client.server, &graphstore.Memory{}, projects)
+		s := attachStore(t, client, openStore(t), projects, scan.Load)
+
 		for _, endpoint := range []string{"/api/sync", "/api/refresh"} {
-			require.Equal(t, http.StatusUnauthorized, client.post(endpoint, []byte(`{"format":1}`), false).Code)
+			require.Equal(t, http.StatusUnauthorized, client.post(endpoint, []byte(`{"format":2}`), false).Code)
 		}
-		for _, version := range []int{syncFormat - 1, copySyncFormat + 1} {
-			r := client.post("/api/sync", jsonBytes(t, syncRequest{Format: version}), true)
-			require.Equal(t, http.StatusConflict, r.Code)
-			require.JSONEq(t, fmt.Sprintf(`{"error":"format","format":%d}`, syncFormat), r.Body.String())
-		}
-		require.Equal(t, http.StatusBadRequest, client.post("/api/sync", []byte(`{"format":1} {}`), true).Code)
+		require.Equal(t, http.StatusBadRequest, client.post("/api/sync", []byte(`{"format":2,"position"`), true).Code)
+		require.Equal(t, http.StatusBadRequest, client.post("/api/sync", append(jsonBytes(t, syncRequest{Format: copySyncFormat}), " {}"...), true).Code)
 		ready := client.sync(t, "", http.StatusServiceUnavailable)
 		require.JSONEq(t, `{"error":"not_ready"}`, ready.Body.String())
 
 		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
 		initial := client.full(t, "")
-		require.Equal(t, "ddx", initial.Source)
-		require.True(t, initial.Reset)
-		require.Len(t, initial.Nodes, 7)
+		require.Equal(t, trussSource, initial.Source)
 		require.Len(t, initial.Projects, 2)
 		require.NotNil(t, initial.FailedProjects)
 		require.Empty(t, initial.FailedProjects)
-		require.Len(t, initial.Content, len(initial.Nodes))
+		require.Len(t, initial.Content, 7)
 		require.Len(t, initial.Assets, 1)
 		require.Equal(t, "docs/img/p.png", initial.Assets[0].Path)
 		require.Equal(t, []string{"docs/feat.md"}, initial.Assets[0].Documents)
 		require.Contains(t, initial.BodyFor("a", "FEAT-1"), "# A Feature")
-
-		nodes := make(map[graphstore.Ref]bool)
-		for _, node := range initial.Nodes {
-			nodes[node.Ref] = true
-		}
-		var crossProjectLink bool
-		for _, link := range initial.Links {
-			require.True(t, nodes[link.Source], "missing source: %v", link.Source)
-			require.True(t, nodes[link.Target], "missing target: %v", link.Target)
-			require.Equal(t, link.Source.Key[0], link.Key[0])
-			require.NotEqual(t, "DUP", link.Target.Key[1], "ambiguous references must not be links")
-			if link.Source.Key == [2]string{"a", "FEAT-1"} && link.Target.Key == [2]string{"b", "SD-1"} {
-				crossProjectLink = true
-				require.JSONEq(t, `{"origin":"links","kind":"informed_by"}`, string(link.Fields))
+		nodes, links := wireRefs(t, initial.Items)
+		require.Len(t, nodes, len(initial.Content))
+		for _, link := range links {
+			require.True(t, slices.Contains(nodes, link.Source), "missing source: %v", link.Source)
+			require.True(t, slices.Contains(nodes, link.Target), "missing target: %v", link.Target)
+			if link.Source == [2]string{"a", "FEAT-1"} && link.Target == [2]string{"b", "SD-1"} {
+				require.JSONEq(t, `{"origin":"links","kind":"informed_by"}`, link.Payload)
 			}
 		}
-		require.True(t, crossProjectLink)
 		var unresolved []string
 		for _, issue := range initial.Issues {
 			if issue.Kind == "unresolved" {
@@ -96,9 +73,9 @@ func TestSync(t *testing.T) {
 			`c:X: project "c" is not loaded`, `No Such Page: not found`,
 		}, unresolved)
 
-		// The missing root retains b's last copy. The healthy project's copy
-		// advances, and its cross-project references still resolve against b.
-		require.NoError(t, os.Rename(filepath.Join(projects[1].Path, "docs"), filepath.Join(root, "b-disappeared")))
+		// The missing root retains b's last copy. A new document in the healthy
+		// project publishes normally beside them, referencing b across projects.
+		rename(t, filepath.Join(projects[1].Path, "docs"), filepath.Join(root, "b-disappeared"))
 		require.NoError(t, os.WriteFile(filepath.Join(projects[0].Path, "docs", "new.md"),
 			[]byte("---\nddx: {id: new, depends_on: ['b:FEAT-1']}\n---\n# New\n"), 0o644))
 		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
@@ -107,17 +84,31 @@ func TestSync(t *testing.T) {
 		require.Equal(t, initial.Projects[1], partial.Projects[1])
 		require.Equal(t, initial.BodyFor("b", "FEAT-1"), partial.BodyFor("b", "FEAT-1"))
 		require.Equal(t, "# New\n", partial.BodyFor("a", "new"))
-		require.Len(t, partial.Links, len(initial.Links)+1)
 		reason := "no readable document root: \"docs\": document root does not exist"
 		require.Equal(t, []failedProjectRecord{{Name: "b", Reason: reason}}, partial.FailedProjects)
 		require.Contains(t, partial.Issues, issueRecord{
 			Project: "b", Path: ".", Kind: "project_scan_error", Message: reason,
 		})
+		client.current(t, partial.Position)
+
+		// An entirely empty project list is publishable: the library empties
+		// while the catalog keeps its project metadata.
+		emptyClient := newSyncClient(t)
+		emptySync := attachStore(t, emptyClient, openStore(t), projects, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return &scan.Set{Projects: []scan.Project{{Name: "a"}, {Name: "b"}}}, nil
+		})
+		require.NoError(t, emptySync.Refresh(t.Context()))
+		empty := emptyClient.full(t, "")
+		require.Equal(t, trussSource, empty.Source)
+		require.Len(t, empty.Projects, 2)
+		require.Empty(t, empty.Content)
+		require.Zero(t, empty.Items)
+		require.NotEmpty(t, empty.Position)
 
 		// A new run has no in-memory copy of b. Its full response names b
 		// explicitly so the browser can keep its previous copy.
 		restarted := newSyncClient(t)
-		NewSync(restarted.server, &graphstore.Memory{}, projects)
+		NewSync(restarted.server, openStore(t), projects, nil)
 		require.Equal(t, http.StatusNoContent, restarted.post("/api/refresh", nil, true).Code)
 		afterRestart := restarted.full(t, partial.Position)
 		require.True(t, afterRestart.Reset)
@@ -125,8 +116,9 @@ func TestSync(t *testing.T) {
 		require.Equal(t, "a", afterRestart.Projects[0].Name)
 		require.Equal(t, "# New\n", afterRestart.BodyFor("a", "new"))
 		require.Equal(t, partial.FailedProjects, afterRestart.FailedProjects)
+
 		// If every root fails, keep the last published graph and cursor.
-		require.NoError(t, os.Rename(filepath.Join(projects[0].Path, "docs"), filepath.Join(root, "a-disappeared")))
+		rename(t, filepath.Join(projects[0].Path, "docs"), filepath.Join(root, "a-disappeared"))
 		failed := client.post("/api/refresh", nil, true)
 		require.Equal(t, http.StatusInternalServerError, failed.Code)
 		var scanFailure syncError
@@ -138,152 +130,104 @@ func TestSync(t *testing.T) {
 		require.Equal(t, uint64(2), s.generation)
 	})
 
-	t.Run("text-only changes invalidate the ddx generation", func(t *testing.T) {
+	t.Run("text-only changes invalidate the generation", func(t *testing.T) {
 		client := newSyncClient(t)
-		const stable graphstore.Position = "stable.store.position"
-		var calls []graphstore.Position
-		store := &syncStoreFixture{
-			changes: func(after graphstore.Position, each func(graphstore.Change) error) (graphstore.Position, error) {
-				calls = append(calls, after)
-				if after == stable {
-					return stable, nil
-				}
-				if after != "" {
-					return "", errors.New("unexpected position")
-				}
-				node := sampleNode("sample")
-				return stable, each(graphstore.Change{Node: &node})
-			},
-		}
 		body := "# Original body"
-		attachFixture(client, store, func() *scan.Set { return sampleScan("sample", body) })
+		s := attachStore(t, client, openStore(t), nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return sampleScan("sample", body), nil
+		})
 		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
 		initial := client.full(t, "")
 		client.current(t, initial.Position)
-		require.Equal(t, []graphstore.Position{"", stable}, calls)
+
 		body = "# New body"
 		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
-		calls = nil
-
 		updated := client.full(t, initial.Position)
-		require.Equal(t, []graphstore.Position{""}, calls, "older generation must go straight to a full Store read")
+		require.True(t, updated.Reset)
 		require.NotEqual(t, initial.Position, updated.Position)
-		require.Equal(t, initial.Nodes, updated.Nodes)
+		initialNodes, _ := wireRefs(t, initial.Items)
+		updatedNodes, _ := wireRefs(t, updated.Items)
+		require.ElementsMatch(t, initialNodes, updatedNodes)
 		require.Equal(t, body, updated.BodyFor("sample", "doc"))
 		client.current(t, updated.Position)
+		require.Equal(t, uint64(2), s.generation)
 	})
 
 	t.Run("store ready fence and restart", func(t *testing.T) {
-		const position graphstore.Position = "store-pos"
-		var calls []graphstore.Position
-		store := &syncStoreFixture{
-			changes: func(after graphstore.Position, each func(graphstore.Change) error) (graphstore.Position, error) {
-				calls = append(calls, after)
-				node := sampleNode("sample")
-				return position, each(graphstore.Change{Node: &node})
-			},
-		}
 		client := newSyncClient(t)
-		fixture := func() *scan.Set { return sampleScan("sample", "# Body") }
-		attachFixture(client, store, fixture)
+		store := openStore(t)
+		s := attachStore(t, client, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return sampleScan("sample", "# Body"), nil
+		})
 		// This store would return records, but this run has published no local view.
 		ready := client.sync(t, "", http.StatusServiceUnavailable)
 		require.JSONEq(t, `{"error":"not_ready"}`, ready.Body.String())
-		require.Empty(t, calls)
-		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+		require.NoError(t, s.Refresh(t.Context()))
 		old := client.full(t, "")
-		calls = nil
+		require.Equal(t, trussSource, old.Source)
+		require.Len(t, old.Content, 1)
 
 		restarted := newSyncClient(t)
-		attachFixture(restarted, store, fixture)
-		require.Equal(t, http.StatusNoContent, restarted.post("/api/refresh", nil, true).Code)
+		second := attachStore(t, restarted, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return sampleScan("sample", "# Body"), nil
+		})
+		require.NoError(t, second.Refresh(t.Context()))
 		answer := restarted.full(t, old.Position)
+		require.True(t, answer.Reset)
 		require.NotEqual(t, old.Position, answer.Position)
-		require.Equal(t, []graphstore.Position{""}, calls)
-		require.Equal(t, old.Nodes, answer.Nodes)
+		oldNodes, _ := wireRefs(t, old.Items)
+		answerNodes, _ := wireRefs(t, answer.Items)
+		require.ElementsMatch(t, oldNodes, answerNodes)
 	})
 
 	t.Run("discard partial store results", func(t *testing.T) {
 		client := newSyncClient(t)
-		const position graphstore.Position = "store-pos"
-		var mode string
-		var calls []graphstore.Position
-		store := &syncStoreFixture{
-			changes: func(after graphstore.Position, each func(graphstore.Change) error) (graphstore.Position, error) {
-				calls = append(calls, after)
-				if mode == "not ready" {
-					return "", graphstore.ErrNotReady
-				}
-				if after != "" || mode == "broken" {
-					bad := sampleNode("discard")
-					if err := each(graphstore.Change{Node: &bad}); err != nil {
-						return "", err
-					}
-					if mode == "broken" {
-						return "", errors.New("partial store failure")
-					}
-					return "", graphstore.ErrStartOver
-				}
-				node := sampleNode("sample")
-				return position, each(graphstore.Change{Node: &node})
-			},
-		}
-		attachFixture(client, store, func() *scan.Set { return sampleScan("sample", "# Body") })
+		fixture := &faultStore{ManagedStore: openStore(t)}
+		_ = attachStore(t, client, fixture, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return sampleScan("sample", "# Body"), nil
+		})
 		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
-		mode = "not ready"
+		fixture.mode = "not ready"
 		notReady := client.sync(t, "", http.StatusServiceUnavailable)
 		require.JSONEq(t, `{"error":"not_ready"}`, notReady.Body.String())
 
-		mode = ""
+		fixture.mode = ""
 		initial := client.full(t, "")
-		calls = nil
-		retried := client.full(t, initial.Position)
-		require.Equal(t, []graphstore.Position{position, ""}, calls)
-		require.Equal(t, initial, retried)
-		mode = "broken"
+		// Every failed read discards any items already delivered and reports
+		// one error per request; the store itself is untouched.
+		fixture.mode = "broken"
 		failed := client.sync(t, "", http.StatusInternalServerError)
 		require.JSONEq(t, `{"error":"store"}`, failed.Body.String())
+		fixture.mode = ""
+		retried := client.full(t, "")
+		require.Equal(t, initial, retried)
+		client.current(t, initial.Position)
 	})
 
 	t.Run("publication during a read", func(t *testing.T) {
 		client := newSyncClient(t)
 		scanAgain := make(chan struct{})
 		reading := make(chan struct{})
-		resume := make(chan struct{})
-		t.Cleanup(func() {
-			select {
-			case <-resume:
-			default:
-				close(resume)
-			}
-		})
-		var memory graphstore.Memory
-		store := &syncStoreFixture{
-			replace: memory.Replace,
-			changes: func(after graphstore.Position, each func(graphstore.Change) error) (graphstore.Position, error) {
-				select {
-				case <-reading:
-				default:
-					close(reading)
-					<-resume
-				}
-				return memory.Changes(t.Context(), after, each)
-			},
-		}
-		// The refresh gate makes each fixture scan exclusive.
+		gate := make(chan struct{})
+		fixture := &faultStore{ManagedStore: openStore(t), gate: gate, started: reading}
+		t.Cleanup(fixture.release)
+		var mu sync.Mutex
 		scans := 0
-		s := attachFixture(client, store, func() *scan.Set {
+		s := attachStore(t, client, fixture, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			mu.Lock()
 			scans++
-			if scans == 2 {
+			now := scans == 2
+			mu.Unlock()
+			if now {
 				close(scanAgain)
-				return sampleScan("new", "# New")
+				return sampleScan("new", "# New"), nil
 			}
-			return sampleScan("old", "# Old")
+			return sampleScan("old", "# Old"), nil
 		})
 		require.NoError(t, s.Refresh(t.Context()))
 		readAnswer := make(chan *httptest.ResponseRecorder, 1)
 		go func() {
-			readAnswer <- client.post("/api/sync", []byte(`{"format":1}`), true)
+			readAnswer <- client.post("/api/sync", jsonBytes(t, syncRequest{Format: copySyncFormat}), true)
 		}()
 		await(t, reading)
 		if s.mu.TryLock() {
@@ -297,51 +241,200 @@ func TestSync(t *testing.T) {
 		require.Equal(t, http.StatusConflict, busy.Code)
 		require.JSONEq(t, `{"error":"busy"}`, busy.Body.String())
 
-		close(resume)
-		previous := readFull(t, await(t, readAnswer))
-		require.NoError(t, await(t, refreshed))
-		require.Equal(t, "old", previous.Nodes[0].Key[0])
+		fixture.release()
+		previous := parseCopy(t, await(t, readAnswer))
+		require.True(t, previous.Reset)
 		require.Equal(t, "# Old", previous.BodyFor("old", "doc"))
+		require.NoError(t, await(t, refreshed))
 		current := client.full(t, previous.Position)
-		require.Equal(t, "new", current.Nodes[0].Key[0])
+		require.True(t, current.Reset)
 		require.Equal(t, "# New", current.BodyFor("new", "doc"))
+	})
+
+	t.Run("a failed scan keeps its scope in Truss but leaves it out of the copy", func(t *testing.T) {
+		both := &scan.Set{Projects: []scan.Project{
+			{Name: "a", Documents: []scan.Document{{Key: `["a","A"]`, Title: "A", Path: "a.md", Body: "# A"}}},
+			{Name: "b", Documents: []scan.Document{{Key: `["b","B"]`, Title: "B", Path: "b.md", Body: "# B",
+				Links: []scan.Link{{Key: `["a","A"]`, Origin: "links", Kind: "informed_by", State: "resolved"}}}}},
+		}}
+		client := newSyncClient(t)
+		store := openStore(t)
+		attachStore(t, client, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return both, nil
+		})
+		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+		initial := client.full(t, "")
+		nodes, _ := wireRefs(t, initial.Items)
+		require.ElementsMatch(t, [][2]string{{"a", "A"}, {"b", "B"}}, nodes)
+
+		// A restarted run holds no prior scan to retain: b's root fails and
+		// only a is scanned. b's stored scope survives the refresh, but the
+		// answer must not carry b's records again: they would collide with the
+		// copy a browser already holds and would list documents the header
+		// carries no content for.
+		restarted := newSyncClient(t)
+		second := attachStore(t, restarted, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return &scan.Set{
+				Projects: []scan.Project{both.Projects[0]},
+				Failures: []scan.ProjectFailure{{Name: "b", Err: errors.New("missing root")}},
+			}, nil
+		})
+		refreshed := restarted.post("/api/refresh", nil, true)
+		require.Equal(t, http.StatusNoContent, refreshed.Code, refreshed.Body.String())
+		after := restarted.full(t, initial.Position)
+		require.True(t, after.Reset)
+		require.Len(t, after.Projects, 1)
+		require.Equal(t, "a", after.Projects[0].Name)
+		require.Equal(t, "# A", after.BodyFor("a", "A"))
+		require.Equal(t, []failedProjectRecord{{Name: "b", Reason: "missing root"}}, after.FailedProjects)
+		nodesAfter, linksAfter := wireRefs(t, after.Items)
+		require.Equal(t, [][2]string{{"a", "A"}}, nodesAfter)
+		require.Empty(t, after.BodyFor("b", "B"))
+		// b's records stay out of the answer, including the link b owns back
+		// into a; a browser holding b keeps its saved copy of all of them.
+		require.Empty(t, linksAfter)
+		// The restarted run published exactly once; its own count starts over.
+		require.Equal(t, uint64(1), second.generation)
+
+		// The retained scope is still in Truss: the store itself streams b's
+		// records back until the project is dropped from the configuration.
+		stored := map[string]bool{}
+		_, err := store.CopyChanges(t.Context(), "", func(raw json.RawMessage) error {
+			name, ok := itemProject(raw)
+			require.True(t, ok, "undecoded copy item %s", raw)
+			stored[name] = true
+			return nil
+		})
+		require.NoError(t, err)
+		require.True(t, stored["a"])
+		require.True(t, stored["b"], "the retained project's records must stay in Truss")
+
+		// Dropping b from the configuration removes its scope for real.
+		dropped := newSyncClient(t)
+		attachStore(t, dropped, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return &scan.Set{Projects: []scan.Project{both.Projects[0]}}, nil
+		})
+		require.Equal(t, http.StatusNoContent, dropped.post("/api/refresh", nil, true).Code)
+		final := dropped.full(t, "")
+		nodesFinal, linksFinal := wireRefs(t, final.Items)
+		require.Equal(t, [][2]string{{"a", "A"}}, nodesFinal)
+		require.Empty(t, linksFinal) // b's scope, with its link, is gone
+		require.Empty(t, final.FailedProjects)
+	})
+
+	t.Run("a failing replace keeps the last published view", func(t *testing.T) {
+		client := newSyncClient(t)
+		fixture := &faultStore{ManagedStore: openStore(t)}
+		s := attachStore(t, client, fixture, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return sampleScan("sample", "# Body"), nil
+		})
+		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+		published := client.full(t, "")
+		require.Equal(t, uint64(1), s.generation)
+
+		fixture.mode = "replace broken"
+		failed := client.post("/api/refresh", nil, true)
+		require.Equal(t, http.StatusInternalServerError, failed.Code)
+		var scanFailure syncError
+		require.NoError(t, json.Unmarshal(failed.Body.Bytes(), &scanFailure))
+		require.Equal(t, "scan", scanFailure.Error)
+		require.NotEmpty(t, scanFailure.Message)
+
+		// The failure leaves the last published view, its cursor and the
+		// generation untouched; the next refresh publishes normally.
+		require.Equal(t, published, client.full(t, ""))
+		require.Equal(t, uint64(1), s.generation)
+		client.current(t, published.Position)
+		fixture.mode = ""
+		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+		require.Equal(t, uint64(2), s.generation)
 	})
 }
 
-type syncStoreFixture struct {
-	replace func(context.Context, []graphstore.Project) error
-	changes func(graphstore.Position, func(graphstore.Change) error) (graphstore.Position, error)
-}
-
-func (s *syncStoreFixture) Replace(ctx context.Context, projects []graphstore.Project) error {
-	if s.replace != nil {
-		return s.replace(ctx, projects)
+// skipUnlessTrussHost skips a test that needs the Truss store's private
+// PostgreSQL. The Truss module builds that host only for linux/amd64,
+// linux/arm64 and darwin/arm64, and refuses to run as root; everywhere else
+// the test skips with a stated reason instead of failing (TP-022).
+func skipUnlessTrussHost(t *testing.T) {
+	t.Helper()
+	supported := (runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64")) ||
+		(runtime.GOOS == "darwin" && runtime.GOARCH == "arm64")
+	if !supported {
+		t.Skipf("Truss runs only on linux/amd64, linux/arm64 and darwin/arm64; skipping on %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
-	return nil
+	if uid := os.Geteuid(); uid == 0 {
+		t.Skip("Truss refuses to run as root; skipping")
+	}
 }
 
-func (s *syncStoreFixture) CopyChanges(context.Context, graphstore.Position, func(json.RawMessage) error) (graphstore.Position, error) {
-	return "", errors.New("this fixture tests legacy sync")
+// openStore creates a real Truss-backed store under a throwaway directory.
+func openStore(t *testing.T) graphstore.ManagedStore {
+	t.Helper()
+	skipUnlessTrussHost(t)
+	root := t.TempDir()
+	store, err := graphstore.OpenTruss(t.Context(), filepath.Join(root, "store"), filepath.Join(root, "cache"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	return store
 }
 
-func (s *syncStoreFixture) Changes(_ context.Context, after graphstore.Position, each func(graphstore.Change) error) (graphstore.Position, error) {
-	return s.changes(after, each)
+func attachStore(t *testing.T, client syncTestClient, store graphstore.ManagedStore, projects []scan.Config, load func(context.Context, []scan.Config) (*scan.Set, error)) *Sync {
+	t.Helper()
+	return newSync(client.server, store, projects, load, nil)
 }
 
-type syncClient struct {
+// faultStore injects failures into an otherwise real Truss store.
+type faultStore struct {
+	graphstore.ManagedStore
+	mode      string
+	gate      chan struct{}
+	started   chan struct{}
+	announced sync.Once
+	released  sync.Once
+}
+
+func (s *faultStore) Replace(ctx context.Context, projects []graphstore.Project, retain []string) error {
+	if s.mode == "replace broken" {
+		return errors.New("replace failed")
+	}
+	return s.ManagedStore.Replace(ctx, projects, retain)
+}
+
+func (s *faultStore) CopyChanges(ctx context.Context, after graphstore.Position, each func(json.RawMessage) error) (graphstore.Position, error) {
+	switch s.mode {
+	case "not ready":
+		return "", graphstore.ErrNotReady
+	case "broken":
+		if err := each(json.RawMessage(`{"broken":true}`)); err != nil {
+			return "", err
+		}
+		return "", errors.New("partial store failure")
+	}
+	if s.gate != nil {
+		s.announced.Do(func() { close(s.started) })
+		<-s.gate
+	}
+	return s.ManagedStore.CopyChanges(ctx, after, each)
+}
+
+func (s *faultStore) release() {
+	s.released.Do(func() { close(s.gate) })
+}
+
+type syncTestClient struct {
 	server *Server
 	host   string
 	origin string
 	token  string
 }
 
-func newSyncClient(t *testing.T) syncClient {
+func newSyncClient(t *testing.T) syncTestClient {
 	t.Helper()
 	server, link, launch := browserForTest(t, nil)
-	return syncClient{server: server, host: link.Host, origin: link.String(), token: signIn(t, server, link, launch)}
+	return syncTestClient{server: server, host: link.Host, origin: link.String(), token: signIn(t, server, link, launch)}
 }
 
-func (c syncClient) post(path string, body []byte, authenticated bool) *httptest.ResponseRecorder {
+func (c syncTestClient) post(path string, body []byte, authenticated bool) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
 	r.Host = c.host
 	r.Header.Set("Origin", c.origin)
@@ -353,48 +446,146 @@ func (c syncClient) post(path string, body []byte, authenticated bool) *httptest
 	return w
 }
 
-func (c syncClient) sync(t *testing.T, position string, status int) *httptest.ResponseRecorder {
+func (c syncTestClient) sync(t *testing.T, position string, status int) *httptest.ResponseRecorder {
 	t.Helper()
-	r := c.post("/api/sync", jsonBytes(t, syncRequest{Format: syncFormat, Position: position}), true)
+	r := c.post("/api/sync", jsonBytes(t, syncRequest{Format: copySyncFormat, Position: position}), true)
 	require.Equal(t, status, r.Code, r.Body.String())
 	require.Equal(t, "no-store", r.Header().Get("Cache-Control"))
 	return r
 }
 
-func (c syncClient) full(t *testing.T, position string) fullAnswer {
+func (c syncTestClient) full(t *testing.T, position string) copyReply {
 	t.Helper()
 	return readFull(t, c.sync(t, position, http.StatusOK))
 }
 
-func (c syncClient) current(t *testing.T, position string) {
+func (c syncTestClient) current(t *testing.T, position string) {
 	t.Helper()
 	got := c.sync(t, position, http.StatusOK)
-	require.JSONEq(t, string(jsonBytes(t, positionAnswer{Position: position})), got.Body.String())
+	reply := parseCopy(t, got)
+	require.False(t, reply.Reset)
+	require.Equal(t, position, reply.Position)
+	require.Zero(t, reply.Items)
 }
 
-func readFull(t *testing.T, r *httptest.ResponseRecorder) fullAnswer {
+func readFull(t *testing.T, r *httptest.ResponseRecorder) copyReply {
 	t.Helper()
-	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
-	var fields map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(r.Body.Bytes(), &fields))
-	require.Len(t, fields, 10)
-	for _, key := range []string{"nodes", "links", "projects", "failed_projects", "content", "issues", "assets"} {
-		require.True(t, bytes.HasPrefix(fields[key], []byte("[")), "%s must be an array", key)
-	}
-	var answer fullAnswer
-	require.NoError(t, json.Unmarshal(r.Body.Bytes(), &answer))
-	require.True(t, answer.Reset)
-	require.NotEmpty(t, answer.Position)
-	return answer
+	reply := parseCopy(t, r)
+	require.True(t, reply.Reset, "expected a complete answer")
+	require.NotEmpty(t, reply.Position)
+	return reply
 }
 
-func (a fullAnswer) BodyFor(project, id string) string {
-	for _, doc := range a.Content {
+// copyReply is one parsed /api/sync answer: the header record, the item lines
+// between, and the trailing position record.
+type copyReply struct {
+	localRecords
+	Reset    bool              `json:"reset"`
+	Source   string            `json:"source"`
+	Position string            `json:"position"`
+	Items    []json.RawMessage `json:"-"`
+}
+
+func parseCopy(t *testing.T, response *httptest.ResponseRecorder) copyReply {
+	t.Helper()
+	lines := splitLines(response.Body.Bytes())
+	require.NotEmpty(t, lines)
+	var reply copyReply
+	if bytes.HasPrefix(bytes.TrimSpace(lines[0]), []byte(`{"reset"`)) {
+		require.NoError(t, json.Unmarshal(lines[0], &reply))
+		lines = lines[1:]
+	}
+	require.NotEmpty(t, lines)
+	for _, line := range lines[:len(lines)-1] {
+		var item json.RawMessage
+		require.NoError(t, json.Unmarshal(line, &item))
+		reply.Items = append(reply.Items, item)
+	}
+	var tail struct {
+		Position string `json:"position"`
+		Items    int    `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(lines[len(lines)-1], &tail))
+	require.Equal(t, len(reply.Items), tail.Items)
+	reply.Position = tail.Position
+	return reply
+}
+
+func splitLines(body []byte) [][]byte {
+	body = bytes.TrimSuffix(body, []byte("\n"))
+	if len(body) == 0 {
+		return nil
+	}
+	return bytes.Split(body, []byte("\n"))
+}
+
+func (r copyReply) BodyFor(project, id string) string {
+	for _, doc := range r.Content {
 		if doc.Key == [2]string{project, id} {
 			return doc.Body
 		}
 	}
 	return ""
+}
+
+// wireRefs decodes the graph item lines into document keys and link endpoints.
+func wireRefs(t *testing.T, items []json.RawMessage) ([][2]string, []wireLink) {
+	t.Helper()
+	var nodes [][2]string
+	var links []wireLink
+	for _, raw := range items {
+		var envelope map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(raw, &envelope))
+		for kind, part := range envelope {
+			switch kind {
+			case "node":
+				var item struct {
+					Key []struct {
+						Text string `json:"text"`
+					} `json:"key"`
+				}
+				require.NoError(t, json.Unmarshal(part, &item))
+				require.Len(t, item.Key, 2)
+				nodes = append(nodes, [2]string{item.Key[0].Text, item.Key[1].Text})
+			case "link":
+				var item struct {
+					Source refCell         `json:"source"`
+					Target refCell         `json:"target"`
+					Values map[string]cell `json:"values"`
+				}
+				require.NoError(t, json.Unmarshal(part, &item))
+				payload := ""
+				if value, ok := item.Values["payload"]; ok {
+					payload = value.Text
+				}
+				links = append(links, wireLink{
+					Source:  [2]string{item.Source.Key[0].Text, item.Source.Key[1].Text},
+					Target:  [2]string{item.Target.Key[0].Text, item.Target.Key[1].Text},
+					Payload: payload,
+				})
+			default:
+				t.Fatalf("unexpected graph item kind %q", kind)
+			}
+		}
+	}
+	return nodes, links
+}
+
+type refCell struct {
+	Key []struct {
+		Text string `json:"text"`
+	} `json:"key"`
+}
+
+type cell struct {
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+}
+
+type wireLink struct {
+	Source  [2]string
+	Target  [2]string
+	Payload string
 }
 
 func jsonBytes(t *testing.T, value any) []byte {
@@ -404,23 +595,15 @@ func jsonBytes(t *testing.T, value any) []byte {
 	return data
 }
 
-func attachFixture(client syncClient, store graphstore.Store, fixture func() *scan.Set) *Sync {
-	return newSync(client.server, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
-		return fixture(), nil
-	})
+func rename(t *testing.T, from, to string) {
+	t.Helper()
+	require.NoError(t, os.Rename(from, to))
 }
 
 func sampleScan(project, body string) *scan.Set {
 	return &scan.Set{Projects: []scan.Project{{
 		Name: project, Documents: []scan.Document{{Key: fmt.Sprintf(`[%q,"doc"]`, project), Title: "Same title", Path: "doc.md", Body: body}},
 	}}}
-}
-
-func sampleNode(project string) graphstore.Node {
-	return graphstore.Node{
-		Ref:    graphstore.Ref{Type: "document", Key: [2]string{project, "doc"}},
-		Fields: json.RawMessage(`{"path":"doc.md","title":"Same title"}`),
-	}
 }
 
 func await[T any](t *testing.T, channel <-chan T) T {

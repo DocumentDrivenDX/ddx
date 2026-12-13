@@ -100,9 +100,7 @@ for (const [kind, binary] of [
 		const server = await browserServer(binary!);
 		try {
 			await firstCopy(page, await server.firstLink);
-			await expect(page.getByRole('status')).toHaveText(
-				kind === 'Truss' ? /· truss / : /· ddx$/
-			);
+			await expect(page.getByRole('status')).toHaveText(/· truss /);
 			await page.getByRole('button', { name: 'Clear the copy' }).click();
 			await expect(page.getByRole('status')).toContainText('Saved copy cleared');
 			const launch = new URL(await server.newLink());

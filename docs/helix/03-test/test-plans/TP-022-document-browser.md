@@ -19,8 +19,8 @@ Each test answers one question once, at the cheapest layer. The risks, in order:
 exposure of private documents, wrong answers (above all a link that crosses
 projects by accident), a copy that mixes states or goes stale unnoticed, and
 Truss breaking the plain tool. Fast Go tests with no database cover the scanner, the guard, the
-project set, and sync; the store contract runs on `Memory`; the page's queries
-run on PGlite in Node. One test runs real Truss. The UI gets a few
+project set, and sync; the store contract runs on the Truss adapter; the page's queries
+run on PGlite in Node. Opt-in tests run real corpora through Truss. The UI gets a few
 end-to-end checks against the real listener, never a mock.
 
 ## Framework Selection & Cost
@@ -28,14 +28,16 @@ end-to-end checks against the real listener, never a mock.
 | Layer | Tool | Cost |
 |---|---|---|
 | Scanner, sync, guard, git | Go `testing`, `httptest` | Seconds, in the default suite |
-| Store contract | Go `testing`, same cases on `Memory` and on the Truss adapter | Seconds on `Memory` |
-| Real Truss | Go `testing` with build tag `truss`; unpacks and starts the private PostgreSQL | 1 to 2 minutes; runs only with the tag |
+| Store contract | Go `testing` against the Truss adapter, including an emptied library | Seconds where Truss can start; skips with a stated reason elsewhere |
+| Real Truss | Go `testing`, opt-in via `DDX_TRUSS_TEST_*`; unpacks and starts the private PostgreSQL | 1 to 2 minutes; skipped unless opted in |
 | Sanitizer, page schema and queries | Vitest (`bun run test:unit`), PGlite in Node | Seconds |
 | UI | Playwright, real `ddx doc browse` against the fixture workspace | One spec |
 
-No new framework. The tagged test needs no install, only a Linux job that can
-run the unpacked server as a non-root user; the owner approves that job before it is
-added. The packaging proof (SD-026 slice 0) is a report, not a test here.
+No new framework. The store-backed tests need only the Go toolchain and a
+private PostgreSQL that can start as a non-root user; they skip with a stated
+reason on platforms Truss does not build for (anything but linux/amd64,
+linux/arm64 and darwin/arm64) or when run as root. The packaging proof (SD-026
+slice 0) is a report, not a test here.
 
 ## Critical Paths (P0)
 
@@ -46,7 +48,7 @@ added. The packaging proof (SD-026 slice 0) is a report, not a test here.
    another project, and unstamped is not fresh.
 4. A sync never mixes two sets; a failed one keeps the old copy; the page says
    how fresh it is.
-5. With the server stopped or no Truss, reading works and the page says how it
+5. With the server stopped, reading works from the saved copy and the page says how it
    stands, claiming nothing it has not tried.
 6. Truss failures never delete files or touch a repository.
 
@@ -61,19 +63,23 @@ added. The packaging proof (SD-026 slice 0) is a report, not a test here.
 | T-SCAN | Parser and scanner per SD-026 job B: link origins and selectors; duplicates all kept; unresolved listed; symlinks, `.git/`, `.ddx/`, oversize, malformed, and no-header files; the end-of-scan check catches added, removed, and edited files, config, and images. Slice 5 adds requirement definitions (heading and list only), same id in two documents, upstream-first citation | Go | 2, 5 |
 | T-XPROJ | On the two-project fixture: resolved; not loaded; not found; ambiguous; own-project qualified; a bare id defined only in the other project is unresolved and suggested as `b:X` with its title; a resolved link names its target project and key. On the pinned HELIX and Stemma checkouts, by hand: zero resolved cross-project links; `FEAT-002` and `SD-001` stay unlinked | Go | 2 |
 | T-CLI | A reference to another project is `(external)` in `deps`, causes no missing-dependency or stale reason, and `ddx doc unresolved` lists it when it does not resolve; `ddx doc` output is otherwise unchanged; only `doc browse` starts a database | Go | 2 |
-| T-STORE | On `Memory`, later on the adapter: not ready before the first replace; a failed replace, a link to a missing end included, changes nothing; no position gives the whole generation; current gives nothing; one from before a restart starts over; another old one gives changes or start over (on `Memory` in slice 3, always start over); slice 4 adds: applied changes equal the latest generation | Go | 3, 4, 7 |
-| T-SYNC | Token needed; format skew in both directions gives 409 and keeps the copy; not ready, also before the first publish, gives 503 and keeps the copy; a broken-off answer sends nothing; when all listed projects fail the previous generation stays; one failing project reports its name and reason across a server restart while other projects update; slice 4 keeps its last good browser copy; a text-only change reaches an old position; publication during a view shows one generation; a changes request with an old position gets 409 (slice 6); slice 4: several tabs; a project dropped from the list is removed | Go, Vitest | 3, 4, 6 |
+| T-STORE | On the adapter: not ready before the first replace; a failed replace, a link to a missing end included, changes nothing; no position gives the whole generation; current gives nothing; one from before a restart starts over; any other old position gets a full copy, never a delta; a configured project whose scan failed keeps its stored scope across a restart; an emptied library replaces successfully and serves again; slice 4 adds: applied changes equal the latest generation | Go | 3, 4, 7 |
+| T-SYNC | Token needed; format skew in both directions gives 409 and keeps the copy; not ready, also before the first publish, gives 503 and keeps the copy; a broken-off answer sends nothing; when all listed projects fail the previous generation stays; a failing replace answers 500 and keeps the last published view and generation; one failing project reports its name and reason across a server restart while other projects update; slice 4 keeps its last good browser copy; a text-only change reaches an old position as a full copy; publication during a view shows one generation; an old position never receives a delta; slice 4: several tabs; a project dropped from the list is removed | Go, Vitest | 3, 4, 6 |
 | T-COPY | Apply is atomic, also when truncated or interrupted; links both ways, closure (cycles included), citations (slice 5), issues, and stale states (slice 6) equal an independent scan of the fixture | Vitest, PGlite in Node | 3, 5, 6 |
 | T-SET | Project names from the flag, origin, directory; duplicate or invalid refused; one refresh scans every project; cross-project links and dependents resolve in the copy; a workspace keeps its port and store when the list changes; a port of a stopped workspace, `default` included, is refused to another; a different `--port` for a saved one is refused | Go, Vitest | 4 |
 | T-GIT | A revision is resolved to a 40-hex commit or refused (`--output=x` is refused); changes include a modified, uncommitted, deleted, and moved document from that tree; history and diff of one document use resolved ids | Go, temp repos | 6 |
 | T-SEARCH | Case-insensitive substring over the copy; each result names project, document, heading; works offline | Vitest, Playwright | 3, 4 |
-| T-TRUSS-REAL | With the module: unpack, start on a Unix socket with no TCP port, stop at last close; after ddx is killed the next open picks the server up and the page takes one full copy; a project dropped from the list is removed; a second ddx on the workspace stops at the taken port before opening the store; a failed scan removes no project; an incompatible directory and running as root end as "unavailable", ddx syncs from its own store, and nothing is removed; T-STORE passes unchanged; the SD-026 times on Stemma | Go, tag `truss` | 7 |
+| T-TRUSS-REAL | With the module: unpack, start on a Unix socket with no TCP port, stop at last close; after ddx is killed the next open picks the server up and the page takes one full copy; a project dropped from the list is removed; a second ddx on the workspace stops at the taken port before opening the store; a failed scan removes no project; an incompatible directory and running as root end as an error naming the reason, and nothing is removed; T-STORE passes unchanged; the SD-026 times on Stemma | Go, opt-in env | 7 |
 | T-UI-1 | Confirmation before the first copy; links, origins, unresolved references, and freshness states from the copy; no request while reading; with the server stopped a new tab reads, searches, shows images, and says not signed in, while a signed-in tab says offline after a failed request; an interrupted app upgrade keeps the old app | Playwright | 3 |
 | T-UI-2 | A hostile document renders inert; a second tab says it is open elsewhere; "Clear local copy", offline, with that tab open and a delayed sync response, leaves no database, cache, or worker; no edit, save, stamp, or repair control | Playwright | 3 |
 
 ## Secondary Paths
 
-- Windows and macOS run the default suite; the `truss` tag runs on Linux and macOS only.
+- Store-backed tests run wherever a private PostgreSQL can start as a non-root
+  user (linux/amd64, linux/arm64, darwin/arm64) and skip with a stated reason
+  elsewhere, including Intel Macs, Windows and root sessions; the opt-in Truss
+  corpus tests additionally need the read-only checkouts named by
+  `DDX_TRUSS_TEST_HELIX` and `DDX_TRUSS_TEST_STEMMA`.
 - Malformed frontmatter and a 257 KB document are cases inside T-SCAN.
 
 ## Test Data Strategy
@@ -108,12 +114,13 @@ cd cli && go test ./internal/docgraph/... ./cmd/...
 # Ordinary CI coverage uses the embedded browser and full Chromium for T-UI-1's profile check.
 export DDX_BROWSER_ORDINARY_BINARY="$PWD/cli/build/ddx"
 (cd cli/internal/docbrowser/web && env -u DDX_BROWSER_BINARY -u DDX_EXPECT_WEFT_SYNC bun run test:e2e --grep-invert '\(Truss\)')
-# slice 7, needs the Truss module:
-cd cli && go test -tags truss ./internal/docbrowser/... -run 'TrussReal|TestStore'
+# store-backed tests run wherever Truss can start; the opt-in corpus check
+# additionally needs DDX_TRUSS_TEST_HELIX and DDX_TRUSS_TEST_STEMMA:
+cd cli && go test ./internal/docbrowser/... -run 'Sync|Store|Truss'
 ```
 
 Run the Truss Playwright cases in the prepared Truss and Weft workspace. Set
-`DDX_BROWSER_BINARY` to the tagged binary and `DDX_EXPECT_WEFT_SYNC=1`.
+`DDX_BROWSER_BINARY` to the Weft-enabled binary and `DDX_EXPECT_WEFT_SYNC=1`.
 
 Before review, once: `cd cli && go test ./...` and the browser unit and Playwright commands above, then `lefthook run pre-commit`. CI runs the full suite on push; do not
 start it by hand or rerun it to get green.
