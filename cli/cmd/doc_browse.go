@@ -19,7 +19,9 @@ func (f *CommandFactory) newDocBrowseCommand() *cobra.Command {
 	var port int
 	var workspace string
 	command := &cobra.Command{
-		Use: "browse", Short: "Browse and search a temporary copy of local documents",
+		Use:              "browse",
+		Short:            "Browse and search a temporary copy of local documents",
+		Long:             "The browser serves a sanitized copy of the project's documents from the Truss store carried inside the DDx binary. It starts on Linux (amd64, arm64) and Apple-silicon Macs running as a non-root user; on Windows, Intel Macs and root sessions it stops with the reason. Every other ddx doc command works unchanged on all platforms.",
 		Args:             cobra.NoArgs,
 		PersistentPreRun: func(*cobra.Command, []string) {},
 		SilenceUsage:     true,

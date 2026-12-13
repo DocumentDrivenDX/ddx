@@ -102,6 +102,23 @@ func (s *trussStore) Replace(ctx context.Context, projects []Project, retain []s
 			err = nil
 		}
 	}
+	var tooLarge *truss.ReplaceError
+	if errors.As(err, &tooLarge) && tooLarge.Reason == "too_large" {
+		// Truss 0.1.1 caps one complete Replace at 16 MiB of serialized set
+		// (release/_catalog_runtime/graph-replace.sql, runtime_graph_replace_check).
+		// Report the size, the limit, and the document count plainly instead of
+		// letting the bare refusal code reach the user.
+		docs, links := 0, 0
+		for _, scope := range scopes {
+			docs += len(scope.Nodes)
+			links += len(scope.Links)
+		}
+		size := "more than the limit allows"
+		if encoded, encErr := json.Marshal(scopes); encErr == nil {
+			size = fmt.Sprintf("about %.2f MiB (%d bytes)", float64(len(encoded))/(1<<20), len(encoded))
+		}
+		return fmt.Errorf("Truss refuses this library as too large: %d documents and %d links serialize to %s, past the 16777216-byte (16 MiB) ceiling one Replace accepts in Truss 0.1.1; ddx publishes the whole set in a single Replace and cannot write it in parts", docs, links, size)
+	}
 	if err == nil {
 		s.generation++
 	}

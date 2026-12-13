@@ -279,7 +279,7 @@ FR-16 is demoted and has no P0 sketch.
 - **Key Libraries**: Cobra. The document browser page is TypeScript built with Vite
 - **Data/Storage**: Files in the git checkout. The document browser keeps derived, rebuildable copies in browser storage and outside the repository (ADR-030)
 - **APIs**: None. The document browser has its own read-only loopback listener, P1 (FEAT-030)
-- **Platform Targets**: macOS, Linux, and Windows for the CLI. The document-browser index needs Truss and its private PostgreSQL, carried in the binary and tested on Linux and macOS only; on Windows and Intel Macs the CLI is unchanged and the browser runs without Truss
+- **Platform Targets**: macOS, Linux, and Windows for the CLI. The document browser's graph lives in Truss and its private PostgreSQL, carried in the binary; `ddx doc browse` starts on Linux (amd64, arm64) and Apple-silicon Macs running as a non-root user, and stops with the reason on Windows, Intel Macs and root sessions. Every other command, including the rest of `ddx doc`, works unchanged on all platforms
 
 Stack choices are recorded in ADR-001 and ADR-002.
 

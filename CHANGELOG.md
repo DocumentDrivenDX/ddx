@@ -13,6 +13,16 @@ All notable changes to DDx are documented in this file.
   store needs Linux (amd64, arm64) or an Apple-silicon Mac running as a
   non-root user. Every other `ddx doc` command works unchanged and never
   touches the store.
+- A refresh that finds nothing changed no longer writes to Truss or starts a
+  new generation: browsers keep their saved copies and cursors, and sync answers
+  short instead of re-sending the whole copy.
+- A library too large for one Truss Replace (the complete set is capped at
+  16777216 bytes, 16 MiB) now stops with a plain report naming the size, the
+  limit, and how many documents that corresponds to, instead of the bare
+  `too_large` refusal code.
+- The `doc browse` help, README, PRD platform targets, and the website
+  getting-started and features pages state the platform support truthfully:
+  the browser needs the Truss store and does not run on Windows or Intel Macs.
 
 ## [0.7.0-alpha1] - 2026-12-12
 

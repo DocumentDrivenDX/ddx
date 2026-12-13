@@ -123,6 +123,31 @@ func scanRecords(set *scan.Set) ([]graphstore.Project, localRecords, error) {
 	return graph, local, nil
 }
 
+// publishFingerprint hashes exactly what one refresh would publish: the graph
+// projects handed to the store, the retained-project removals, and the local
+// records a reset answer carries. ScannedAt is wall-clock noise — two scans of
+// identical files must fingerprint alike — so it is zeroed before hashing.
+// An unmarshalable publication returns "", which never matches and therefore
+// always publishes.
+func publishFingerprint(projects []graphstore.Project, retain []string, local localRecords) string {
+	stamped := append([]projectRecord(nil), local.Projects...)
+	for i := range stamped {
+		stamped[i].ScannedAt = time.Time{}
+	}
+	view := local
+	view.Projects = stamped
+	h := sha256.New()
+	for _, part := range []any{projects, retain, view} {
+		encoded, err := json.Marshal(part)
+		if err != nil {
+			return ""
+		}
+		h.Write(encoded)
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 func documentNode(doc scan.Document) (graphstore.Node, error) {
 	ref, err := documentRef(doc.Key)
 	if err != nil {

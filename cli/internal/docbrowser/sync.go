@@ -41,6 +41,11 @@ type Sync struct {
 	mu         sync.RWMutex
 	generation uint64
 	local      localRecords
+
+	// published fingerprints the last successfully published view. A refresh
+	// whose scan reproduces that exact view writes nothing and starts no new
+	// generation, so browsers keep their cursors and answer short.
+	published string
 }
 
 // NewSync registers the authenticated sync and refresh endpoints on server.
@@ -86,9 +91,19 @@ func (s *Sync) Refresh(ctx context.Context) error {
 	for _, failure := range set.Failures {
 		retain = append(retain, failure.Name)
 	}
+	fingerprint := publishFingerprint(projects, retain, local)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.generation != 0 && fingerprint == s.published {
+		// Nothing changed since the last publication: do not write to Truss and
+		// do not start a new generation. The published view stays valid, every
+		// browser cursor stays current, and the next sync answers unchanged
+		// instead of re-sending the whole copy.
+		s.lastScan = set
+		s.local = local
+		return nil
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -105,6 +120,7 @@ func (s *Sync) Refresh(ctx context.Context) error {
 			}
 		}
 	}
+	s.published = fingerprint
 	s.lastScan = set
 	s.local = local
 	s.generation++

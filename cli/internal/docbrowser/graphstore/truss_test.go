@@ -2,9 +2,11 @@ package graphstore
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -98,4 +100,41 @@ func TestTrussEmptyLibrary(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, items)
 	require.NotEqual(t, emptied, refilled)
+}
+
+// TestTrussReplaceTooLarge pins the plain report for a library past Truss's
+// single-Replace ceiling: the error names the size, the 16777216-byte limit,
+// and how many documents it holds instead of surfacing the bare too_large
+// refusal code, and nothing is published when the refusal lands.
+func TestTrussReplaceTooLarge(t *testing.T) {
+	skipUnlessTrussHost(t)
+	root := t.TempDir()
+	storeAny, err := OpenTruss(t.Context(), filepath.Join(root, "store"), filepath.Join(root, "cache"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, storeAny.Close()) })
+	store := storeAny.(*trussStore)
+
+	// Each record stays under ddx's own 1 MiB per-record cap while twenty of
+	// them carry roughly 20 MiB of payload, past Truss's 16 MiB Replace ceiling.
+	payload := strings.Repeat("x", (1<<20)-256)
+	nodes := make([]Node, 0, 20)
+	for i := range 20 {
+		id := fmt.Sprintf("DOC-%02d", i)
+		nodes = append(nodes, Node{
+			Ref:    Ref{Type: "document", Key: [2]string{"big", id}},
+			Fields: json.RawMessage(`{"path":"big/` + id + `.md","title":"` + payload + `"}`),
+		})
+	}
+	err = store.Replace(t.Context(), []Project{{Name: "big", Nodes: nodes}}, nil)
+	require.Error(t, err)
+	message := err.Error()
+	require.Contains(t, message, "too large")
+	require.Contains(t, message, "16777216")
+	require.Contains(t, message, "20 documents")
+	require.Contains(t, message, "MiB")
+
+	// The refusal published nothing: the store still answers not-ready rather
+	// than serving a half-written library.
+	_, err = store.CopyChanges(t.Context(), "", func(json.RawMessage) error { return nil })
+	require.ErrorIs(t, err, ErrNotReady)
 }

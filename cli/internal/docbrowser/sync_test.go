@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -322,16 +323,56 @@ func TestSync(t *testing.T) {
 		require.Empty(t, final.FailedProjects)
 	})
 
+	t.Run("an unchanged refresh writes nothing and answers short", func(t *testing.T) {
+		client := newSyncClient(t)
+		fixture := &faultStore{ManagedStore: openStore(t)}
+		body := "# Body"
+		s := attachStore(t, client, fixture, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return sampleScan("sample", body), nil
+		})
+		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+		published := client.full(t, "")
+		require.Equal(t, uint64(1), s.generation)
+		require.Equal(t, 1, fixture.replaceCalls)
+
+		// Identical files scan to the identical view even though the scan reruns
+		// and its timestamp differs: the second refresh must not write to Truss
+		// nor start a new generation.
+		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+		require.Equal(t, 1, fixture.replaceCalls, "an unchanged refresh wrote to the store")
+		require.Equal(t, uint64(1), s.generation)
+
+		// Browsers keep their cursors: syncing with the published position
+		// answers the stored position and zero items — no copy header, no resend.
+		client.current(t, published.Position)
+		lines := strings.Split(strings.TrimSpace(client.sync(t, published.Position, http.StatusOK).Body.String()), "\n")
+		require.Len(t, lines, 1, "an unchanged sync must not carry a reset header")
+		require.JSONEq(t, fmt.Sprintf(`{"position":%q,"items":0}`, published.Position), lines[0])
+
+		// A changed document publishes normally again.
+		body = "# Changed"
+		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+		require.Equal(t, 2, fixture.replaceCalls)
+		require.Equal(t, uint64(2), s.generation)
+		updated := client.full(t, "")
+		require.True(t, updated.Reset)
+		require.Equal(t, "# Changed", updated.BodyFor("sample", "doc"))
+	})
+
 	t.Run("a failing replace keeps the last published view", func(t *testing.T) {
 		client := newSyncClient(t)
 		fixture := &faultStore{ManagedStore: openStore(t)}
+		body := "# Body"
 		s := attachStore(t, client, fixture, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
-			return sampleScan("sample", "# Body"), nil
+			return sampleScan("sample", body), nil
 		})
 		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
 		published := client.full(t, "")
 		require.Equal(t, uint64(1), s.generation)
 
+		// An unchanged refresh would skip the store entirely, so change the body:
+		// the next refresh attempts a real write, and the broken store refuses it.
+		body = "# Changed while the store is broken"
 		fixture.mode = "replace broken"
 		failed := client.post("/api/refresh", nil, true)
 		require.Equal(t, http.StatusInternalServerError, failed.Code)
@@ -386,14 +427,16 @@ func attachStore(t *testing.T, client syncTestClient, store graphstore.ManagedSt
 // faultStore injects failures into an otherwise real Truss store.
 type faultStore struct {
 	graphstore.ManagedStore
-	mode      string
-	gate      chan struct{}
-	started   chan struct{}
-	announced sync.Once
-	released  sync.Once
+	mode         string
+	replaceCalls int
+	gate         chan struct{}
+	started      chan struct{}
+	announced    sync.Once
+	released     sync.Once
 }
 
 func (s *faultStore) Replace(ctx context.Context, projects []graphstore.Project, retain []string) error {
+	s.replaceCalls++
 	if s.mode == "replace broken" {
 		return errors.New("replace failed")
 	}

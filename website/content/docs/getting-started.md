@@ -85,6 +85,11 @@ ddx doc graph
 ddx doc browse
 ```
 
+The document browser keeps its graph in the Truss store carried inside the DDx
+binary. It starts on Linux (amd64, arm64) and Apple-silicon Macs running as a
+non-root user; on Windows, Intel Macs and root sessions `ddx doc browse` stops
+with the reason while every other command above works unchanged.
+
 ## Update
 
 Check for updates:

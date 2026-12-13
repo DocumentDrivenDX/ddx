@@ -7,6 +7,8 @@ description: "DDx platform capabilities — stable, beta, and planned."
 
 Put your documents in `docs/` and run `ddx doc browse` from the project.
 Follow links between requirements, designs, and tests in the local browser.
+The browser's index runs on the Truss store built into DDx; it starts on
+Linux (amd64, arm64) and Apple-silicon Macs as a non-root user.
 
 ## Links and review
 
