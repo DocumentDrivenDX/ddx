@@ -179,7 +179,6 @@ project-specific structural analyzers under `cli/tools/lint/`:
 | --------------- | ------------------------------------------------------------------------------------------------ | ----------------------------- |
 | `evidencelint`  | FEAT-022 no-unbounded-prompts: blocks unbounded data flowing into agent prompts and egress.      | source comments               |
 | `runtimelint`   | SD-024 §Stage 4: forbids durable-knob fields on `*Runtime` structs and reintroduction of legacy `*Options` types. | source comments |
-| `routinglint`   | FEAT-006 routing cleanup: forbids reintroduction of the compensating DDx-side routing helpers and flags retired by ddx-3bd7396a. | [docs/dev/routing-lint.md](docs/dev/routing-lint.md) |
 
 All three run on every push/PR via `lefthook run ci`. Run any of them
 locally with `go run ./tools/lint/<name>/cmd/<name> ./...` from `cli/`.

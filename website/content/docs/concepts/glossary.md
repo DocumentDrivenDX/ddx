@@ -3,95 +3,12 @@ title: Glossary
 weight: 4
 ---
 
-Quick definitions for the terms used across the DDx docs.
-
-## Acceptance Criteria
-
-The checked items on a bead that define when the bead is complete. Reviews
-check the criteria, not the developer's memory of the conversation. See
-[Architecture: Bead Lifecycle](../architecture/#bead-lifecycle).
-
-## Bead
-
-A self-contained unit of work with an ID, title, description, acceptance
-criteria, labels, and a dependency DAG edge set. Beads live in the project's
-bead store as JSONL. Anything an agent does should be against a bead.
-
-## Bead Store
-
-The on-disk JSONL store of beads inside the project (`<projectRoot>/.ddx/beads/`).
-Diffable, mergeable, branch-aware. Importable from and exportable to `bd`/`br`.
-
-## Document Library
-
-The structured collection of agent-facing artifacts in a project — prompts,
-personas, patterns, templates, MCP server registry, and more. Versioned in
-git, syncable across projects.
-
-## Harness
-
-A specific agent runtime that the agent service can dispatch to — for
-example `claude`, `codex`, `gemini`, or a local `qwen` endpoint. All
-harnesses speak the same prompt envelope.
-
-## HELIX
-
-The workflow methodology project that sits on top of DDx. Owns phases,
-gates, supervisory dispatch, and bounded actions. HELIX is one valid
-workflow on top of DDx; alternatives can exist.
-
-## Persona
-
-A reusable document that shapes how an agent behaves — for example
-`code-reviewer`, `implementer`, `test-engineer`, `architect`. Personas are
-composed into prompts when their bound role is dispatched.
-
-## Plugin
-
-A package of DDx resources installed under a project. Plugins ship
-templates, patterns, prompts, personas, and other artifacts. The default
-DDx plugin lives at `<projectRoot>/.ddx/plugins/ddx/` after `ddx init`.
-
-## Project-Local
-
-A DDx design property: install operations only write under `<projectRoot>`,
-never under `~/`. Cloning the repo gives a collaborator the full DDx
-surface for the project. The installed CLI is shared across projects.
-
-## Prompt Envelope
-
-The structured composition of bead context, persona, project config, and
-relevant patterns that the agent service hands to a harness. The envelope
-is what makes harnesses interchangeable.
-
-## Comparison Review
-
-A multi-agent review workflow where several harnesses review the same work
-and a configured policy such as `majority` decides the outcome. Implemented
-through skills like `compare-prompts` and `adversarial-review`.
-
-## Ready Queue
-
-The subset of beads whose dependencies are all closed — the work that's
-pickable right now. Surfaced via `ddx bead ready`.
-
-## Role
-
-An abstract function (e.g. "the reviewer", "the implementer") that a
-project binds to a specific persona in `.ddx.yml`. Bindings select the persona associated with a role.
-
-## Skill
-
-An agent-facing capability surface installed under `<projectRoot>/.claude/skills/`
-or `<projectRoot>/.agents/skills/`. DDx ships a single consolidated `ddx`
-skill rather than a fleet of small ones.
-
-## Platform and Workflow
-
-The architectural separation between **DDx** (platform primitives) and
-**HELIX** (workflow methodology). Each layer is independently useful and
-replaceable. See [the overview](../).
-
-## Worktree (Isolated)
-
-A separate Git working directory for an agent or developer to edit files independently.
+| Term | Meaning |
+| --- | --- |
+| Document | A Markdown file with DDx metadata. |
+| Document ID | The stable ID in `ddx.id` used by other documents to link to it. |
+| Dependency | A document listed in `depends_on` because its content informs the current one. |
+| Review stamp | A record of what the reviewer saw when reviewing a document. |
+| Stale | A document that needs review because related material changed. |
+| Persona | Reusable instructions for a role such as reviewer or architect. |
+| Plugin | A package of resources such as documents, prompts, personas, or templates. |

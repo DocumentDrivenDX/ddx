@@ -47,7 +47,7 @@ func TestPreCommitGoTestFailsWhenAnyPackageFails(t *testing.T) {
 	fakeGo := `#!/bin/sh
 case "$*" in
   *"./cmd"*) echo "cmd failed"; exit 7 ;;
-  *"./internal/agent"*) echo "agent passed"; exit 0 ;;
+  *"./internal/config"*) echo "config passed"; exit 0 ;;
   *) echo "unexpected args: $*" >&2; exit 2 ;;
 esac
 `
@@ -55,11 +55,11 @@ esac
 
 	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "lefthook-go-test.sh"))
 	require.NoError(t, err)
-	cmd := exec.Command("sh", script, "./cmd/bead.go", "./internal/agent/types.go")
+	cmd := exec.Command("sh", script, "./cmd/config.go", "./internal/config/types.go")
 	cmd.Dir = tmp
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
 	require.Error(t, err, "a failing first package must make the hook script fail even if a later package passes")
 	assert.Contains(t, string(out), "cmd failed")
-	assert.Contains(t, string(out), "agent passed")
+	assert.Contains(t, string(out), "config passed")
 }

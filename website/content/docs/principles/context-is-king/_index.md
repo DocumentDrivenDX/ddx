@@ -48,20 +48,6 @@ and tunable.
 
 See `docs/helix/00-discover/research/RSCH-004-context-is-king.md`.
 
-## DDx response
+## Using DDx
 
-- **The document library** is structured retrieval surface: typed
-  artifacts (specs, personas, templates, patterns), addressable IDs,
-  and explicit `depends_on` edges so a bead can be assembled with
-  exactly the context it needs and no more.
-- **Beads carry only their description and AC** into the bead prompt;
-  governing references are pulled by ID, not inlined wholesale.
-- **Personas** keep system prompts short and role-specific rather than
-  catch-all, so the per-call context budget is spent on the task, not
-  on instructions about being an assistant.
-- **Harness configs and review-finding threading** shape the brief at
-  retry time: only the unmet AC items and their review notes carry
-  forward, not the full prior transcript.
-- **`.ddx/executions/`** captures what was actually sent, so the brief
-  itself is observable and tunable rather than an opaque side-effect of
-  the loop.
+Use `ddx doc deps` to find governing documents and `ddx doc browse` to follow their links. Choose the material that helps explain the task.

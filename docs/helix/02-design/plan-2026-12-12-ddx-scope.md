@@ -73,8 +73,8 @@ counts are production/test Go.
 | **C** | DDx stops writing to git when it sets up, installs, updates or stamps. **Built, not merged yet** | about +1,740/−2,100 | – | Large |
 | **D** | Give the document browser its own folder | 18 files moved, about 200 lines | pull request 72 | Medium |
 | **E** | Delete the server, its pages and the work loop commands | −98,700/−58,900 and −38,700 web lines | C, D | Medium |
-| **F** | Delete the agent package and the remaining commands around it | −69,400/−109,400 | E, and the skills have stopped calling `bead review` | Medium |
-| **G** | Delete the tracker | −17,300/−22,700 | F, and the skills have stopped calling the acceptance checks | Medium |
+| **F** | Delete the agent package and the remaining commands around it | −69,400/−109,400 | E | Medium |
+| **G** | Delete the tracker | −17,300/−22,700 | F and the updated acceptance-check callers | Medium |
 | **H** | Shrink what is left, fix the public text | −2,100/−5,000 or more | G | Large |
 | **I** | Take DDx's own tracker data out of the checkout | about 2,200 files, 47 MB | G, and the three gates listed there | Small, after a person checks the gates |
 
@@ -234,10 +234,35 @@ folders and is checked by a file list and a build.
   Vale in `ddx doc prose`, the tool and network checks in `ddx doctor`, the document
   browser's own database, and the tracker's checks and hooks until G.
 
+**Release gate: publish compatible skills.** The reviewed ddx-library changes
+can be copied into Part G before publication. Publish the updated callers of
+`bead lint`, `bead validate-ready`, `bead ac-check`, and `bead review` with
+the combined release. These are the locations in the previously published
+versions checked for Part F.
+
+| Repository | File | Lines |
+| --- | --- | --- |
+| `DocumentDrivenDX/ddx-library` | `skills/ddx/reference/review.md` | 6, 22, 28, 145–146, 154 |
+| `DocumentDrivenDX/ddx-library` | `skills/ddx/bead-breakdown/SKILL.md` | 85 |
+| `DocumentDrivenDX/ddx-library` | `skills/ddx/SKILL.md` | 135, 153 |
+| `DocumentDrivenDX/ddx-library` | `skills/ddx/adversarial-review/SKILL.md` | 23, 181, 201–202 |
+| `easel/easel-skills` | `skills/sloptimizer/references/adapters-ddx.md` | 9–12 |
+| `easel/easel-skills` | `plugins/all/skills/sloptimizer/references/adapters-ddx.md` | 9–12 |
+| `easel/easel-skills` | `plugins/sloptimizer/skills/sloptimizer/references/adapters-ddx.md` | 9–12 |
+
+**Part F implementation.** The tracker write lock moved to `internal/gitlock`
+until G. Old worktree-root lookup remains for tracker claim reconciliation and
+the init guard. `ddx doctor --fix` and the default Git repo health diagnostic
+were retired. The independent Git config health hook stays. Earlier DDx
+settings and execution data remain on disk. Fizeau already runs agents and
+no code transfers to it under ADR-031. The currently recorded demos do not
+invoke Part F commands. Demo 06 already requires the older `ddx agent` CLI and
+is skipped in the recording workflow.
+
 ### G. Tracker
 
-- **Not before** the skills that call `bead lint`, `validate-ready` and `ac-check` have
-  changed and that change is published.
+- **Skills:** the document-tool branch of ddx-library removes the old command
+  calls. Sync the copies here. Publication gates the combined release.
 - **Folders:** `cli/internal/bead`, `cmd/bead*.go`, `internal/gitlock`, `lockmetrics`,
   `jsonl`, the lock linter.
 - **First move the file lock.** The safe writer uses it and stays. `lock_unix.go` and
@@ -255,18 +280,50 @@ folders and is checked by a file list and a build.
   project that has `.ddx/beads.jsonl` passes `doctor`, `doc validate` and `install`, and
   the file's hash does not change.
 
+**Part G implementation.** The shared advisory lock moved to `safewrite`.
+The repository's historical data and merge guard stay in place. The optional
+production reachability check detects unreachable functions without reading
+old project records. Demos 04–06 now use the document graph and Git history,
+and demo 07 remains the document quickstart. The pre-Part-C binary also
+reports no personas after plain init in a fresh home. Installing the default
+project plugin remains a separate step.
+
 ### H. The rest
 
 - **Files:** `config`, `ddxroot` (no repositories or worktree list in the user's data
   folder: after G nothing calls `Path` and `JoinProject`, which create them), `doctor`, `evidence` (one constant moves to `docgraph`), unused parts of
   `internal/git`; hooks and scripts that guard deleted code; README, website,
-  library skills and prompts.
+  library skills, personas and prompts.
 - **Release blockers.** Remove server guidance in `website/content/docs/concepts/_index.md`,
   `website/content/docs/concepts/architecture.md`, `website/content/docs/concepts/software-factory.md`
   and `website/content/docs/ecosystem/_index.md`. Update the recording at
-  `website/static/demos/08-helix-quickstart.cast` and update the shipped skills
-  that teach `ddx run`, `ddx try` or `ddx work` before release.
+  `website/static/demos/08-helix-quickstart.cast` only if the DDx quickstart
+  runs on the document tool. The HELIX DDx install guide still requires the
+  old commands, so H removes this recording. Update shipped skills that
+  teach the retired commands before release.
+- **Part F review found additional release blockers.** Update or retire
+  `docs/exec-consumer-guide.md`, `docs/agent-execute.md`,
+  `docs/docker-attempt-build-environments.md`, `docs/prose-quality.md:121`,
+  `library/artifacts/met/{template,prompt,examples}.md`,
+  `library/artifacts/operator-prompt/template.md:28`,
+  `website/content/docs/concepts/architecture.md:187-190`,
+  `website/content/docs/skills.md:40,57`, `website/content/features/_index.md:50`,
+  `scripts/test-doc-snippets.sh`, `scripts/capture-omlx-fixture.sh`, and
+  `scripts/eval-skill.sh`, and the former full-journey prompts in
+  `scripts/demos/prompts/`. Clean up stale comments in
+  `cli/cmd/artifact_authoring.go:254`, `.gitignore:480`, and `lefthook.yml:31`.
+  Part G removed the retired worktree diagnostic in `cli/cmd/doctor.go:1043`
+  and the acceptance settings in `cli/internal/config/types.go:57` identified
+  by the Part F review.
+  Drop the unused evidence helpers in `caps.go`, `diff.go`, and
+  `DelimitUntrustedData`, plus `ddxroot.SetMasterWorktree` and the unused config
+  helpers `ResolveLibraryResource`, `NewConfigLoader`, and `DetectConfigFormat`.
 - **Keep:** `internal/git/exec.go`, the repository lookup, and the `merge-policy` hook.
+- **Part G review follow-up.** Refreshing shipped skills removes only retired
+  paths confirmed in the old skill inventory. The safe writer backs them
+  up, the preview lists removals, and custom additions and links stay put.
+  The named release blockers also include the old tracker-only guides,
+  `.helix/context.md`, `docs/dev/engineering-principles.md`, and persona examples.
 - **Proof:** the site builds and has no command page for a removed command. The three trial projects below pass.
 
 ### I. DDx's own tracker data
@@ -292,7 +349,7 @@ folders and is checked by a file list and a build.
 | --- | --- | --- |
 | HELIX | Its context digest scripts and test read the tracker file directly, the recorded demos assert `ddx bead` commands, and its install document teaches the queue. The install tests keep working | pull request I |
 | `ddx-library` | The `ddx` skill, its tracker and work pages, and `evals/routing.jsonl:7-14` | the release |
-| `easel-skills` | Three copies of the sloptimizer adapter call `bead lint`, `validate-ready`, `ac-check` and `review`; `doc prose` stays. The adversarial-review adapter offers `ddx run` beside two other ways | F for `review`, G for the rest, the release for `run` |
+| `easel-skills` | Three copies of the sloptimizer adapter call `bead lint`, `validate-ready`, `ac-check` and `review`; `doc prose` stays. The adversarial-review adapter offers `ddx run` beside two other ways | the combined release |
 | Private projects with a live queue | Two have large ones: 185 and 56 open rows with dependencies. They stay on the old release or move their work themselves | upgrading |
 | One private project | Its CI checks an index kept in the tracker file. The check reads the file itself and does not need DDx. The project replaces the check or takes over the file | pull request I |
 | `stemma` | Nothing found | – |

@@ -24,13 +24,13 @@ func interactiveStewardRepoRoot(t *testing.T) string {
 }
 
 type routeFixture struct {
-	Phrase                 string   `json:"phrase"`
-	Mode                   string   `json:"mode"`
-	References             []string `json:"references"`
-	QueueCommands          []string `json:"queue_commands"`
-	TrackerMutationAllowed bool     `json:"tracker_mutation_allowed"`
-	CodeEditsAllowed       bool     `json:"code_edits_allowed"`
-	ExpectedNextAction     string   `json:"expected_next_action"`
+	Phrase             string   `json:"phrase"`
+	Mode               string   `json:"mode"`
+	References         []string `json:"references"`
+	Commands           []string `json:"commands"`
+	DocEditsAllowed    bool     `json:"doc_edits_allowed"`
+	CodeEditsAllowed   bool     `json:"code_edits_allowed"`
+	ExpectedNextAction string   `json:"expected_next_action"`
 }
 
 func loadRouteFixtures(t *testing.T, root string) []routeFixture {
@@ -57,106 +57,54 @@ func loadRouteFixtures(t *testing.T, root string) []routeFixture {
 	return fixtures
 }
 
-// TestDDxInteractiveStewardRouteFixtures validates the route fixture schema,
-// required phrases, negative cases, phase output contract names, and expected
-// queue/code/tracker permissions.
+// TestDDxInteractiveStewardRouteFixtures verifies routes, references, and edit permissions.
 func TestDDxInteractiveStewardRouteFixtures(t *testing.T) {
 	root := interactiveStewardRepoRoot(t)
 	fixtures := loadRouteFixtures(t, root)
+	assert.GreaterOrEqual(t, len(fixtures), 15)
 
-	assert.GreaterOrEqual(t, len(fixtures), 15, "routing.jsonl must have at least 15 rows")
-
-	// Build phrase index for targeted assertions.
-	phraseIndex := make(map[string]routeFixture, len(fixtures))
+	skillDir := filepath.Join(root, "library", "skills", "ddx")
+	byPhrase := make(map[string]routeFixture, len(fixtures))
 	for _, fix := range fixtures {
-		phraseIndex[fix.Phrase] = fix
-	}
-
-	// --- Required schema fields on every row ---
-	for _, fix := range fixtures {
-		assert.NotEmpty(t, fix.Phrase, "fixture has empty phrase")
-		assert.NotEmpty(t, fix.Mode, "phrase %q: empty mode", fix.Phrase)
-		assert.NotNil(t, fix.References, "phrase %q: nil references", fix.Phrase)
-		assert.NotNil(t, fix.QueueCommands, "phrase %q: nil queue_commands", fix.Phrase)
-		assert.NotEmpty(t, fix.ExpectedNextAction, "phrase %q: empty expected_next_action", fix.Phrase)
-	}
-
-	// --- Required phrases (AC 5) ---
-	requiredPhrases := []string{
-		"what should I work on next",
-		"what's blocking the queue now",
-		"review with fresh eyes",
-		"fold in this guidance and review again",
-		"break this down into specs and beads",
-		"make this testable",
-		"implement the top ready bead",
-		"ddx work --once",
-	}
-	for _, phrase := range requiredPhrases {
-		_, ok := phraseIndex[phrase]
-		assert.True(t, ok, "missing required phrase: %q", phrase)
-	}
-
-	// --- Negative cases: broad interactive-steward prompts must not allow code edits ---
-	interactivePhrases := []string{
-		"what should I work on next",
-		"what's blocking the queue now",
-		"review with fresh eyes",
-		"fold in this guidance and review again",
-	}
-	for _, phrase := range interactivePhrases {
-		fix, ok := phraseIndex[phrase]
-		if !ok {
-			continue
-		}
-		assert.Equal(t, "interactive-steward", fix.Mode,
-			"phrase %q should route to interactive-steward mode", phrase)
-		assert.False(t, fix.CodeEditsAllowed,
-			"phrase %q should not allow code edits in interactive-steward mode", phrase)
-	}
-
-	// --- Positive case: explicit worker commands route to bead_execution ---
-	if fix, ok := phraseIndex["ddx work --once"]; ok {
-		assert.Equal(t, "bead_execution", fix.Mode,
-			"'ddx work --once' should be bead_execution mode")
-	}
-	if fix, ok := phraseIndex["drain the queue"]; ok {
-		assert.Equal(t, "bead_execution", fix.Mode,
-			"'drain the queue' should be bead_execution mode")
-	}
-
-	// --- "implement the top ready bead" is direct implementation only ---
-	if fix, ok := phraseIndex["implement the top ready bead"]; ok {
-		assert.Equal(t, "direct_user_implementation", fix.Mode,
-			"explicit implementation verb must be direct_user_implementation")
-		assert.True(t, fix.CodeEditsAllowed,
-			"'implement the top ready bead' must allow code edits")
-	}
-
-	// --- Phase output contract names must appear in expected_next_action values ---
-	actionValues := make(map[string]bool, len(fixtures))
-	for _, fix := range fixtures {
-		actionValues[fix.ExpectedNextAction] = true
-	}
-	for _, phase := range []string{"orient", "plan"} {
-		assert.True(t, actionValues[phase],
-			"phase output contract %q not represented in any fixture's expected_next_action", phase)
-	}
-
-	// --- interactive-steward fixtures must reference interactive.md ---
-	for _, fix := range fixtures {
-		if fix.Mode != "interactive-steward" {
-			continue
-		}
-		hasInteractive := false
+		assert.NotEmpty(t, fix.Phrase)
+		assert.NotEmpty(t, fix.Mode, "%q", fix.Phrase)
+		assert.NotEmpty(t, fix.References, "%q", fix.Phrase)
+		assert.NotNil(t, fix.Commands, "%q", fix.Phrase)
+		assert.NotEmpty(t, fix.ExpectedNextAction, "%q", fix.Phrase)
+		assert.NotContains(t, byPhrase, fix.Phrase)
+		byPhrase[fix.Phrase] = fix
 		for _, ref := range fix.References {
-			if ref == "reference/interactive.md" {
-				hasInteractive = true
-				break
-			}
+			assert.FileExists(t, filepath.Join(skillDir, ref))
 		}
-		assert.True(t, hasInteractive,
-			"phrase %q (interactive-steward) must reference reference/interactive.md", fix.Phrase)
+		for _, command := range fix.Commands {
+			assert.Regexp(t, `^ddx (doc|artifact|persona|plugin|doctor|version)( |$)`, command)
+		}
+		if fix.Mode == "interactive-steward" {
+			assert.False(t, fix.CodeEditsAllowed, "%q", fix.Phrase)
+			assert.Contains(t, fix.References, "reference/interactive.md")
+		}
+	}
+
+	for phrase, want := range map[string]struct {
+		mode, action        string
+		docEdits, codeEdits bool
+	}{
+		"what should I work on next":             {"interactive-steward", "plan", false, false},
+		"what's blocking us now":                 {"interactive-steward", "orient", false, false},
+		"review with fresh eyes":                 {"interactive-steward", "fresh-eyes_review", false, false},
+		"fold in this guidance and review again": {"interactive-steward", "fold_guidance", false, false},
+		"break this down into specs and tasks":   {"interactive-steward", "breakdown", true, false},
+		"make this testable":                     {"interactive-steward", "breakdown", true, false},
+		"implement the first task in the plan":   {"direct_user_implementation", "implement", true, true},
+		"validate the docs":                      {"documents", "report", false, false},
+		"review this":                            {"review", "review", false, false},
+	} {
+		fix, ok := byPhrase[phrase]
+		require.True(t, ok, "missing fixture for %q", phrase)
+		assert.Equal(t, want.mode, fix.Mode, "%q", phrase)
+		assert.Equal(t, want.action, fix.ExpectedNextAction, "%q", phrase)
+		assert.Equal(t, want.docEdits, fix.DocEditsAllowed, "%q", phrase)
+		assert.Equal(t, want.codeEdits, fix.CodeEditsAllowed, "%q", phrase)
 	}
 }
 
@@ -167,31 +115,35 @@ func TestDDxSkillCopiedTreesMatchSource(t *testing.T) {
 	srcDir := filepath.Join(root, "library", "skills", "ddx")
 
 	copyDirs := []string{
+		filepath.Join(root, ".agents", "skills", "ddx"),
+		filepath.Join(root, ".claude", "skills", "ddx"),
 		filepath.Join(root, "cli", "internal", "skills", "ddx"),
 		filepath.Join(root, "cli", "internal", "registry", "defaultplugin", "library", "skills", "ddx"),
 	}
 
-	touchedFiles := []string{
-		"SKILL.md",
-		"reference/agents.md",
-		"reference/interactive.md",
-		"reference/status.md",
-		"reference/work.md",
-		"reference/review.md",
-		"evals/routing.jsonl",
+	collect := func(dir string) map[string]string {
+		files := make(map[string]string)
+		err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(dir, path)
+			if err != nil {
+				return err
+			}
+			body, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			files[rel] = string(body)
+			return nil
+		})
+		require.NoError(t, err)
+		return files
 	}
 
-	for _, rel := range touchedFiles {
-		srcPath := filepath.Join(srcDir, rel)
-		srcContent, err := os.ReadFile(srcPath)
-		require.NoError(t, err, "source file missing: %s", rel)
-
-		for _, copyDir := range copyDirs {
-			copyPath := filepath.Join(copyDir, rel)
-			copyContent, err := os.ReadFile(copyPath)
-			require.NoError(t, err, "copy missing at %s", copyPath)
-			assert.Equal(t, string(srcContent), string(copyContent),
-				"stale copy: %s does not match source %s", copyPath, srcPath)
-		}
+	source := collect(srcDir)
+	for _, dir := range copyDirs {
+		assert.Equal(t, source, collect(dir), "stale skill tree at %s", dir)
 	}
 }

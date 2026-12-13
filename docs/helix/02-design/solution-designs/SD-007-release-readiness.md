@@ -84,8 +84,7 @@ Tests exercise the built binary in a temp git repo:
 ```
 ddx init → ddx list → ddx doctor → ddx persona list →
 ddx persona bind code-reviewer strict-code-reviewer →
-ddx bead create --title "Test" --type task →
-ddx bead list
+ddx doc validate → ddx doc graph
 ```
 
 Each step asserts exit code 0 and expected output fragments. Tests are added
@@ -98,8 +97,9 @@ scripts/demos/
 ├── 01-install.sh          # curl install + verify
 ├── 02-init-explore.sh     # ddx init, list, doctor
 ├── 03-plugin-install.sh   # ddx plugin install helix
-├── 04-project-create.sh   # one-shot task tracker via HELIX
-└── 05-evolve-feature.sh   # add feature to tracker via HELIX
+├── 04-project-create.sh   # create and validate a document graph
+├── 05-evolve-feature.sh   # inspect a feature change in Git
+└── 06-full-journey.sh     # review a changed dependency
 ```
 
 Each script sources a shared `_lib.sh` for:

@@ -7,9 +7,7 @@ ddx:
     - helix.prd
     - product-vision
     - FEAT-001
-    - FEAT-004
     - FEAT-005
-    - FEAT-006
     - FEAT-007
     - FEAT-011
     - FEAT-012
@@ -56,7 +54,7 @@ asset references and embed the verified bundle in the Go binaries.
 
 ## Migration
 
-The [scope plan](plan-2026-12-12-ddx-scope.md) sequences the removal of the
-remaining agent and tracker code. Tracker records and evidence from earlier
-releases retain their Git history. The document browser keeps its separate
-loopback listener.
+The [scope plan](plan-2026-12-12-ddx-scope.md) lists the remaining release work.
+Older execution worktrees and project records stay on disk through the upgrade.
+Tracker records and evidence committed by earlier releases remain in Git
+history. The document browser keeps its separate loopback listener.

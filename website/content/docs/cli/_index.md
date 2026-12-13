@@ -23,35 +23,7 @@ ddx init              # Initialize DDx in a project
 ddx doctor            # Check installation health and diagnose issues
 ddx upgrade           # Upgrade DDx binary to latest release version
 ddx update            # Update toolkit resources from master repository
-ddx status            # Show version and sync status
-```
-
-## Bead Tracker
-
-Beads are work items with dependencies, claims, and status. The tracker is
-the substrate workflow tools (like HELIX) drive execution against.
-
-```bash
-# CRUD
-ddx bead create "Title" --type task
-ddx bead show <id>
-ddx bead update <id> --claim
-ddx bead close <id>
-
-# Query and filter
-ddx bead list
-ddx bead ready              # unblocked beads
-ddx bead blocked            # beads waiting on deps
-ddx bead status
-
-# Dependency DAG
-ddx bead dep add <id> <dep>
-ddx bead dep remove <id> <dep>
-ddx bead dep tree <id>
-
-# JSONL interchange with bd / br
-ddx bead import <file>
-ddx bead export
+ddx version           # Show the installed version
 ```
 
 ## Documents
@@ -59,6 +31,7 @@ ddx bead export
 ```bash
 ddx doc validate
 ddx doc graph
+ddx doc changed
 ddx doc browse
 ```
 

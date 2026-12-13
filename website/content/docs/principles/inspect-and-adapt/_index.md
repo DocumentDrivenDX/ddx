@@ -32,12 +32,8 @@ breakdowns, role confusion, missing verification, termination failures
 verify another against. The acceptance criteria are the anchor. Without
 them, the loop has nothing to inspect, so it cannot adapt.
 
-DDx commits to running on its own queue, paying its own bills, and
-adjusting the harnesses, prompts, and process when the numbers say to.
-The metrics that matter are throughput (closed beads per unit time),
-cost (dollars per closed bead), quality (review-pass rate, regression
-rate), and cycle time (queue to merge). The factory must expose these,
-not bury them, and treat unfavorable trends as signals.
+Record the evidence each review used and the changes it led to. Compare
+subsequent revisions against the same acceptance criteria.
 
 ## Evidence
 
@@ -58,23 +54,6 @@ not bury them, and treat unfavorable trends as signals.
 
 See `docs/helix/00-discover/research/RSCH-010-inspect-and-adapt.md`.
 
-## DDx response
+## Using DDx
 
-- **Generate-then-review for every bead.** The implementation attempt
-  produces a commit; the review pass re-checks against the same
-  `<acceptance>` items the executor saw, with each AC item needing a
-  specific, addressable piece of evidence.
-- **Failed reviews reopen the bead** and escalate to a stronger model,
-  with review findings threaded into the retry prompt as a
-  `<review-findings>` section — directly mirroring Self-Refine's
-  critique-and-revise loop, but with the critic's output preserved as
-  durable input to the next attempt.
-- **Multi-model review workflows** such as `compare-prompts` and
-  `adversarial-review` apply the same pattern with independent critics,
-  in line with REF-027's evaluator-optimizer pattern.
-- **The acceptance criteria are the anchor** that MAST identifies as
-  load-bearing. Without them, the loop has nothing to inspect.
-- **Execution evidence aggregates into per-bead and per-harness
-  metrics**, and routine retros against the queue inform spec,
-  harness, and routing changes — the inspect-and-adapt loop applied
-  to the factory itself, not just to a single bead.
+Use document history to see what changed. Use `ddx doc stale` to find downstream documents to review after a change.

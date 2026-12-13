@@ -4,13 +4,11 @@
 # Usage:
 #   scripts/build-fixture-repo.sh <dest> [--profile minimal|standard|multi-project|federated]
 #
-# Env:
-#   DDX_BIN   path to the ddx binary used for seeding (default: ddx from PATH)
-#
 # Cleanup is the caller's responsibility (rm -rf <dest>).
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROFILE="minimal"
 DEST=""
 
@@ -19,13 +17,11 @@ usage() {
 Usage: build-fixture-repo.sh <dest> [--profile minimal|standard|multi-project|federated]
 
 Profiles:
-  minimal        empty .ddx/ (config + empty beads.jsonl), no seeded data
-  standard       .ddx/ + 5 mixed-priority sample beads
-  multi-project  two registered projects (proj-a, proj-b); proj-a seeded
-  federated      hub/ + spoke/ projects (each ddx-initialized; federation handshake not registered)
+  minimal        one project with DDx configuration
+  standard       one project with a sample document
+  multi-project  two projects (proj-a and proj-b); proj-a has a sample document
+  federated      hub and spoke projects; hub has a sample document
 
-Env:
-  DDX_BIN  path to the ddx binary (default: ddx from PATH)
 USAGE
 }
 
@@ -50,12 +46,6 @@ if [[ -z "$DEST" ]]; then
   echo "build-fixture-repo: <dest> is required" >&2
   usage >&2
   exit 2
-fi
-
-DDX_BIN="${DDX_BIN:-ddx}"
-if ! command -v "$DDX_BIN" >/dev/null 2>&1; then
-  echo "build-fixture-repo: ddx binary not found (DDX_BIN=$DDX_BIN); set DDX_BIN or add ddx to PATH" >&2
-  exit 3
 fi
 
 # Resolve to absolute path so cd-ing around doesn't break us.
@@ -94,7 +84,6 @@ library:
     url: https://github.com/DocumentDrivenDX/ddx-library
     branch: main
 YAML
-    : > .ddx/beads.jsonl
 
     cat > .gitignore <<'EOF'
 .ddx/agent-logs/
@@ -116,19 +105,16 @@ EOF
   )
 }
 
-# seed_standard_beads <abs-dir>: adds 5 mixed-priority sample beads + commits.
-seed_standard_beads() {
+# seed_document <abs-dir>: adds a sample document and commits it.
+seed_document() {
   local dir="$1"
+  mkdir -p "$dir/docs"
+  printf '%s\n' '---' 'ddx:' '  id: FEAT-001' '---' '# Save a link' > "$dir/docs/feature.md"
   (
     cd "$dir"
-    "$DDX_BIN" bead create "Sample: lint cleanup"        --priority 1 --labels "phase:1,kind:chore"  --description "Pretend lint cleanup."   --acceptance "lint passes" >/dev/null
-    "$DDX_BIN" bead create "Sample: add docs"            --priority 2 --labels "phase:1,kind:docs"   --description "Pretend docs write-up." --acceptance "doc exists"  >/dev/null
-    "$DDX_BIN" bead create "Sample: refactor API"        --priority 0 --labels "phase:2,kind:refactor" --description "Pretend refactor."    --acceptance "tests green" >/dev/null
-    "$DDX_BIN" bead create "Sample: write tests"         --priority 2 --labels "phase:1,kind:test"   --description "Pretend new tests."     --acceptance "coverage up" >/dev/null
-    "$DDX_BIN" bead create "Sample: investigate flake"   --priority 3 --labels "phase:2,kind:bug"    --description "Pretend flake hunt."    --acceptance "rootcause"  >/dev/null
-
-    git add .ddx/beads.jsonl
-    git commit -q -m "chore: seed sample beads"
+    source "$SCRIPT_DIR/clear-git-local-env.sh"
+    git add docs/feature.md
+    git commit -q -m "Add sample feature document"
   )
 }
 
@@ -138,17 +124,17 @@ case "$PROFILE" in
     ;;
   standard)
     create_project "$DEST"
-    seed_standard_beads "$DEST"
+    seed_document "$DEST"
     ;;
   multi-project)
     create_project "$DEST/proj-a"
     create_project "$DEST/proj-b"
-    seed_standard_beads "$DEST/proj-a"
+    seed_document "$DEST/proj-a"
     ;;
   federated)
     create_project "$DEST/hub"
     create_project "$DEST/spoke"
-    seed_standard_beads "$DEST/hub"
+    seed_document "$DEST/hub"
     ;;
   *)
     echo "build-fixture-repo: unknown profile: $PROFILE" >&2

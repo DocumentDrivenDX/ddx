@@ -5,7 +5,7 @@
 //
 //	go test -json ./... | go run ./tools/test-timing
 //	go run ./tools/test-timing -n 30 < test-output.json
-//	go run ./tools/test-timing -timeout 600 -headroom-pct 20 -fail-on-headroom-loss -package internal/agent < test-output.json
+//	go run ./tools/test-timing -timeout 600 -headroom-pct 20 -fail-on-headroom-loss -package internal/docbrowser < test-output.json
 package main
 
 import (

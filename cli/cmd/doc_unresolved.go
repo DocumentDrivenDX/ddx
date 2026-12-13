@@ -39,6 +39,11 @@ func (f *CommandFactory) newDocUnresolvedCommand() *cobra.Command {
 			incomplete := len(set.Failures) > 0
 			documents := 0
 			for _, project := range set.Projects {
+				if project.DefaultDocs {
+					if _, err := fmt.Fprintf(stderr, "Using the docs/ folder for %s because no document roots are configured.\n", terminalField(project.Name)); err != nil {
+						return err
+					}
+				}
 				documents += len(project.Documents)
 				for _, issue := range project.Issues {
 					incomplete = incomplete || issue.Incomplete()

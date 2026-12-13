@@ -8,7 +8,7 @@ description: |
   plan", "sharpen this plan", "pressure-test this", "get a second opinion",
   "critique this", "what does codex think", "peer review", or any phrasing
   that asks for external scrutiny and improvement of a draft. Runs fresh-eyes
-  (general-purpose subagent) and codex (ddx agent run) in parallel, folds
+  (general-purpose subagent) and Codex CLI in parallel, folds
   findings back into the plan between rounds, loops until convergent or
   until a reviewer surfaces a question that needs user input.
 argument-hint: "[path-to-plan.md or leave blank to use current conversation plan]"
@@ -22,7 +22,7 @@ intermediate machinery — surfaced for transparency, not the deliverable. You
 and produce the final sharper plan.
 
 Two reviewers in parallel (fresh-eyes via general-purpose subagent, codex via
-`ddx agent run --harness codex`), visible per-round iteration, convergence
+`codex exec`), visible per-round iteration, convergence
 detection, auto-stop on reviewer questions.
 
 ## When to invoke
@@ -55,7 +55,7 @@ Do NOT invoke for:
 1. **Dispatch both reviewers in parallel**:
    - Fresh-eyes: Agent tool with `subagent_type: general-purpose`, prompt
      includes the current plan + the reviewer response template (below).
-   - Codex: `ddx agent run --harness codex --prompt /tmp/ddx-refine-<ts>.md`
+   - Codex: `codex exec - < /tmp/ddx-refine-<ts>.md`
      in background (typical latency 5-15min; use `run_in_background: true`
      and `ScheduleWakeup` to check).
 2. **Wait for both to return**.
@@ -108,8 +108,7 @@ skim or ignore.
 
 ## Arm selection
 
-Default arms: fresh-eyes (general-purpose subagent) + codex (`ddx agent run
---harness codex`). If user specifies different reviewers, honor:
+Default arms: fresh-eyes (general-purpose subagent) + codex (`codex exec`). If user specifies different reviewers, honor:
 - "with opus" → add claude harness with opus model
 - "with three reviewers" → add a third arm (suggest claude opus)
 

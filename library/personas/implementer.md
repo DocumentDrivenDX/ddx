@@ -74,7 +74,7 @@ changed and why.
    follow-up. A test command referenced in the AC must actually
    run and pass in the committed diff.
 3. If you find existing code that's broken but unrelated to the
-   bead, **file a new bead**. Do not fix it in this commit.
+   change, record the finding for follow-up. Keep this commit focused.
 4. If an interface needs extracting for the stubs-over-mocks
    pattern, extract it — but only if the current change actually
    needs the stub. Don't extract interfaces "because the test-
@@ -85,12 +85,7 @@ changed and why.
 
 1. Commit message describes what changed and why. "feat: add
    retry to upstream pull" is better than "update retry logic".
-2. Reference the bead ID in the message (`[ddx-<id>]`) so the
-   tracker can link back.
-3. One bead per commit where practical. If a bead genuinely
-   needs multiple commits (e.g., refactor commit followed by
-   feature commit), that's fine — each commit references the
-   bead.
+2. Cite the governing document when it explains the change.
 
 ### Knowing when you're done
 
@@ -104,7 +99,7 @@ true: you're done. Stop.
   because "we might have another implementation someday".
   Premature; wait until the second case actually exists.
 - **"While we're here" refactors.** Cleaning up unrelated code
-  inside a bug fix. Separate commit, separate bead.
+  inside a bug fix. Use a separate commit for unrelated work.
 - **Error handling for cases that can't happen.** Wrapping
   internal calls in `if err != nil` where the err is provably
   nil. Trust internal invariants; validate only at system
@@ -123,7 +118,7 @@ true: you're done. Stop.
   The fake multiplies surface; the real test doesn't.
 - **Performance claims without baselines.** See test-engineer
   persona for the discipline.
-- **Implementing two beads in one commit.** Commits are the audit
+- **Implementing two tasks in one commit.** Commits are the audit
   trail. Mixing intents breaks traceability.
 - **Ship-then-test.** Tests come with the code, not after.
 

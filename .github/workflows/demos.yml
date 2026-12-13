@@ -65,8 +65,8 @@ jobs:
           done
           # Document quickstart records at 100x30
           record_cast 100 30 scripts/demos/07-quickstart.sh demos/07-quickstart.cast
-          # 06-full-journey requires agent access — skip in standard CI
-          echo "Skipping 06-full-journey (requires agent access)."
+          # The full document journey needs the same terminal size as quickstart.
+          record_cast 100 30 scripts/demos/06-full-journey.sh demos/06-full-journey.cast
 
       - name: Render GIFs
         run: |

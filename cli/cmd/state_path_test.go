@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	gitpkg "github.com/DocumentDrivenDX/ddx/internal/git"
+
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +20,8 @@ func TestCommandStatePathsUseDDxRoot(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", xdg)
 
-	expectedRoot := ddxroot.Path(context.Background(), projectRoot)
+	expectedRoot := ddxroot.Location(context.Background(), projectRoot)
+	require.NoError(t, os.MkdirAll(expectedRoot, 0o755))
 	expectedConfigPath := filepath.Join(expectedRoot, "config.yaml")
 	configData := []byte(`version: "1.0"
 library:
@@ -45,4 +48,16 @@ persona_bindings:
 	output, err := executeCommand(NewCommandFactory(subdir).NewRootCommand(), "config", "export")
 	require.NoError(t, err)
 	assert.Contains(t, output, "Command Test")
+}
+
+func initProjectWorktreeTestRepo(t *testing.T, dir string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	runProjectWorktreeTestGit(t, dir, "init")
+}
+
+func runProjectWorktreeTestGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	out, err := gitpkg.Command(context.Background(), dir, args...).CombinedOutput()
+	require.NoError(t, err, "git %v failed: %s", args, out)
 }

@@ -4,16 +4,97 @@ All notable changes to DDx are documented in this file.
 
 ## [Unreleased]
 
-### Removed: DDx server and work loop
+### DDx documents, links, and personas
 
-Before upgrading a host where the DDx background service is installed, run
-`ddx server uninstall` with the old binary. After upgrading, follow the
-[manual service removal steps](README.md#upgrading-from-a-release-with-the-server).
-If the host has `.ddx/tsnet`, remove that node from the network.
+The last published release with the old commands is `v0.6.2-alpha164`.
+Keep that version where you still need the tracker or the DDx work loop.
 
-The server, its web UI and the `worker`, `try`, `work` and `run` commands
-were removed under ADR-031, along with `ddx doctor --apply` and
-`ddx doctor --unjam`. Use `ddx doc browse` for documents and run agents directly.
+This release removes:
+
+- Commands `ddx server`, `worker`, `try`, `work`, `run`, `exec`, `metric`
+  (and `metrics`), `ac`, `log`, `status`, `sync`, `bead` (and `beads`),
+  `checkpoint`, `project`, `cleanup`, and `artifact regenerate`, including
+  their subcommands.
+- Flags `ddx doctor --fix`, `ddx doctor --unjam`, and `ddx update --discard-local`.
+- Settings `agent`, `workers`, `executions`, `evidence_caps`, `cost`,
+  `review_max_retries`, `bead`, `bead-quality`, `triage`, `intake`,
+  `git` (including `git.auto_commit`), and `server`.
+- The background service and its web pages, MCP and GraphQL endpoints,
+  Tailscale access, and the attempt-runner Docker image.
+
+DDx still manages document links, review stamps, Git history, prose checks,
+external artifact check-in and check-out, personas, skills, and plugins.
+Use `ddx doc browse` to open the document browser. DDx backs up files it
+replaces, and you review and commit changes with Git.
+
+### Upgrade notes for the document tool release
+
+Upgrading leaves old project records and settings on disk. Look in the
+project’s `.ddx/` or its external data directory under
+`${XDG_DATA_HOME:-$HOME/.local/share}/ddx/projects/`. Existing tracker files
+include `beads.jsonl`, its archive, and `attachments/`. Older run records
+may be in `executions/`, `runs/`, and `agent-logs/`. Retired settings still
+load and survive settings edits. `ddx update`, `ddx init --force`, and
+`ddx init --global` back up and remove obsolete shipped DDx skill files.
+This includes the seven old top-level skill files. If you wrote your own
+`SKILL.md` under `ddx-agent`, `ddx-bead`, `ddx-doctor`, `ddx-install`,
+`ddx-review`, `ddx-run`, or `ddx-status`, DDx moves that file to the backup.
+DDx removes folders it empties. Other custom additions and links stay in place.
+If an interrupted write leaves a `.ddx-new-*` temporary file, it can be
+removed after the DDx command has stopped.
+`ddx update --check` previews the removals.
+Read committed records from Git history
+with `git log --all -- <path>` and `git show <commit>:<path>`.
+
+**Background service.** Use `ddx server uninstall` with the old binary before
+upgrading. If you have already upgraded, remove any installed service to
+stop repeated restart attempts:
+
+macOS:
+
+```sh
+launchctl bootout "gui/$(id -u)/com.documentdrivendx.ddx-server"
+rm -f "$HOME/Library/LaunchAgents/com.documentdrivendx.ddx-server.plist"
+```
+
+Linux:
+
+```sh
+systemctl --user disable --now ddx-server.service
+rm -f "$HOME/.config/systemd/user/ddx-server.service"
+systemctl --user daemon-reload
+```
+
+If the host has `.ddx/tsnet`, remove its node from the network.
+
+**Old worktrees and scratch folders.** Run `git worktree list --porcelain`
+from the main checkout. Check each candidate and save any changes you want
+to keep. When an old worktree is clean and idle, remove it with
+`git worktree remove -- <path>`. Use `git worktree prune --dry-run` to preview
+stale entries for missing worktrees before pruning. Look for leftover
+scratch folders in the former `DDX_EXEC_WT_DIR` or
+`executions.temp_worktree_root` and its parent. Defaults included
+`~/Library/Caches/ddx/exec-wt` on macOS, `~/.cache/ddx/exec-wt` on Linux, or
+`ddx-exec-wt` under the system temp directory. Check each folder for
+changes before deleting idle scratch.
+
+**Git settings.** Older `ddx doctor --fix` could clear incorrect local
+`core.bare`, `core.worktree`, and `core.hooksPath` values. Run these commands
+from the affected checkout to inspect the settings:
+
+```sh
+git config --local --show-origin --get core.bare
+git config --local --show-origin --get core.worktree
+git config --local --show-origin --get-all core.hooksPath
+```
+
+Use `git config --local --unset core.bare` if a regular checkout is
+incorrectly marked bare, `git config --local --unset core.worktree` if that
+value redirects the checkout by mistake, or
+`git config --local --unset-all core.hooksPath` for a stray hooks override.
+Keep deliberate settings and reinstall the project’s intended hooks when needed.
+
+## Earlier changes
 
 ### Fixed: demo recordings that exit before they produce frames
 
@@ -33,7 +114,7 @@ On Linux, execution cleanup attributes a process to a worktree from an open file
 
 ### Fixed: package timing headroom
 
-`cli/tools/test-timing` reports package elapsed time and can exit non-zero when a package exceeds its timeout headroom. CI checks `internal/agent` against a 600-second timeout and 20% headroom.
+`cli/tools/test-timing` reports package elapsed time and can exit non-zero when a package exceeds its timeout headroom. The former headroom check targeted the since-removed agent package.
 
 ### Fixed: docs that advertised `ddx mcp` commands
 

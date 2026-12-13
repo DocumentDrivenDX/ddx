@@ -15,20 +15,9 @@ chaotic parallelism (broken). A directed acyclic graph is the honest
 data structure: each unit of work names what must exist before it
 starts and what becomes possible once it finishes.
 
-In a factory where multiple agents run in parallel, the DAG is also the
-scheduler — the queue dispatches what is ready and holds what is
-blocked, without anyone having to remember the order. Modeling work as
-a DAG forces dependencies into the open, where they can be inspected,
-broken, or parallelized; modeling work as a list hides them, where they
-re-emerge as merge conflicts and rework.
-
-The structural discipline — *every dependency declared, no implicit
-ones* — is what makes the rest possible. The scheduler does not need to
-understand the semantics of any task; only the topology. That is
-sufficient to extract parallelism the user did not have to design for
-explicitly, to identify the critical path, and to surface what is
-actually blocking what without asking anyone to reconstruct it from
-issue-tracker prose.
+Explicit dependencies show which documents govern a change and which
+documents need review after it. They also show where work can proceed
+independently.
 
 ## Evidence
 
@@ -48,14 +37,6 @@ issue-tracker prose.
 
 See `docs/helix/00-discover/research/RSCH-005-work-is-a-dag.md`.
 
-## DDx response
+## Using DDx
 
-- **Beads have explicit `depends_on` edges.** `ddx bead dep add` and
-  `ddx bead dep remove` manage them; the graph is queryable via
-  `ddx bead dep tree`.
-- **The queue partitions ready and blocked.** `ddx bead ready` walks
-  the graph to surface beads whose dependencies are satisfied;
-  `ddx bead blocked` shows the rest with the edges that hold them.
-- **Critical-path information is implicit in the edges.** Humans see
-  what is blocking what without having to reconstruct the topology
-  from prose.
+List governing documents in `depends_on`. The document graph shows the relationships, and `ddx doc validate` catches cycles.

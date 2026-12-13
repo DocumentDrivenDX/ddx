@@ -16,7 +16,7 @@ import (
 // when reading, and its block stays in the file as it is. Keys that were never
 // valid do not belong here.
 var retirableKeys = []string{
-	"agent", "cost", "evidence_caps", "executions", "git",
+	"agent", "bead", "bead-quality", "cost", "evidence_caps", "executions", "git", "intake",
 	"review_max_retries", "server", "triage", "workers",
 }
 
@@ -31,9 +31,6 @@ func retired(key string) bool {
 	_, defined := schema.Properties[key]
 	return !defined
 }
-
-// SchemaForTest gives tests the schema that decides which settings are retired.
-func SchemaForTest() *[]byte { return &schemaJSON }
 
 // Setting is one change to a settings file. Key is a dotted path.
 type Setting struct {

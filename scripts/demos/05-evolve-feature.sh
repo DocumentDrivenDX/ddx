@@ -2,27 +2,23 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=_lib.sh
 source "$SCRIPT_DIR/_lib.sh"
+export DDX_DISABLE_UPDATE_CHECK=1
 
 setup_demo_dir
+ddx init --silent --skip-claude-injection
 
-ddx init --silent --skip-claude-injection > /dev/null 2>&1
+mkdir -p docs
+printf '%s\n' '---' 'ddx:' '  id: PRD-001' '---' '# Reading List' > docs/prd.md
+printf '%s\n' '---' 'ddx:' '  id: FEAT-001' '  depends_on: [PRD-001]' '---' '# Save a link' > docs/save.md
+git add docs
+git commit -q -m "Describe the reading list"
 
-EPIC_ID=$(ddx bead create "Build task tracker" --type epic --labels "helix,phase:build" 2>/dev/null)
-ddx bead create "Add task CRUD" --type task --labels "helix,phase:build" > /dev/null 2>&1
-
-# Create the new bead and capture its ID for dep commands
-NEW_ID=$(ddx bead create "Add task priorities" --type task --labels "helix,phase:build" 2>/dev/null)
-echo ""
-echo "$ ddx bead create \"Add task priorities\" --type task --labels \"helix,phase:build\""
-echo "$NEW_ID"
-sleep 1
-
-type_command ddx bead dep add "$NEW_ID" "$EPIC_ID"
-
-type_command ddx bead dep tree "$EPIC_ID"
-
-type_command ddx bead list
+printf '\nKeep the original title when saving a link.\n' >> docs/save.md
+type_command ddx doc diff FEAT-001
+git add docs/save.md
+git commit -q -m "Specify how titles are saved"
+type_command ddx doc history FEAT-001
+type_command ddx doc changed --since HEAD~1
 
 cleanup_demo_dir

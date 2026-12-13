@@ -19,9 +19,8 @@ import (
 // the process's working directory for repository selection. ddx commands
 // invoked from a git hook (lefthook pre-commit, pre-push, etc.) inherit
 // the hook's GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE. Without stripping
-// those, any exec.Command("git", ...) inside ddx mutates the hook's
-// repository (the outer one), producing core.bare=true flips and stray
-// core.worktree entries in .git/config.
+// those, Git can read from the hook’s repository instead of the project
+// named by the command.
 //
 // The wrapper strips exactly git's "local env vars" set (the vars git
 // itself clears when spawning worktree subprocesses). This is the
@@ -44,9 +43,7 @@ func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 }
 
 // CleanEnv returns os.Environ() with every git local-env-var removed.
-// Exported so sibling packages (e.g. internal/agent) that spawn NON-git
-// subprocesses inside a worktree can use the same scrub — those child
-// processes often invoke git themselves and need the same protection.
+// Helper processes that run Git can use the same environment.
 func CleanEnv() []string {
 	vars := localEnvVars()
 	src := os.Environ()

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
@@ -141,20 +142,10 @@ func TestGenerateAgentsMD_IncludesInteractiveStewardGuidance(t *testing.T) {
 	require.NoError(t, err)
 	content := string(data)
 
-	// The remaining modes are read-only orientation, direct implementation and review.
-	assert.Contains(t, content, "interactive-steward", "interactive-steward mode missing")
-	assert.Contains(t, content, "queue_steward", "queue_steward mode missing")
-	assert.Contains(t, content, "direct_user_implementation", "direct_user_implementation mode missing")
-	assert.Contains(t, content, "review", "review mode missing")
-
-	assert.Contains(t, content, "tracker", "tracker carve-out missing")
-	assert.Contains(t, content, "merge", "merge policy carve-out missing")
-	assert.Contains(t, content, "safety", "safety carve-out missing")
-
-	// Mutation policy still requires an explicit request.
-	assert.Contains(t, content, "non-mutating", "non-mutating policy statement missing")
-	assert.Contains(t, content, "Tracker mutation", "tracker mutation explicit-verb requirement missing")
-	assert.Contains(t, content, "Code edits", "code edits explicit-intent requirement missing")
+	assert.Contains(t, content, "Review and plan without edits")
+	assert.Contains(t, content, "ddx doc validate")
+	assert.Contains(t, content, "ddx doc stale")
+	assert.NotContains(t, content, "ddx bead")
 }
 
 // TestGenerateAgentsMD_MergesWithMarkers verifies AGENTS.md injection preserves
@@ -626,18 +617,12 @@ func TestInitGitignoreRules(t *testing.T) {
 
 	// Runtime scratch must be ignored
 	assert.Contains(t, content, ".ddx/agent-logs/", ".ddx/agent-logs/ must be ignored")
-	assert.Contains(t, content, ".ddx/attachments/", ".ddx/attachments/ must be ignored")
-	assert.Contains(t, content, ".ddx/workers/", ".ddx/workers/ must be ignored")
-	assert.Contains(t, content, ".ddx/coordination/", ".ddx/coordination/ must be ignored")
-	assert.Contains(t, content, ".ddx/exec-runs.d/", ".ddx/exec-runs.d/ must be ignored")
 	assert.Contains(t, content, ".ddx/server.env", ".ddx/server.env must be ignored")
 	assert.Contains(t, content, ".ddx/server/", ".ddx/server/ must be ignored")
 	assert.Contains(t, content, ".ddx/run-state.json", ".ddx/run-state.json must be ignored")
 	assert.Contains(t, content, ".ddx/run-state/", ".ddx/run-state/ must be ignored")
 	assert.Contains(t, content, ".ddx/dirty-root-guard.json", ".ddx/dirty-root-guard.json must be ignored")
 	assert.Contains(t, content, ".ddx/executions/", "the whole executions tree must be ignored")
-	assert.Contains(t, content, ".ddx/metrics/locks.jsonl", ".ddx/metrics/locks.jsonl must be ignored")
-	assert.Contains(t, content, ".ddx/metrics/locks.jsonl.lock", ".ddx/metrics/locks.jsonl.lock must be ignored")
 
 	// Execution evidence must NEVER be committed: no un-ignore exceptions.
 	assert.NotContains(t, content, "!.ddx/executions", "executions evidence must not be un-ignored")
@@ -675,23 +660,23 @@ func TestInitGitignoreRules(t *testing.T) {
 
 func TestInitGitignoreRunStateMigration(t *testing.T) {
 	te := NewTestEnvironment(t, WithGitInit(false))
-	runCleanupCommandGit(t, te.Dir, "init", "-b", "main")
-	runCleanupCommandGit(t, te.Dir, "config", "user.email", "test@test.com")
-	runCleanupCommandGit(t, te.Dir, "config", "user.name", "Test")
+	runInitTestGit(t, te.Dir, "init", "-b", "main")
+	runInitTestGit(t, te.Dir, "config", "user.email", "test@test.com")
+	runInitTestGit(t, te.Dir, "config", "user.name", "Test")
 
 	ddxDir := filepath.Join(te.Dir, ddxroot.DirName)
 	require.NoError(t, os.MkdirAll(filepath.Join(ddxDir, "run-state"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(ddxDir, "run-state.json"), []byte(`{"attempt_id":"legacy-root"}`+"\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(ddxDir, "run-state", "legacy-attempt.json"), []byte(`{"attempt_id":"legacy-attempt"}`+"\n"), 0o644))
-	runCleanupCommandGit(t, te.Dir, "add", ".ddx/run-state.json", ".ddx/run-state/legacy-attempt.json")
-	runCleanupCommandGit(t, te.Dir, "commit", "-m", "test: track legacy run-state")
+	runInitTestGit(t, te.Dir, "add", ".ddx/run-state.json", ".ddx/run-state/legacy-attempt.json")
+	runInitTestGit(t, te.Dir, "commit", "-m", "test: track legacy run-state")
 
 	_, err := te.RunCommand("init")
 	require.NoError(t, err)
 
 	assert.FileExists(t, filepath.Join(ddxDir, "run-state.json"))
 	assert.FileExists(t, filepath.Join(ddxDir, "run-state", "legacy-attempt.json"))
-	assert.NotEmpty(t, runCleanupCommandGit(t, te.Dir, "ls-files", "--", ".ddx/run-state.json", ".ddx/run-state"),
+	assert.NotEmpty(t, runInitTestGit(t, te.Dir, "ls-files", "--", ".ddx/run-state.json", ".ddx/run-state"),
 		"init must not change the git index")
 
 	data, err := os.ReadFile(filepath.Join(te.Dir, ".gitignore"))
@@ -914,4 +899,13 @@ library:
 			}
 		})
 	}
+}
+
+func runInitTestGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "git %s\n%s", strings.Join(args, " "), string(out))
+	return strings.TrimSpace(string(out))
 }

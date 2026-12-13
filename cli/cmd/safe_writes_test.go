@@ -3,7 +3,6 @@ package cmd
 import (
 	"archive/tar"
 	"compress/gzip"
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -93,8 +92,16 @@ func gitIn(t *testing.T, dir string, args ...string) {
 // backupsOf returns the content of every backup of path.
 func backupsOf(t *testing.T, path string) []string {
 	t.Helper()
-	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	parent := filepath.Dir(path)
+	dir, err := filepath.EvalSymlinks(parent)
+	for os.IsNotExist(err) && filepath.Dir(parent) != parent {
+		parent = filepath.Dir(parent)
+		dir, err = filepath.EvalSymlinks(parent)
+	}
 	require.NoError(t, err)
+	rel, err := filepath.Rel(parent, filepath.Dir(path))
+	require.NoError(t, err)
+	dir = filepath.Join(dir, rel)
 	found, err := filepath.Glob(filepath.Join(ddxroot.DataDir("backups"), "*", dir, filepath.Base(path)))
 	require.NoError(t, err)
 	var contents []string
@@ -202,12 +209,13 @@ func TestCommands_NeverFollowLinks(t *testing.T) {
 		file       string // below the linked folder; empty when the link is to a file
 		content    string
 		args       []string
+		skipTree   bool
 	}{
-		{"init .gitignore", ".gitignore", "", "mine\n", []string{"init", "--force"}},
-		{"stamp", "docs/prd.md", "", doc, []string{"doc", "stamp", "docs/prd.md"}},
-		{"update skills", ".agents", "skills/ddx-stale/SKILL.md", "mine\n", []string{"update"}},
-		{"update plugin", ".ddx/plugins/helix", "guide.md", "mine\n", []string{"update", "helix"}},
-		{"old skill link", ".agents/skills/ddx", "SKILL.md", "mine\n", []string{"update", "--force"}},
+		{"init .gitignore", ".gitignore", "", "mine\n", []string{"init", "--force"}, false},
+		{"stamp", "docs/prd.md", "", doc, []string{"doc", "stamp", "docs/prd.md"}, false},
+		{"update skills", ".agents", "skills/ddx-stale/SKILL.md", "mine\n", []string{"update"}, true},
+		{"update plugin", ".ddx/plugins/helix", "guide.md", "mine\n", []string{"update", "helix"}, false},
+		{"old skill link", ".agents/skills/ddx", "SKILL.md", "mine\n", []string{"update", "--force"}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -223,8 +231,13 @@ func TestCommands_NeverFollowLinks(t *testing.T) {
 			require.NoError(t, os.Symlink(to, link))
 
 			output, err := runServed(t, te.Dir, map[string]string{"guide.md": "new release\n"}, tt.args...)
-			require.Error(t, err, output)
-			assert.Contains(t, output, "link")
+			if tt.skipTree {
+				require.NoError(t, err, output)
+				assert.Contains(t, output, "its skill tree is linked.")
+			} else {
+				require.Error(t, err, output)
+				assert.Contains(t, output, "link")
+			}
 			assert.Equal(t, tt.content, readString(t, target))
 			_, linkErr := os.Readlink(link)
 			require.NoError(t, linkErr)
@@ -643,16 +656,17 @@ func TestConfigSet_WritesNothingInGit(t *testing.T) {
 	}
 }
 
-func TestInitGlobal_RefusesSkillsFolderInAnotherCheckout(t *testing.T) {
+func TestInitGlobal_RefusesSkillsFolderInGitMetadata(t *testing.T) {
 	home := isolateHome(t)
 	other := t.TempDir()
 	gitIn(t, other, "init")
+	root := filepath.Join(other, ".git", "skills")
+	require.NoError(t, os.Mkdir(root, 0o755))
 	require.NoError(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o755))
-	require.NoError(t, os.Mkdir(filepath.Join(other, "skills"), 0o755))
-	require.NoError(t, os.Symlink(filepath.Join(other, "skills"), filepath.Join(home, ".claude", "skills")))
+	require.NoError(t, os.Symlink(root, filepath.Join(home, ".claude", "skills")))
 	_, err := executeCommand(NewCommandFactory(t.TempDir()).NewRootCommand(), "init", "--global")
-	require.ErrorContains(t, err, "into another checkout")
-	entries, err := os.ReadDir(filepath.Join(other, "skills"))
+	require.ErrorContains(t, err, "belongs to git")
+	entries, err := os.ReadDir(root)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 }
@@ -814,16 +828,21 @@ func TestDocumentCommands_UnderAFileSizeLimit(t *testing.T) {
 				out, err := cmd.CombinedOutput()
 				return string(out), err
 			}
-			// ulimit -f uses 512-byte blocks here: 1 KiB stops the backup,
-			// while 2 KiB lets it through and stops the new file.
-			for _, limit := range []string{"2", "4"} {
-				out, err := run("ulimit -f " + limit + "; ")
+			// 1 KiB stops the backup. 2 KiB lets the backup through and
+			// stops the new file. macOS sh reports limits in 1 KiB blocks,
+			// while Linux sh uses 512-byte blocks.
+			blocksPerKiB := 2
+			if runtime.GOOS == "darwin" {
+				blocksPerKiB = 1
+			}
+			for _, limitKiB := range []int{1, 2} {
+				out, err := run(fmt.Sprintf("ulimit -f %d && ", limitKiB*blocksPerKiB))
 				require.Error(t, err, out)
 				assert.True(t, readString(t, path) == tt.content, "the original must stay whole")
 				left, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".ddx-new-*"))
 				require.NoError(t, err)
 				assert.Empty(t, left)
-				if saved := backupsOf(t, path); limit == "2" {
+				if saved := backupsOf(t, path); limitKiB == 1 {
 					assert.Empty(t, saved, "a partial copy must not look like a backup")
 				} else {
 					assert.Len(t, saved, 1)
@@ -842,17 +861,6 @@ func TestDocumentCommands_UnderAFileSizeLimit(t *testing.T) {
 // TestRetiredSettings_SurviveEverySave saves a file whose `agent` and `git`
 // settings the schema no longer knows, through each command that saves settings.
 func TestRetiredSettings_SurviveEverySave(t *testing.T) {
-	schema := config.SchemaForTest()
-	saved := *schema
-	t.Cleanup(func() { *schema = saved })
-	var parsed map[string]any
-	require.NoError(t, json.Unmarshal(saved, &parsed))
-	delete(parsed["properties"].(map[string]any), "agent")
-	delete(parsed["properties"].(map[string]any), "git")
-	var err error
-	*schema, err = json.Marshal(parsed)
-	require.NoError(t, err)
-
 	const text = `version: "1.0"
 library: &old
   path: p

@@ -19,10 +19,10 @@ The repository builds the Go CLI with an embedded document browser and a Hugo do
 
 - `cli/` - Go CLI application source code
   - `cmd/` - Cobra command implementations
-  - `internal/` - Internal packages (config, bead, persona, git, mcp, metaprompt, etc.)
+  - `internal/` - Internal packages (config, persona, git, metaprompt, and document browser)
   - `main.go` - Application entry point
 - `website/` - Hugo site with Hextra theme
-- `library/` - DDx default plugin source (installed to `ddxroot.Path()/plugins/ddx/` by `ddx init`, which resolves to `<projectRoot>/.ddx/plugins/ddx/` in-tree or `${XDG_DATA_HOME}/ddx/projects/<identity>/plugins/ddx/` in convention mode). `ddx install <name>` is for DDx project package resources. Agent-facing skills are distributed from `DocumentDrivenDX/ddx-library` through the plugin marketplace path, preferably `npx claude-plugins install @DocumentDrivenDX/ddx-library/ddx`; do not recommend `ddx install ddx --force` as the skills install path.
+- `library/` - DDx default plugin source (installed by `ddx plugin install ddx` into `<projectRoot>/.ddx/plugins/ddx/` in-tree or `${XDG_DATA_HOME}/ddx/projects/<identity>/plugins/ddx/` in convention mode). `ddx install <name>` is for DDx project package resources. Agent-facing skills are distributed from `DocumentDrivenDX/ddx-library` through the plugin marketplace path, preferably `npx claude-plugins install @DocumentDrivenDX/ddx-library/ddx`; do not recommend `ddx install ddx --force` as the skills install path.
   - `templates/` - Project templates
   - `patterns/` - Reusable code patterns
   - `prompts/` - AI prompts and instructions
@@ -89,13 +89,13 @@ The `.ddx.yml` configuration file defines:
 **CRITICAL**: The DDx CLI follows the principle of "Extensibility Through Composition" - keep the CLI core minimal and add features through library resources.
 
 1. **Platform Services in CLI, Opinions in Workflows**:
-   - CLI owns: document library, bead tracker, agent dispatch, personas, templates, git sync
+   - CLI owns: document library, personas, templates, plugins, and document history
    - Workflow tools own: phase enforcement, supervisory loops, methodology-specific validation
    - DDx provides primitives; HELIX and others provide opinions
 
 2. **Feature Addition Pattern**:
    - Document-type resources go in the library (personas, patterns, templates)
-   - Platform capabilities go in the CLI (beads, agent service, MCP)
+   - Document graph and history capabilities go in the CLI
    - Workflow-specific logic stays in workflow tools (HELIX, etc.)
 
 ## Testing and Quality
@@ -161,18 +161,12 @@ The CLI follows a noun-verb command structure for clarity and consistency:
 - `ddx doctor` - Check installation health and diagnose issues
 - `ddx upgrade` - Upgrade DDx binary to latest release version
 - `ddx update` - Update toolkit resources from master repository
-- `ddx status` - Show version and sync status
-
-**Bead Tracker:**
-- `ddx bead create/show/update/close` - Work item CRUD
-- `ddx bead list/ready/blocked/status` - Query and filter beads
-- `ddx bead dep add/remove/tree` - Dependency DAG management
-- `ddx bead import/export` - JSONL interchange with bd/br
-- `ddx bead migrate` - Externalize closed-bead events to `.ddx/attachments/` and move eligible closed beads into `.ddx/beads-archive.jsonl`. Idempotent; safe to re-run.
+- `ddx version` - Show the installed version
 
 **Documents:**
 - `ddx doc validate` - Check the document graph
 - `ddx doc browse` - Open the local browser
+- `ddx doc history/diff/changed` - Inspect document history and changes
 
 **Resource Commands:**
 - `ddx prompts list/show` - AI prompts
@@ -193,25 +187,6 @@ DDX includes a persona system that provides consistent AI personalities for diff
 Personas enable consistent, high-quality AI interactions across team members and projects. Projects bind specific personas to roles. See `library/personas/` for available personas and `library/personas/README.md` for detailed documentation.
 
 Plugin and persona lookup follows project > global > baked-in precedence (`ddx-937de9fc`): project-local (`ddxroot.Path()/plugins/<name>/`, which is `<project>/.ddx/plugins/<name>/` in-tree or `${XDG_DATA_HOME}/ddx/projects/<identity>/plugins/<name>/` in convention mode) → global install (`${XDG_DATA_HOME}/ddx/global/plugins/<name>/`) → baked-in binary default (only for the `ddx` plugin). The project layer always wins when present. `ddx doctor` checks marketplace plugins declared in the DDx package manifest, using project, global, then embedded manifests to find requirements. Doctor stays silent if the first readable manifest declares no requirements. If no manifest can be read, doctor reports that it is checking a default list. Universal agent-facing skill installation is handled by the marketplace package in `DocumentDrivenDX/ddx-library`, not by `ddx install ddx --force`.
-
-## When filing beads
-
-Bead descriptions + AC must be sufficient context for a sub-agent to execute the work without operator hand-curation (principle P7, `docs/helix/06-iterate/reliability-principles.md`). Before invoking `ddx bead create`, walk the 8-criterion rubric in `docs/helix/06-iterate/bead-authoring-template.md`: title clarity, root cause with file:line, numbered AC with specific test names, wired-in assertion, `cd cli && go test` + lefthook gate, labels with cross-refs, parent + deps, standalone description (no `/tmp/*`, no chat references). Beads scoring < 7/8 will fail in autonomous drain.
-
-## When filing beads
-
-A bead's body is the entire prompt the executing sub-agent will see — there is no chat history, no operator hand-curation, no out-of-band context. Every bead must therefore satisfy the 8-criterion rubric documented in `docs/helix/06-iterate/bead-authoring-template.md` before it is filed or dispatched.
-
-In short:
-
-- **Title**: imperative, names subsystem + change.
-- **Description**: PROBLEM + ROOT CAUSE WITH `path/file.go:LINE` + PROPOSED FIX + NON-SCOPE.
-- **AC**: numbered, each verifiable; at least one names a `Test*` function or `go test -run` filter; final two lines are `cd cli && go test ./<paths>/... green` and `lefthook run pre-commit passes`.
-- **Labels**: `phase:N`, `area:*`, `kind:*`, plus cross-refs (adr/spec/prevention) when applicable.
-- **Parent + Deps**: explicit. State "no deps" if there are none.
-- **Self-test**: re-read the bead cold. If a competent agent given only the bead body cannot pick a file to edit and run tests without asking, retrofit before dispatch.
-
-Do not cite `/tmp/...` plan files as load-bearing context — they do not survive between machines or sessions. Inline the relevant excerpt into the description instead.
 
 <!-- DDX-META-PROMPT:START -->
 <!-- Source: claude/system-prompts/focused.md -->

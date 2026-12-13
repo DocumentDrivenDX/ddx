@@ -5,26 +5,14 @@
 package testutils
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-	"sync"
 	"testing"
 
-	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/git"
-	"github.com/DocumentDrivenDX/ddx/internal/scratchowner"
 )
 
-// fixtureRepoBaseName is the leaf directory name given to every fixture
-// project. It must satisfy the bead-identifier charset (^[a-zA-Z0-9-]+$,
-// see internal/bead/id.go), because the bead prefix is derived from the git
-// root's basename — a t.TempDir() leaf such as "001" would be numeric-only but
-// the surrounding test-name path can contain characters (e.g. "_") that are
-// rejected by `ddx bead create`. Nesting a fixed safe name under t.TempDir()
-// guarantees a valid prefix regardless of the test name.
 const fixtureRepoBaseName = "ddxfixture"
 
 // NewFixtureRepo builds a clean ddx-initialized git repo for the given profile
@@ -36,16 +24,13 @@ const fixtureRepoBaseName = "ddxfixture"
 // multi-project/federated it is the parent dir whose sub-projects live
 // underneath (proj-a, proj-b / hub, spoke).
 //
-// The ddx binary used for seeding is resolved via DDxBinary. Global and system
-// git config are neutralized for the seeding subprocess so a developer box's
-// commit.gpgsign (which points at a host-specific signer) does not break the
-// fixture's own commits; repo-local commit.gpgsign is additionally disabled on
+// Global and system Git config are neutralized for fixture commits.
+// Repo-local commit signing is additionally disabled on
 // each created project so subsequent ddx commits in the test never attempt to
 // sign.
 func NewFixtureRepo(t *testing.T, profile string) string {
 	t.Helper()
 
-	bin := DDxBinary(t)
 	dest := filepath.Join(t.TempDir(), fixtureRepoBaseName)
 	wd, err := os.Getwd()
 	if err != nil {
@@ -71,7 +56,6 @@ func NewFixtureRepo(t *testing.T, profile string) string {
 
 	cmd := exec.Command("bash", script, dest, "--profile", profile)
 	cmd.Env = append(git.CleanEnv(),
-		"DDX_BIN="+bin,
 		"GIT_CONFIG_GLOBAL="+emptyGlobalCfg,
 		"GIT_CONFIG_SYSTEM=/dev/null",
 	)
@@ -101,130 +85,4 @@ func fixtureProjectDirs(dest, profile string) []string {
 	default:
 		return []string{dest}
 	}
-}
-
-var (
-	builtBinaryOnce sync.Once
-	builtBinaryPath string
-	builtBinaryErr  error
-
-	builtFizeauTestSeamBinaryOnce sync.Once
-	builtFizeauTestSeamBinaryPath string
-	builtFizeauTestSeamBinaryErr  error
-
-	fixtureBinaryScratchDirFn = fixtureBinaryScratchDir
-	fixtureBinaryCommandFn    = func(_ string, out string, args []string) error {
-		build := exec.Command("go", args...)
-
-		wd, err := os.Getwd()
-		if err != nil {
-			return err
-		}
-		cliRoot := wd
-		for {
-			if _, err := os.Stat(filepath.Join(cliRoot, "go.mod")); err == nil {
-				break
-			}
-			parent := filepath.Dir(cliRoot)
-			if parent == cliRoot {
-				return fmt.Errorf("could not locate go.mod (cli module root) from %s", wd)
-			}
-			cliRoot = parent
-		}
-		build.Dir = cliRoot
-
-		if combined, err := build.CombinedOutput(); err != nil {
-			return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(combined)))
-		}
-		if _, err := os.Stat(out); err != nil {
-			return err
-		}
-		return nil
-	}
-	fixtureBinaryBuildFn = func(pattern, kind string, buildArgs func(string) []string) (string, error) {
-		dir, err := fixtureBinaryScratchDirFn(pattern)
-		if err != nil {
-			return "", err
-		}
-		if _, err := fixtureBinaryMarkerWrite(dir, kind); err != nil {
-			_ = os.RemoveAll(dir)
-			return "", fmt.Errorf("write live-owner marker: %w", err)
-		}
-		out := filepath.Join(dir, "ddx")
-		if err := fixtureBinaryCommandFn(dir, out, buildArgs(out)); err != nil {
-			return "", err
-		}
-		return out, nil
-	}
-	fixtureBinaryMarkerWrite = scratchowner.WriteForCurrentProcess
-)
-
-// DDxBinary resolves a ddx binary for fixture seeding and subprocess tests. It
-// prefers $DDX_BIN, then `ddx` on PATH, and otherwise lazily builds one from
-// cli/ once per process. The built binary lives in DDx execution scratch that
-// outlives any single test so concurrent fixtures can share it.
-func DDxBinary(t *testing.T) string {
-	t.Helper()
-	if env := os.Getenv("DDX_BIN"); env != "" {
-		if _, err := os.Stat(env); err == nil {
-			return env
-		}
-	}
-	if p, err := exec.LookPath("ddx"); err == nil {
-		return p
-	}
-	return BuildDDxBinary(t)
-}
-
-// BuildDDxBinary builds the ddx binary from the current cli/ source tree once
-// per process and returns its path. Tests that must exercise the current source
-// (rather than a possibly-stale `ddx` on PATH) should build with this and pin it
-// via t.Setenv("DDX_BIN", ...) so NewFixtureRepo seeds with the same binary. The
-// binary lives in DDx execution scratch that outlives any single test.
-func BuildDDxBinary(t *testing.T) string {
-	t.Helper()
-	builtBinaryOnce.Do(func() {
-		builtBinaryPath, builtBinaryErr = fixtureBinaryBuildFn("ddx-fixture-bin-*", scratchowner.KindFixtureBinary, func(out string) []string {
-			return []string{"build", "-buildvcs=false", "-o", out, "."}
-		})
-	})
-	if builtBinaryErr != nil {
-		t.Fatalf("build ddx binary from source: %v", builtBinaryErr)
-	}
-	return builtBinaryPath
-}
-
-// BuildDDxFizeauTestSeamBinary builds the ddx CLI with Fizeau's public
-// testseam build tag. The resulting binary is for subprocess integration
-// tests only: the tag exposes Fizeau's FakeProvider while an ordinary ddx
-// build cannot name or activate that provider.
-func BuildDDxFizeauTestSeamBinary(t *testing.T) string {
-	t.Helper()
-	builtFizeauTestSeamBinaryOnce.Do(func() {
-		builtFizeauTestSeamBinaryPath, builtFizeauTestSeamBinaryErr = fixtureBinaryBuildFn("ddx-fizeau-testseam-bin-*", scratchowner.KindFizeauTestSeamBinary, func(out string) []string {
-			return []string{"build", "-buildvcs=false", "-tags", "testseam", "-o", out, "."}
-		})
-	})
-	if builtFizeauTestSeamBinaryErr != nil {
-		t.Fatalf("build ddx Fizeau test-seam binary from source: %v", builtFizeauTestSeamBinaryErr)
-	}
-	return builtFizeauTestSeamBinaryPath
-}
-
-// fixtureBinaryScratchDir creates process-lifetime scratch for binaries shared
-// by tests. It deliberately does NOT resolve the configured execution scratch
-// root: tests routinely point DDX_EXEC_WT_DIR at their own t.TempDir(), so the
-// sync.Once-cached binary would land under the first caller's temp dir and be
-// deleted at that test's cleanup, leaving every later caller with a dangling
-// path. The user cache dir outlives any single test while still keeping the
-// binary off raw os.TempDir().
-func fixtureBinaryScratchDir(pattern string) (string, error) {
-	base := config.LegacyExecutionTempRoot()
-	if cacheDir, err := os.UserCacheDir(); err == nil && strings.TrimSpace(cacheDir) != "" {
-		base = filepath.Join(cacheDir, "ddx", "fixture-bin")
-	}
-	if err := os.MkdirAll(base, 0o755); err != nil {
-		return "", err
-	}
-	return os.MkdirTemp(base, pattern)
 }

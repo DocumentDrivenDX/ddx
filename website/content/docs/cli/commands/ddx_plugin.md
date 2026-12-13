@@ -24,7 +24,7 @@ Manage DDx plugins
 
 ### SEE ALSO
 
-* [ddx](/docs/cli/commands/ddx/)	 - Document-Driven Development eXperience - AI development toolkit
+* [ddx](/docs/cli/commands/ddx/)	 - Manage project documents and personas
 * [ddx plugin install](/docs/cli/commands/ddx_plugin_install/)	 - Install a plugin
 * [ddx plugin list](/docs/cli/commands/ddx_plugin_list/)	 - List installed plugins
 * [ddx plugin show](/docs/cli/commands/ddx_plugin_show/)	 - Show details about an installed plugin

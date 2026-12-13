@@ -156,7 +156,7 @@ func TestInstallProject_ConventionLinks(t *testing.T) {
 	require.NoError(t, err, output)
 
 	// Determine the convention root that ddxroot.Path would produce.
-	conventionRoot := ddxroot.Path(context.Background(), workDir)
+	conventionRoot := ddxroot.Location(context.Background(), workDir)
 
 	// Plugin must land under the XDG convention root.
 	conventionPluginDir := filepath.Join(conventionRoot, "plugins", "myplugin")
@@ -350,7 +350,7 @@ func TestInstallProject_ConventionMode(t *testing.T) {
 	require.NoError(t, err, output)
 
 	// Determine the convention root that ddxroot.Path would produce.
-	conventionRoot := ddxroot.Path(context.Background(), workDir)
+	conventionRoot := ddxroot.Location(context.Background(), workDir)
 
 	// Plugin must land under the XDG convention root.
 	conventionPluginDir := filepath.Join(conventionRoot, "plugins", "myplugin")

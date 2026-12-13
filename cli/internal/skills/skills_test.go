@@ -106,20 +106,6 @@ func TestHumanWritingSupportSkillContent(t *testing.T) {
 		t.Fatalf("embedded %s differs from canonical %s", embeddedPath, canonicalPath)
 	}
 
-	embeddedSkills, err := fs.Sub(defaultplugin.FS(), "skills")
-	if err != nil {
-		t.Fatalf("open embedded default-plugin skills: %v", err)
-	}
-	projectRoot := t.TempDir()
-	if err := Install(embeddedSkills, projectRoot, Options{}); err != nil {
-		t.Fatalf("install embedded default-plugin skills: %v", err)
-	}
-
-	installedPaths := []string{
-		filepath.Join(projectRoot, ".agents", "skills", "human-writing-support", "SKILL.md"),
-		filepath.Join(projectRoot, ".claude", "skills", "human-writing-support", "SKILL.md"),
-	}
-
 	// Required substrings: workflow command (AC3) and preservation rule
 	// surface area (AC4: paths, commands, tables, IDs, acceptance criteria).
 	required := []string{
@@ -132,19 +118,9 @@ func TestHumanWritingSupportSkillContent(t *testing.T) {
 		"acceptance criteria",
 	}
 
-	for _, p := range installedPaths {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatalf("read installed skill %s: %v", p, err)
-		}
-		if string(data) != string(canonical) {
-			t.Errorf("installed skill %s differs from canonical %s", p, canonicalPath)
-		}
-		text := string(data)
-		for _, want := range required {
-			if !strings.Contains(text, want) {
-				t.Errorf("%s: missing required substring %q", p, want)
-			}
+	for _, want := range required {
+		if !strings.Contains(string(embedded), want) {
+			t.Errorf("%s: missing required substring %q", embeddedPath, want)
 		}
 	}
 }

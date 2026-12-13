@@ -1,26 +1,15 @@
 ---
 ddx:
+  id: exec.FEAT-006.execute-bead-cli-regressions
   authoring:
     home: repo
-  id: exec.FEAT-006.execute-bead-cli-regressions
   depends_on:
-    - FEAT-006
-  execution:
-    kind: command
-    required: true
-    command:
-      - go
-      - test
-      - ./cmd
-      - -run
-      - TestExecuteBead(ResolvesPathStyleSpecID|SynthesizesPromptAndArtifacts)|TestAgentExecuteLoop
-      - -count=1
-    cwd: cli
-    timeout_ms: 120000
+    - ADR-031
+  status: superseded
 ---
 # Execute-Bead CLI Regressions
 
-Targeted regression coverage for the execute-bead / work lane.
+**Status:** Withdrawn on 2026-12-12 by [ADR-031](../../02-design/adr/ADR-031-ddx-is-a-document-tool.md).
 
-This execution keeps the high-signal command small enough to run on routine
-docs-and-contract work without forcing the full CLI test suite.
+DDx removed the agent service and its execution commands. The previous document
+is available in Git history.

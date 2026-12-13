@@ -125,15 +125,6 @@ fetching, stores, and the Go backend are untouched.
 
 ---
 
-## Bead Breakdown
+## Website work
 
-Suggested bead structure (create with `ddx bead create`):
-
-| Bead | Title | Phase |
-|------|-------|-------|
-| ddx-design-tokens | Update design-tokens.json + layout.css with new palette | 1 |
-| ddx-navshell | Redesign NavShell to match lever/load/fulcrum system | 2 |
-| ddx-component-sweep | Apply token classes across all lib/components | 3 |
-| ddx-bead-views | Restyle bead list, detail, and form views | 4 |
-| ddx-website-tokens | Add DDx token system to Hugo website | 5a |
-| ddx-website-landing | Implement editorial landing page (microsite Stitch design) | 5b |
+The website token and landing-page changes are covered in Phase 5.

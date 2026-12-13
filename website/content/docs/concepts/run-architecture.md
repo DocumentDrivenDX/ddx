@@ -1,6 +1,8 @@
 ---
-title: Run Architecture
+title: Document History
 weight: 3
 ---
 
-This page described the retired DDx work loop. Developers can run their agents directly and inspect the project document graph with `ddx doc graph`.
+Use `ddx doc history <id>` to list revisions of a document and
+`ddx doc diff <id> <ref>` to compare against a Git revision.
+`ddx doc changed --since <ref>` lists the documents changed since that revision.

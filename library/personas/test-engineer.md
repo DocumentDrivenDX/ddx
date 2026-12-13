@@ -112,7 +112,7 @@ require.NoError(t, err)
 
 // Assert on real git state, not on call counts
 log, _ := runGit(root, "log", "--oneline")
-require.Contains(t, log, "[bead-id]")
+require.Contains(t, log, "[document-id]")
 ```
 
 ### Writing an e2e test
@@ -125,10 +125,10 @@ run nightly — but don't erode it by adding mocks.
 
 ```
 // Baseline: 2026-04-10 build on CI `perf-runner-01`, cold cache,
-// `ddx bead list --status open` over 10k-bead corpus, median of 5
+// `ddx doc validate` over a 10,000-document fixture, median of 5
 // runs: 340ms.
 // Boundary: measurement excludes binary startup and git warmup.
-// Harness: scripts/bench-bead-list.sh, committed at a4b3c2.
+// Harness: scripts/bench-doc-validate.sh, committed at a4b3c2.
 // Claim: this change reduces median to 180ms. Re-run the harness
 // to verify.
 ```

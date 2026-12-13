@@ -4,7 +4,6 @@ import (
 	"os"
 	"os/exec"
 	"testing"
-	"time"
 )
 
 // BenchmarkCLIStartup measures cold-start time for `ddx version`.
@@ -32,70 +31,6 @@ func BenchmarkCLIList(b *testing.B) {
 		cmd.Env = append(os.Environ(), "DDX_DISABLE_UPDATE_CHECK=1")
 		if err := cmd.Run(); err != nil {
 			// list may fail if no library — that's ok for timing
-		}
-	}
-}
-
-// BenchmarkBeadCreate measures bead creation throughput.
-func BenchmarkBeadCreate(b *testing.B) {
-	binary := buildBinary(b)
-	dir := setupTestProject(b)
-
-	// Init beads
-	cmd := exec.Command(binary, "bead", "init")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "DDX_DISABLE_UPDATE_CHECK=1")
-	cmd.Run()
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		cmd := exec.Command(binary, "bead", "create", "Benchmark bead", "--type", "task")
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "DDX_DISABLE_UPDATE_CHECK=1")
-		if err := cmd.Run(); err != nil {
-			b.Fatalf("bead create failed: %v", err)
-		}
-	}
-}
-
-// BenchmarkBeadReady measures ready queue query time.
-func BenchmarkBeadReady(b *testing.B) {
-	binary := buildBinary(b)
-	dir := setupTestProject(b)
-
-	// Init and populate with 100 beads
-	cmd := exec.Command(binary, "bead", "init")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "DDX_DISABLE_UPDATE_CHECK=1")
-	cmd.Run()
-
-	for i := 0; i < 100; i++ {
-		cmd := exec.Command(binary, "bead", "create", "Bead "+string(rune('A'+i%26)), "--type", "task")
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "DDX_DISABLE_UPDATE_CHECK=1")
-		cmd.Run()
-	}
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		cmd := exec.Command(binary, "bead", "ready", "--json")
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "DDX_DISABLE_UPDATE_CHECK=1")
-		if err := cmd.Run(); err != nil {
-			b.Fatalf("bead ready failed: %v", err)
-		}
-	}
-}
-
-// BenchmarkAgentList measures agent harness discovery time.
-func BenchmarkAgentList(b *testing.B) {
-	binary := buildBinary(b)
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		cmd := exec.Command(binary, "agent", "list")
-		cmd.Env = append(os.Environ(), "DDX_DISABLE_UPDATE_CHECK=1")
-		if err := cmd.Run(); err != nil {
-			b.Fatalf("agent list failed: %v", err)
 		}
 	}
 }
@@ -133,10 +68,4 @@ library:
 			[]byte("# Prompt\nContent"), 0o644)
 	}
 	return dir
-}
-
-// reportMetric logs a named metric for tracking over time.
-func reportMetric(b *testing.B, name string, duration time.Duration) {
-	b.Helper()
-	b.ReportMetric(float64(duration.Microseconds()), "µs/op")
 }

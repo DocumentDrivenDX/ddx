@@ -33,7 +33,7 @@ echo "# T" > README.md && git add . && git commit -q -m "init"
 echo "=== Setup commands ==="
 check "ddx init"           ddx init
 check "ddx doctor"         ddx doctor
-check "ddx status"         ddx status
+check "ddx doc changed"    ddx doc changed --since HEAD
 check "ddx list"           ddx list
 
 echo ""
@@ -48,24 +48,9 @@ else
 fi
 
 echo ""
-echo "=== Beads ==="
-BEAD_ID=$(ddx bead create "Test bead" --type task --labels "helix,phase:build" --acceptance "test" 2>/dev/null | head -1)
-check "ddx bead create"     test -n "$BEAD_ID"
-check "ddx bead list"       ddx bead list
-check "ddx bead show"       ddx bead show "$BEAD_ID"
-check "ddx bead ready"      ddx bead ready
-check "ddx bead close"      ddx bead close "$BEAD_ID"
-
-echo ""
-echo "=== Agent ==="
-check "ddx agent list"         ddx agent list
-check "ddx agent usage"        ddx agent usage
-check "ddx agent usage --help" ddx agent usage --help
-
-echo ""
 echo "=== Documents ==="
 check "ddx doc --help"         ddx doc --help
-check "ddx checkpoint --help"  ddx checkpoint --help
+check "ddx doc validate"       ddx doc validate
 
 echo ""
 echo "=== Config ==="

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,35 +10,16 @@ import (
 
 const library = "library:\n  path: p\n  repository:\n    url: https://example.com/l\n    branch: main\n"
 
-// retireSettings removes every retirable key from the schema for one test.
-func retireSettings(t *testing.T) {
-	t.Helper()
-	schema := SchemaForTest()
-	saved := *schema
-	t.Cleanup(func() { *schema = saved })
-	var parsed map[string]any
-	require.NoError(t, json.Unmarshal(saved, &parsed))
-	properties := parsed["properties"].(map[string]any)
-	for _, key := range retirableKeys {
-		if key == "server" {
-			require.NotContains(t, properties, key, "the retired server setting must stay out of the schema")
-		} else {
-			require.Contains(t, properties, key, "every other retirable key must still be in the schema")
-		}
-		delete(properties, key)
-	}
-	var err error
-	*schema, err = json.Marshal(parsed)
-	require.NoError(t, err)
-}
-
-func TestRetiredSettings_ServerCompatibility(t *testing.T) {
-	text := []byte("version: \"1.0\"\n" + library + "server:\n  tsnet:\n    enabled: true\n")
+func TestRetiredSettings_Compatibility(t *testing.T) {
+	text := []byte("version: \"1.0\"\n" + library + "server:\n  tsnet:\n    enabled: true\nbead: {backend: missing}\nbead-quality: {mode: old}\ngit: {auto_commit: always}\nintake: {ac_quality: {min_score: 0.9}}\n")
 	_, err := ParseSettings("config.yaml", text)
 	require.NoError(t, err)
 	reset, err := ResetSettings(text)
 	require.NoError(t, err)
-	assert.Equal(t, decode(t, text)["server"], decode(t, reset)["server"])
+	for _, key := range []string{"server", "bead", "bead-quality", "git", "intake"} {
+		assert.Contains(t, decode(t, text), key)
+		assert.Equal(t, decode(t, text)[key], decode(t, reset)[key])
+	}
 }
 
 func decode(t *testing.T, data []byte) map[string]any {
@@ -52,10 +32,6 @@ func decode(t *testing.T, data []byte) map[string]any {
 func TestRetiredSettings_AreSkippedWhenReading(t *testing.T) {
 	// A removed provider field and a value of the wrong type.
 	text := []byte("version: \"1.0\"\n" + library + "agent:\n  model: x\nexecutions: [odd]\n")
-	_, err := ParseSettings("config.yaml", text)
-	require.Error(t, err, "while the key is in the schema it is checked as before")
-
-	retireSettings(t)
 	cfg, err := ParseSettings("config.yaml", text)
 	require.NoError(t, err)
 	assert.Equal(t, "p", cfg.Library.Path)
@@ -80,7 +56,6 @@ func TestEditSettings_LeavesTheRestAlone(t *testing.T) {
 }
 
 func TestSettings_ResolveAnchors(t *testing.T) {
-	retireSettings(t)
 	text := []byte("version: \"1.0\"\nlibrary: &old\n  path: p\n  repository: &r {url: https://example.com/l, branch: main}\ngit: *old\nagent:\n  <<: [*r, *old]\n  path: own\n")
 	before := decode(t, text)
 

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDoctorProseChecker_MissingVale(t *testing.T) {
@@ -159,38 +159,11 @@ func TestDoctor_FlagsLegacyDDxSkillSymlinks(t *testing.T) {
 
 	// Stderr must contain the symlink warning and the remediation hint.
 	stderr := stderrBuf.String()
-	if !strings.Contains(stderr, "DDx skill symlink detected under .agents/skills") {
+	if !strings.Contains(stderr, "DDx skill link .agents/skills/ddx is broken") {
 		t.Errorf("stderr missing DDx skill symlink diagnostic; got:\n%s", stderr)
 	}
-	if !strings.Contains(stderr, "run: ddx update --force") {
-		t.Errorf("stderr missing 'run: ddx update --force'; got:\n%s", stderr)
-	}
-}
-
-func TestDoctor_WarnsOnLegacyModelCatalogFile(t *testing.T) {
-	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
-
-	legacyCatalogPath := filepath.Join(homeDir, ddxroot.DirName, "model-catalog.yaml")
-	if err := os.MkdirAll(filepath.Dir(legacyCatalogPath), 0o755); err != nil {
-		t.Fatalf("mkdir legacy catalog dir: %v", err)
-	}
-	if err := os.WriteFile(legacyCatalogPath, []byte("updated_at: 2026-01-01T00:00:00Z\n"), 0o644); err != nil {
-		t.Fatalf("write legacy catalog: %v", err)
-	}
-
-	issue := checkLegacyModelCatalogFile()
-	if issue == nil {
-		t.Fatal("expected legacy model catalog issue, got nil")
-	}
-	if issue.Type != "legacy_model_catalog" {
-		t.Fatalf("issue.Type = %q, want legacy_model_catalog", issue.Type)
-	}
-	if !strings.Contains(issue.Description, "Legacy DDx-side model catalog file") {
-		t.Fatalf("unexpected issue description: %q", issue.Description)
-	}
-	if !strings.Contains(issue.Remediation[0], legacyCatalogPath) {
-		t.Fatalf("issue remediation missing catalog path; got %v", issue.Remediation)
+	if !strings.Contains(stderr, "move the link aside and run ddx update") {
+		t.Errorf("stderr missing 'move the link aside and run ddx update'; got:\n%s", stderr)
 	}
 }
 
@@ -202,14 +175,6 @@ func TestSkillInstallTopologyDocsMentionGlobalProjectAndPrecedence(t *testing.T)
 		{
 			name: "ADR-027",
 			path: filepath.Join("..", "..", "docs", "helix", "02-design", "adr", "ADR-027-skill-install-topology.md"),
-		},
-		{
-			name: "library skill",
-			path: filepath.Join("..", "..", "library", "skills", "ddx", "SKILL.md"),
-		},
-		{
-			name: "library agents reference",
-			path: filepath.Join("..", "..", "library", "skills", "ddx", "reference", "agents.md"),
 		},
 		{
 			name: "CLAUDE persona system",
@@ -380,7 +345,7 @@ func TestDoctorLegacySkillSymlinkDirsIgnoresNonDDxProjectSkillSymlink(t *testing
 		t.Fatalf("symlink .claude helix: %v", err)
 	}
 
-	got := legacySkillSymlinkDirs(workDir)
+	got := brokenSkillLinks(workDir)
 	if len(got) != 0 {
 		t.Errorf("expected non-DDx skill symlinks to be ignored, got %v", got)
 	}
@@ -405,15 +370,15 @@ func TestDoctorLegacySkillSymlinkDirsFlagsDDxSymlink(t *testing.T) {
 				t.Fatalf("symlink: %v", err)
 			}
 
-			got := legacySkillSymlinkDirs(workDir)
-			if len(got) != 1 || got[0] != tc.rel {
-				t.Fatalf("legacySkillSymlinkDirs() = %v, want [%s]", got, tc.rel)
+			got := brokenSkillLinks(workDir)
+			if len(got) != 1 || got[0] != filepath.Join(tc.rel, "ddx") {
+				t.Fatalf("brokenSkillLinks() = %v, want [%s]", got, tc.rel)
 			}
 		})
 	}
 }
 
-// TestLegacySkillSymlinkDirs_NoSymlinks verifies that legacySkillSymlinkDirs
+// TestLegacySkillSymlinkDirs_NoSymlinks verifies that brokenSkillLinks
 // returns nil when the DDx-managed skill dirs contain only real files.
 func TestLegacySkillSymlinkDirs_NoSymlinks(t *testing.T) {
 	workDir := t.TempDir()
@@ -422,54 +387,35 @@ func TestLegacySkillSymlinkDirs_NoSymlinks(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 
-	got := legacySkillSymlinkDirs(workDir)
+	got := brokenSkillLinks(workDir)
 	if len(got) != 0 {
 		t.Errorf("expected no legacy dirs, got %v", got)
 	}
 }
 
-// TestStaleWorktreeMasterDiagnosticReportsMissingExecuteBeadPath seeds
-// worktrees.json with an old .execute-bead-wt master path that no longer
-// exists and verifies that ddx doctor surfaces it as a stale-master issue.
-func TestStaleWorktreeMasterDiagnosticReportsMissingExecuteBeadPath(t *testing.T) {
-	workDir := t.TempDir()
-	xdgDir := filepath.Join(t.TempDir(), "xdg")
-	t.Setenv("XDG_DATA_HOME", xdgDir)
+func TestDoctorRemediationWorksForProjectSkillLinks(t *testing.T) {
+	isolateHome(t)
+	env := NewTestEnvironment(t)
+	linked := filepath.Join(env.Dir, ".agents", "skills")
+	require.NoError(t, os.MkdirAll(filepath.Dir(linked), 0o755))
+	target := filepath.Join(t.TempDir(), "shared-skills")
+	require.NoError(t, os.Symlink(target, linked))
 
-	// Seed .ddx/worktrees.json with a master pointing at a nonexistent
-	// execute-bead temp worktree path.
-	ddxDir := filepath.Join(workDir, ddxroot.DirName)
-	if err := os.MkdirAll(ddxDir, 0o755); err != nil {
-		t.Fatalf("mkdir .ddx: %v", err)
-	}
-	staleMaster := filepath.Join(workDir, ".execute-bead-wt-ddx-0be85773-20260613T202206")
-	// The path must NOT exist so the diagnostic fires.
-	registry := `{"paths":[{"path":"` + staleMaster + `","first_seen_at":"2026-06-13T00:00:00Z","last_seen_at":"2026-06-13T00:00:00Z","hostname":"test"}],"master":"` + staleMaster + `"}`
-	if err := os.WriteFile(filepath.Join(ddxDir, "worktrees.json"), []byte(registry), 0o644); err != nil {
-		t.Fatalf("write worktrees.json: %v", err)
-	}
+	out, err := env.RunCommand("doctor")
+	require.ErrorContains(t, err, "broken DDx skill links")
+	require.Contains(t, out, "move the link aside and run ddx update")
+	require.NoError(t, os.Rename(linked, linked+".old"))
+	out, err = env.RunCommand("update")
+	require.NoError(t, err, out)
+	require.FileExists(t, filepath.Join(linked, "ddx", "SKILL.md"))
+	out, err = env.RunCommand("doctor")
+	require.NoError(t, err, out)
 
-	// checkStaleWorktreesMaster must detect and describe the stale master.
-	issue := checkStaleWorktreesMaster(workDir)
-	if issue == nil {
-		t.Fatal("expected stale master issue, got nil")
-	}
-	if issue.Type != "stale_worktrees_master" {
-		t.Fatalf("issue.Type = %q, want stale_worktrees_master", issue.Type)
-	}
-	if !strings.Contains(issue.Description, "execute-bead-wt") {
-		t.Fatalf("expected description to mention execute-bead-wt path, got: %q", issue.Description)
-	}
-	if !strings.Contains(issue.Description, staleMaster) {
-		t.Fatalf("expected description to include the stale master path, got: %q", issue.Description)
-	}
-
-	// ddx doctor must include the stale master warning in its output.
-	output, err := executeWithStdoutCapture(t, NewCommandFactory(workDir).NewRootCommand(), "doctor")
-	if err != nil {
-		t.Fatalf("doctor returned error: %v\noutput:\n%s", err, output)
-	}
-	if !strings.Contains(output, "execute-bead-wt") {
-		t.Fatalf("expected doctor output to mention execute-bead-wt stale path, got:\n%s", output)
-	}
+	// A project-local link from a developer plugin is also supported.
+	local := filepath.Join(env.Dir, ".claude", "skills", "ddx")
+	require.NoError(t, os.Rename(local, local+".copy"))
+	require.NoError(t, os.Symlink(local+".copy", local))
+	out, err = env.RunCommand("doctor")
+	require.NoError(t, err, out)
+	require.NotContains(t, out, "is broken")
 }

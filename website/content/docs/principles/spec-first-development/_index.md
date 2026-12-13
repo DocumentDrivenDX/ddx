@@ -49,20 +49,6 @@ cultural request; it is a tooling constraint.
 See `docs/helix/00-discover/research/RSCH-001-spec-first-development.md`
 for the full synthesis.
 
-## DDx response
+## Using DDx
 
-- **HELIX frame artifacts** (vision, PRD, feature specs, principles) are
-  first-class documents in `docs/helix/`, versioned with the code.
-- **Bead descriptions and acceptance criteria** are the executable
-  contract a downstream agent runs against. `ddx bead create` captures
-  intent before work starts.
-- **`ddx.depends_on` edges** in artifact frontmatter wire every bead
-  back to its governing spec and the references behind it.
-- **The document library** (prompts, personas, templates, patterns)
-  exists because the things AI agents read are first-class artifacts
-  that need version control, dependency tracking, and audit.
-
-DDx does not encode any specific spec template — that is a workflow
-choice, owned by HELIX and other plugins. DDx provides the substrate:
-typed artifacts, dependency edges, addressable IDs, and a queue that
-respects them.
+Write the requirement, then link designs and tests with `depends_on`. Use `ddx doc validate` to catch missing links and cycles.

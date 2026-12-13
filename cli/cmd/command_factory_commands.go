@@ -90,7 +90,6 @@ This command verifies:
 • Library path accessibility
 • Project structure and configuration
 • Development tool setup
-• AI integration readiness
 
 The doctor helps identify and resolve:
 • Installation issues
@@ -103,7 +102,10 @@ The doctor helps identify and resolve:
 
 	cmd.Flags().BoolP("verbose", "v", false, "Show detailed diagnostic output")
 	cmd.Flags().Bool("plugins", false, "Audit installed plugins for manifest and skill issues")
-	cmd.Flags().Bool("fix", false, "Automatically remediate detected git-repo corruption (core.bare/core.worktree/core.hooksPath)")
+	for _, flag := range []string{"fix", "unjam"} {
+		cmd.Flags().Bool(flag, false, "")
+		_ = cmd.Flags().MarkHidden(flag)
+	}
 	cmd.Flags().String("paths", "", "Space-separated staged file paths; when set, only runs checks relevant to those paths (used by the ddx-validate pre-commit hook)")
 
 	return cmd
@@ -122,8 +124,8 @@ Targets:
                and installed plugins (default)
 
 Before writing, the command lists the files it will change. It stops if a
-target is reached through a link, but skips an AGENTS.md that is a link. It
-never commits.
+target file is reached through a link. Linked project skill trees and linked
+AGENTS.md files are skipped. The command never commits.
 
 ` + backupHelp + `
 
@@ -135,6 +137,8 @@ Examples:
 		RunE: f.runUpdate,
 	}
 
+	cmd.Flags().Bool("discard-local", false, "")
+	_ = cmd.Flags().MarkHidden("discard-local")
 	cmd.Flags().Bool("check", false, "Check for updates without applying")
 	cmd.Flags().Bool("force", false, "Force update even if already latest")
 	cmd.Flags().Bool("global", false, "Update only the machine-wide global plugin tree (${XDG_DATA_HOME}/ddx/global/)")
@@ -264,66 +268,4 @@ func (f *CommandFactory) newPromptsShowCommand() *cobra.Command {
 			return f.runPromptsShow(cmd, args)
 		},
 	}
-}
-
-// newStatusCommand creates a fresh status command
-func (f *CommandFactory) newStatusCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "status",
-		Short: "Show version and status information",
-		Long: `Show comprehensive version and status information for your DDX project.
-
-This command displays:
-- Current DDX version and commit hash
-- Last update timestamp
-- Local modifications to DDX resources
-- Available upstream updates
-- Change history and differences
-
-Examples:
-  ddx status                          # Show basic status
-  ddx status --verbose                # Show detailed information
-  ddx status --check-upstream         # Check for updates
-  ddx status --changes                # List changed files
-  ddx status --diff                   # Show differences
-  ddx status --export manifest.yml    # Export version manifest`,
-		RunE: f.runStatus,
-	}
-
-	cmd.Flags().Bool("check-upstream", false, "Check for upstream updates")
-	cmd.Flags().Bool("changes", false, "Show list of changed files")
-	cmd.Flags().Bool("diff", false, "Show differences between versions")
-	cmd.Flags().String("export", "", "Export version manifest to file")
-
-	return cmd
-}
-
-// newLogCommand creates a fresh log command
-func (f *CommandFactory) newLogCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "log",
-		Short: "Show DDX asset history",
-		Long: `Show commit history for DDX assets and resources.
-
-This command displays the git log for your DDX resources, helping you
-track changes, updates, and the evolution of your project setup.
-
-Examples:
-  ddx log                    # Show recent commit history
-  ddx log -n 10              # Show last 10 commits
-  ddx log --oneline          # Show compact format
-  ddx log --since="1 week ago" # Show commits from last week`,
-		RunE: f.runLog,
-	}
-
-	cmd.Flags().IntP("number", "n", 20, "Number of commits to show")
-	cmd.Flags().Int("limit", 20, "Limit number of commits to show (same as --number)")
-	cmd.Flags().Bool("oneline", false, "Show compact one-line format")
-	cmd.Flags().Bool("diff", false, "Show changes in each commit")
-	cmd.Flags().String("export", "", "Export history to file (format: .md, .json, .csv, .html)")
-	cmd.Flags().String("since", "", "Show commits since date (e.g., '1 week ago')")
-	cmd.Flags().String("author", "", "Filter by author")
-	cmd.Flags().String("grep", "", "Filter by commit message")
-
-	return cmd
 }

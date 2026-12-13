@@ -249,10 +249,7 @@ func (a *externalToolArtifact) write(w *safewrite.Writer, body string) error {
 	return w.Write([]safewrite.File{{Path: a.AbsPath, Data: []byte(updated)}})
 }
 
-// loadExternalToolArtifact finds the artifact by its ddx.id and rejects
-// anything that is not authored in an external tool. The document graph is the
-// same lookup `artifact regenerate` uses, so an ID that resolves for one
-// subcommand resolves for the others.
+// loadExternalToolArtifact looks up an externally authored document by ID.
 func (f *CommandFactory) loadExternalToolArtifact(artifactID string) (*externalToolArtifact, error) {
 	if artifactID == "" {
 		return nil, fmt.Errorf("artifact ID is required")

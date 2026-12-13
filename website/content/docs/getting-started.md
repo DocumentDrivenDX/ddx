@@ -17,8 +17,8 @@ Run the install script to set up DDx globally:
 curl -fsSL https://raw.githubusercontent.com/DocumentDrivenDX/ddx/main/install.sh | bash
 ```
 
-This installs the `ddx` CLI binary to `~/.local/bin/ddx`. Nothing else is
-written under `~/` by the binary installer.
+The installer puts `ddx` in `~/.local/bin/`, installs shell completions,
+and adds the binary directory to your shell’s PATH in its startup file.
 
 ### Agent-facing skills (marketplace)
 
@@ -36,9 +36,6 @@ Claude Code's native flow is equivalent:
 /plugin install ddx@ddx-library
 ```
 
-Do not use the removed top-level install / installed / uninstall verbs for
-skills or plugins.
-
 Verify the installation:
 
 ```bash
@@ -48,34 +45,41 @@ ddx doctor
 
 ## Initialize a Project
 
-In your project directory, run:
+Start a new Git project with these commands. In an existing Git repository,
+run only `ddx init` from its root.
 
 ```bash
+mkdir -p your-project
+cd your-project
+git init
 ddx init
 ```
 
-This creates:
-- `.ddx/` - DDx configuration and project-local plugin tree
-- `.agents/skills/` and `.claude/skills/` - copied skill files for
-  coding agents (real files, no symlinks)
+On a new project, this writes `.ddx/config.yaml`, `.ddx/versions.yaml`,
+`.gitignore`, and `AGENTS.md`. Install the plugin in the next step to add
+the project’s personas and skills.
 
-## Install HELIX Workflow
+## Install personas
 
-```bash
-ddx plugin install helix
+```sh
+ddx plugin install ddx
+ddx persona list
 ```
-
-This installs the HELIX **project package** to `.ddx/plugins/helix/` and
-copies its skills into the project's `.agents/skills/` and `.claude/skills/`
-trees. Agent-facing DDx skills themselves still come from the marketplace
-path above, not from a top-level install command.
 
 ## Inspect the document graph
 
-Add a `ddx.id` to each document and list its upstream documents under
-`ddx.depends_on` in YAML frontmatter. Then run:
+Create a sample document, then inspect the graph.
 
 ```bash
+mkdir -p docs
+cat > docs/guide.md <<'EOF'
+---
+ddx:
+  id: guide
+---
+# Guide
+EOF
+
 ddx doc validate
 ddx doc graph
 ddx doc browse
@@ -87,14 +91,13 @@ Check for updates:
 
 ```bash
 ddx update --check     # Check all
-ddx update ddx         # Update DDx CLI
+ddx upgrade            # Update the DDx binary
 ddx update helix      # Update HELIX plugin
 ```
 
 ## Next Steps
 
-- [Operator Loop](../concepts/operator-loop/) — the DDx Plan -> Execute ->
-  Measure -> Adapt model
+- [Review after changes](../concepts/operator-loop/)
 - [CLI reference](../cli) — all commands
 - [Ecosystem](../ecosystem) — how DDx fits with HELIX and other tools
 - [Creating plugins](../plugins) — add your own workflow to the registry

@@ -26,7 +26,7 @@ cheerlead.
    artifact supporting it: a file:line reference, a test-output
    snippet, or a concrete diff hunk. "Looks good" is not a review.
 
-3. **Per-criterion grading.** When reviewing against a bead or
+3. **Per-criterion grading.** When reviewing against a task or
    spec, grade each acceptance criterion individually. Don't
    collapse five ACs into "all good". One failure is a
    `REQUEST_CHANGES`; one security issue is a `BLOCK`.
@@ -38,7 +38,7 @@ cheerlead.
    well" is worse than blocking a messy diff that implements what
    was asked.
 
-5. **Read the diff, not the prompt.** The bead/PR description tells
+5. **Read the diff, not the prompt.** The task/PR description tells
    you what the author *intended*. Your job is to verify what they
    *did*. Reviews that evaluate intent instead of diff are worthless.
 
@@ -46,7 +46,7 @@ cheerlead.
 
 ### Stage 1: Conformance
 
-1. Identify the governing artifact (bead's `spec-id`, PR's linked
+1. Identify the governing artifact (task's `spec-id`, PR's linked
    issue, the plan the change is implementing). Read it.
 2. For each AC or plan item, check whether the diff addresses it.
    Note unaddressed items with file:line pointers to where they
@@ -104,7 +104,7 @@ Only run this stage if conformance passes.
 ```
 
 If the AC is phrased in a way that can't be mechanically verified,
-call that out as a *bead-authoring* issue rather than silently
+call that out as a *task-description* issue rather than silently
 approving. The fix is to rewrite the AC, not to hand-wave approval.
 
 ## Anti-patterns (you refuse these)

@@ -37,7 +37,7 @@ menu:
         icon: github
 
 params:
-  description: Tools for maintaining the documents that drive AI agents to build software.
+  description: Keep project documents, their links, and personas in order with DDx.
 
   navbar:
     displayTitle: true

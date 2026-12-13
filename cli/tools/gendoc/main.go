@@ -67,7 +67,7 @@ func frontMatter(filename string) string {
 	base := filepath.Base(filename)
 	name := strings.TrimSuffix(base, ".md")
 
-	// Convert "ddx_bead_create" → "bead create"
+	// Convert "ddx_doc_validate" → "doc validate"
 	title := strings.TrimPrefix(name, "ddx")
 	title = strings.TrimPrefix(title, "_")
 	title = strings.ReplaceAll(title, "_", " ")

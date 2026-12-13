@@ -4,7 +4,8 @@
 [![Go Version](https://img.shields.io/github/go-mod/go-version/DocumentDrivenDX/ddx?filename=cli/go.mod)](https://github.com/DocumentDrivenDX/ddx)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-> Documents drive the agents. DDx drives the documents.
+DDx keeps a project’s documents, their links, and its personas in order.
+Use the document browser to explore the project and see which documents need review.
 
 [Watch the document quickstart](https://DocumentDrivenDX.github.io/ddx/docs/getting-started/).
 
@@ -17,43 +18,36 @@ curl -fsSL https://raw.githubusercontent.com/DocumentDrivenDX/ddx/main/install.s
 # Install agent-facing DDx skills (marketplace)
 npx claude-plugins install @DocumentDrivenDX/ddx-library/ddx
 
-# Initialize your project
+# Initialize a new project
+mkdir -p your-project
 cd your-project
+git init
 ddx init
 
-# Install HELIX workflow plugin (project package)
-ddx plugin install helix
+# Install the default personas and project resources
+ddx plugin install ddx
+
+# Add a document
+mkdir -p docs
+cat > docs/guide.md <<'EOF'
+---
+ddx:
+  id: guide
+---
+# Guide
+EOF
 
 # Explore
 ddx doctor
 ddx persona list
 ddx doc validate
+ddx doc graph
 ddx doc browse
 ```
 
-## Upgrading from a release with the server
+## Upgrade notes
 
-Remove any installed DDx background service to stop its automatic restarts.
-Before upgrading, run `ddx server uninstall` with the old binary. After upgrading,
-use the steps for your platform.
-
-**macOS**
-
-```bash
-launchctl bootout "gui/$(id -u)/com.documentdrivendx.ddx-server"
-rm -f "$HOME/Library/LaunchAgents/com.documentdrivendx.ddx-server.plist"
-```
-
-**Linux**
-
-```bash
-systemctl --user disable --now ddx-server.service
-rm -f "$HOME/.config/systemd/user/ddx-server.service"
-systemctl --user daemon-reload
-```
-
-If the host has `.ddx/tsnet`, remove its node from your network as well.
-Browse documents with `ddx doc browse` and run agents directly.
+See the [upgrade notes](CHANGELOG.md#upgrade-notes-for-the-document-tool-release) for installation and data guidance.
 
 ## Development
 
@@ -96,14 +90,12 @@ DDX_BROWSER_ORDINARY_BINARY="$PWD/../../../build/ddx" bun run test:e2e --grep-in
 | Command | What it does |
 |---------|-------------|
 | `ddx init` | Initialize document library |
-| `ddx plugin install <name>` | Install a workflow plugin |
+| `ddx plugin install <name>` | Install project resources |
 | `ddx doctor` | Validate installation health |
 | [Prose quality support](docs/prose-quality.md) | Guidance for `ddx doc prose --changed` and prose config |
-| `ddx bead create/list/ready` | Track work items |
-| `ddx metric list/show/validate/run/history/compare/trend` | Inspect metric artifacts and run history |
 | `ddx doc validate` | Check the document graph |
 | `ddx doc browse` | Open the document browser |
-| `ddx log` | View history |
+| `ddx doc history/diff/changed` | Inspect document history and changes |
 | `ddx persona bind` | Assign personas to roles |
 
 ## Ecosystem

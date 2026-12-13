@@ -7,7 +7,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -36,16 +35,14 @@ type result struct {
 
 func main() {
 	var (
-		moduleDir     string
-		packagesArg   string
-		deadcodeBin   string
-		beadsFile     string
-		checkName     string
+		moduleDir   string
+		packagesArg string
+		deadcodeBin string
+		checkName   string
 	)
 	flag.StringVar(&moduleDir, "module-dir", ".", "Directory holding the go.mod from which deadcode is run (relative to PROJECT_ROOT)")
 	flag.StringVar(&packagesArg, "packages", "./...", "Comma-separated package patterns passed to deadcode")
 	flag.StringVar(&deadcodeBin, "deadcode", "", "Path to deadcode binary; default uses 'go run golang.org/x/tools/cmd/deadcode@v0.42.0'")
-	flag.StringVar(&beadsFile, "beads-file", ".ddx/beads.jsonl", "Path to beads.jsonl (relative to PROJECT_ROOT)")
 	flag.StringVar(&checkName, "name", "", "Override check name (default from CHECK_NAME env)")
 	flag.Parse()
 
@@ -70,13 +67,15 @@ func main() {
 		ModuleDir:   moduleDir,
 		Packages:    splitCSV(packagesArg),
 		DeadcodeBin: deadcodeBin,
-		BeadsFile:   filepath.Join(projectRoot, beadsFile),
 		DiffBase:    diffBase,
 		DiffHead:    diffHead,
 		EntryRoots:  splitCSV(packagesArg),
 	})
 
 	writeResult(filepath.Join(evidenceDir, checkName+".json"), res)
+	if res.Status != "pass" {
+		os.Exit(1)
+	}
 }
 
 type runArgs struct {
@@ -85,7 +84,6 @@ type runArgs struct {
 	Packages    []string
 	EntryRoots  []string
 	DeadcodeBin string
-	BeadsFile   string
 	DiffBase    string
 	DiffHead    string
 }
@@ -121,21 +119,6 @@ func run(a runArgs) result {
 		if !isDead(s, deadSet) {
 			continue
 		}
-		ann := s.Annotation
-		if ann != "" {
-			ok, why := validatePending(a.BeadsFile, ann)
-			if ok {
-				continue
-			}
-			violations = append(violations, violation{
-				File:   relPath(a.ProjectRoot, s.AbsFile),
-				Line:   s.Line,
-				Symbol: s.Symbol,
-				Kind:   "invalid_annotation",
-				Detail: fmt.Sprintf("// wiring:pending %s rejected: %s", ann, why),
-			})
-			continue
-		}
 		violations = append(violations, violation{
 			File:   relPath(a.ProjectRoot, s.AbsFile),
 			Line:   s.Line,
@@ -158,10 +141,9 @@ func run(a runArgs) result {
 // symbol describes one newly-added top-level function or method declaration
 // from the worktree side of the diff.
 type symbol struct {
-	AbsFile    string // absolute path
-	Line       int    // declaration line in HEAD
-	Symbol     string // "Func" or "(*T).Method" or "T.Method"
-	Annotation string // bead-id named in `// wiring:pending <bead-id>`, else ""
+	AbsFile string // absolute path
+	Line    int    // declaration line in HEAD
+	Symbol  string // "Func" or "(*T).Method" or "T.Method"
 }
 
 // newSymbols returns top-level FuncDecls present in the worktree (HEAD)
@@ -179,7 +161,7 @@ func newSymbols(projectRoot, diffBase string, files []string) ([]symbol, error) 
 		oldSrc, _ := gitShow(projectRoot, diffBase, rel) // empty on add
 		oldDecls := declSet(oldSrc, rel)
 		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, abs, newSrc, parser.ParseComments)
+		f, err := parser.ParseFile(fset, abs, newSrc, 0)
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", rel, err)
 		}
@@ -194,10 +176,9 @@ func newSymbols(projectRoot, diffBase string, files []string) ([]symbol, error) 
 			}
 			pos := fset.Position(fd.Pos())
 			out = append(out, symbol{
-				AbsFile:    abs,
-				Line:       pos.Line,
-				Symbol:     qn,
-				Annotation: extractPendingBead(fd),
+				AbsFile: abs,
+				Line:    pos.Line,
+				Symbol:  qn,
 			})
 		}
 	}
@@ -246,58 +227,6 @@ func qualName(fd *ast.FuncDecl) string {
 		}
 	}
 	return fd.Name.Name
-}
-
-// extractPendingBead scans the doc comment block immediately preceding a
-// FuncDecl for `// wiring:pending <bead-id>`. Returns the bead id or "".
-func extractPendingBead(fd *ast.FuncDecl) string {
-	if fd.Doc == nil {
-		return ""
-	}
-	for _, c := range fd.Doc.List {
-		txt := strings.TrimSpace(strings.TrimPrefix(c.Text, "//"))
-		txt = strings.TrimSpace(strings.TrimPrefix(txt, "/*"))
-		txt = strings.TrimSuffix(txt, "*/")
-		txt = strings.TrimSpace(txt)
-		const tag = "wiring:pending"
-		if strings.HasPrefix(txt, tag) {
-			rest := strings.TrimSpace(strings.TrimPrefix(txt, tag))
-			rest = strings.Fields(rest + " ")[0]
-			return rest
-		}
-	}
-	return ""
-}
-
-// validatePending checks that bead exists in beads.jsonl and is open.
-func validatePending(beadsFile, beadID string) (bool, string) {
-	f, err := os.Open(beadsFile)
-	if err != nil {
-		return false, fmt.Sprintf("cannot read beads file %s: %v", beadsFile, err)
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := sc.Bytes()
-		if len(line) == 0 {
-			continue
-		}
-		var rec struct {
-			ID     string `json:"id"`
-			Status string `json:"status"`
-		}
-		if err := json.Unmarshal(line, &rec); err != nil {
-			continue
-		}
-		if rec.ID == beadID {
-			if rec.Status == "open" || rec.Status == "in_progress" || rec.Status == "ready" {
-				return true, ""
-			}
-			return false, fmt.Sprintf("bead %s status=%q (must be open)", beadID, rec.Status)
-		}
-	}
-	return false, fmt.Sprintf("bead %s not found in %s", beadID, beadsFile)
 }
 
 // deadcodePackage and deadcodeFunction mirror golang.org/x/tools/cmd/deadcode -json schema.
@@ -355,7 +284,7 @@ func runDeadcode(a runArgs) (map[deadKey]deadcodeFunction, error) {
 			if strings.HasSuffix(fn.Position.File, "_test.go") {
 				continue
 			}
-			absFile, _ := filepath.Abs(fn.Position.File)
+			absFile := canonicalSourcePath(dir, fn.Position.File)
 			set[deadKey{File: absFile, Line: fn.Position.Line}] = fn
 		}
 	}
@@ -368,9 +297,20 @@ type deadKey struct {
 }
 
 func isDead(s symbol, dead map[deadKey]deadcodeFunction) bool {
-	abs, _ := filepath.Abs(s.AbsFile)
-	_, ok := dead[deadKey{File: abs, Line: s.Line}]
+	_, ok := dead[deadKey{File: canonicalSourcePath("", s.AbsFile), Line: s.Line}]
 	return ok
+}
+
+// deadcode reports paths relative to its own working directory. Resolve
+// symlink aliases before matching paths from the two processes.
+func canonicalSourcePath(dir, path string) string {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
 }
 
 // gitChangedGoFiles lists *.go (excluding _test.go) modified or added in
@@ -417,11 +357,11 @@ func emitFatal(evidenceDir, name, msg string) {
 	r := result{Status: "error", Message: msg}
 	if evidenceDir != "" && name != "" {
 		writeResult(filepath.Join(evidenceDir, name+".json"), r)
-		return
+	} else {
+		data, _ := json.MarshalIndent(r, "", "  ")
+		fmt.Fprintln(os.Stderr, string(data))
 	}
-	data, _ := json.MarshalIndent(r, "", "  ")
-	fmt.Fprintln(os.Stderr, string(data))
-	os.Exit(0) // protocol: exit 0; status field is authoritative.
+	os.Exit(1)
 }
 
 func envOr(k, def string) string {

@@ -54,6 +54,7 @@ func (f ProjectFailure) Error() string {
 type Project struct {
 	Name, Path, Commit string
 	Dirty              bool
+	DefaultDocs        bool
 	ScannedAt          time.Time
 	Documents          []Document
 	Images             []Image
@@ -230,7 +231,7 @@ func scanProject(ctx context.Context, config Config, recheck bool, candidates []
 		return Project{}, s, nil, err
 	}
 	defer func() { _ = root.Close() }()
-	roots, issues, err := loadRoots(root, path, s.configs)
+	roots, issues, defaultDocs, err := loadRoots(root, path, s.configs)
 	if err != nil {
 		return Project{}, s, nil, err
 	}
@@ -242,7 +243,7 @@ func scanProject(ctx context.Context, config Config, recheck bool, candidates []
 	if err != nil {
 		issues = append(issues, Issue{Kind: "git_status", Path: ".", Message: err.Error()})
 	}
-	project := Project{Name: config.Name, Path: path, Commit: s.head, Dirty: s.dirty, ScannedAt: time.Now().UTC(), Issues: issues}
+	project := Project{Name: config.Name, Path: path, Commit: s.head, Dirty: s.dirty, DefaultDocs: defaultDocs, ScannedAt: time.Now().UTC(), Issues: issues}
 	candidateSet := make(map[imageCandidate]bool)
 	var readable []string
 	for _, relativeRoot := range roots {

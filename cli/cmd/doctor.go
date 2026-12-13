@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,9 +16,6 @@ import (
 	"time"
 
 	"github.com/DocumentDrivenDX/ddx/internal/config"
-	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
-	gitpkg "github.com/DocumentDrivenDX/ddx/internal/git"
-	"github.com/DocumentDrivenDX/ddx/internal/gitrepohealth"
 	"github.com/DocumentDrivenDX/ddx/internal/metaprompt"
 	"github.com/DocumentDrivenDX/ddx/internal/registry"
 	"github.com/spf13/cobra"
@@ -34,12 +33,17 @@ type DiagnosticIssue struct {
 
 // runDoctor implements the doctor command logic
 func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
+	if cmd.Flags().Changed("fix") {
+		return retiredNotice(cmd, retiredDoctorFix)
+	}
+	if cmd.Flags().Changed("unjam") {
+		return retiredNotice(cmd, "ddx doctor --unjam was removed. See "+upgradeNotesURL+" for manual worktree cleanup.")
+	}
 	pathsStr, _ := cmd.Flags().GetString("paths")
 	if pathsStr != "" {
 		return f.runDoctorScoped(strings.Fields(pathsStr))
 	}
 	verbose, _ := cmd.Flags().GetBool("verbose")
-	fix, _ := cmd.Flags().GetBool("fix")
 
 	fmt.Println("🩺 DDx Installation Diagnostics")
 	fmt.Println("=====================================")
@@ -107,18 +111,6 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 		fmt.Println("⚠️  Configuration Issues (non-critical)")
 	}
 
-	// Check 3b: Legacy DDx-side model catalog file.
-	fmt.Print("✓ Checking Legacy Model Catalog... ")
-	if legacyCatalog := checkLegacyModelCatalogFile(); legacyCatalog != nil {
-		fmt.Println("⚠️  Legacy DDx-side model catalog found")
-		for _, r := range legacyCatalog.Remediation {
-			fmt.Printf("   💡 %s\n", r)
-		}
-		issues = append(issues, *legacyCatalog)
-	} else {
-		fmt.Println("✅ No legacy DDx-side model catalog file")
-	}
-
 	// Check 3c: Pinned Vale prose checker.
 	fmt.Print("✓ Checking Prose Checker... ")
 	proseCheck := checkProseChecker()
@@ -147,71 +139,8 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 		fmt.Println("✅ Git Available")
 	} else {
 		fmt.Println("❌ Git Not Found")
-		fmt.Println("   Git is required for DDX synchronization features")
+		fmt.Println("   Git is required for DDx document history")
 		allGood = false
-	}
-
-	// Check 4b: Git Repo Health (core.bare / core.worktree / core.hooksPath corruption)
-	fmt.Print("✓ Checking Git Repo Health... ")
-	repoIssues := checkGitRepoHealth(f.WorkingDir, fix)
-	if len(repoIssues) == 0 {
-		fmt.Println("✅ Git Repo Clean")
-	} else {
-		if fix {
-			fmt.Printf("🔧 Git Repo Issues Fixed (%d)\n", len(repoIssues))
-		} else {
-			fmt.Printf("⚠️  Git Repo Issues (%d) — re-run with --fix to remediate\n", len(repoIssues))
-		}
-		for _, issue := range repoIssues {
-			fmt.Printf("   ⚠️  %s\n", issue.Description)
-			for _, r := range issue.Remediation {
-				fmt.Printf("   💡 %s\n", r)
-			}
-		}
-		issues = append(issues, repoIssues...)
-	}
-
-	// Check 4b2: Default-branch tracking (network-free; no fetch). Surfaces
-	// detached HEAD / upstream vs origin/HEAD mismatch before queue drains.
-	fmt.Print("✓ Checking Default Branch Tracking... ")
-	dbpIssues := checkDefaultBranchPreflight(f.WorkingDir)
-	if len(dbpIssues) == 0 {
-		fmt.Println("✅ Default Branch Tracking")
-	} else {
-		// Hard-fail kinds are reported as ❌; advisory kinds as ⚠️.
-		hard := false
-		for _, issue := range dbpIssues {
-			if issue.Type == "default_branch_hard_fail" {
-				hard = true
-				break
-			}
-		}
-		if hard {
-			fmt.Printf("❌ Default Branch Tracking Issues (%d)\n", len(dbpIssues))
-			allGood = false
-		} else {
-			fmt.Printf("⚠️  Default Branch Tracking Advisories (%d)\n", len(dbpIssues))
-		}
-		for _, issue := range dbpIssues {
-			fmt.Printf("   ⚠️  %s\n", issue.Description)
-			for _, r := range issue.Remediation {
-				fmt.Printf("   💡 %s\n", r)
-			}
-		}
-		issues = append(issues, dbpIssues...)
-	}
-
-	// Check 4c: Worktrees master — detect stale execute-bead paths in worktrees.json.
-	fmt.Print("✓ Checking Worktrees Registry... ")
-	if masterIssue := checkStaleWorktreesMaster(f.WorkingDir); masterIssue != nil {
-		fmt.Println("⚠️  Stale worktrees.json master pointer")
-		fmt.Printf("   ⚠️  %s\n", masterIssue.Description)
-		for _, r := range masterIssue.Remediation {
-			fmt.Printf("   💡 %s\n", r)
-		}
-		issues = append(issues, *masterIssue)
-	} else {
-		fmt.Println("✅ Worktrees Registry")
 	}
 
 	// Check 5: Network Connectivity
@@ -338,23 +267,6 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Check 11: Sync failure marker — surfaces aborted 'ddx sync' runs.
-	fmt.Print("✓ Checking Sync Status... ")
-	syncFailurePath := ddxroot.JoinLocation(f.WorkingDir, "sync-failure.json")
-	if ws := gitpkg.FindNearestDDxWorkspace(f.WorkingDir); ws != "" {
-		syncFailurePath = ddxroot.JoinLocation(ws, "sync-failure.json")
-	}
-	if syncIssue := checkSyncFailure(syncFailurePath); syncIssue != nil {
-		fmt.Println("⚠️  Sync aborted")
-		fmt.Printf("   ⚠️  %s\n", syncIssue.Description)
-		for _, r := range syncIssue.Remediation {
-			fmt.Printf("   💡 %s\n", r)
-		}
-		issues = append(issues, *syncIssue)
-	} else {
-		fmt.Println("✅ Sync Status")
-	}
-
 	// Check 13: package.json locations — detect missing/stale node_modules.
 	fmt.Print("✓ Checking package.json locations... ")
 	pkgIssues := checkPackageJSONLocations(f.WorkingDir)
@@ -371,17 +283,13 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 		issues = append(issues, pkgIssues...)
 	}
 
-	// Check 14: Legacy DDx skill symlinks under project skill directories
-	// (FEAT-015). In the project-local model the DDx-managed ddx skill is a
-	// real directory. A symlink indicates a pre-migration DDx install;
-	// project-owned non-DDx skill symlinks are allowed.
-	if legacyDirs := legacySkillSymlinkDirs(f.WorkingDir); len(legacyDirs) > 0 {
-		errOut := cmd.ErrOrStderr()
-		for _, dir := range legacyDirs {
-			fmt.Fprintf(errOut, "DDx skill symlink detected under %s; pre-migration DDx skill install detected\n", dir)
+	// A working skill link is supported by local plugin installs. A broken
+	// link needs manual repair because project updates leave links alone.
+	if broken := brokenSkillLinks(f.WorkingDir); len(broken) > 0 {
+		for _, path := range broken {
+			fmt.Fprintf(cmd.ErrOrStderr(), "DDx skill link %s is broken. Restore its target, or move the link aside and run ddx update.\n", path)
 		}
-		fmt.Fprintln(errOut, "run: ddx update --force")
-		return fmt.Errorf("legacy DDx skill symlinks detected")
+		return fmt.Errorf("broken DDx skill links detected")
 	}
 
 	fmt.Println()
@@ -403,23 +311,25 @@ func (f *CommandFactory) runDoctor(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// legacySkillSymlinkDirs returns the relative names of project-local skill
-// directories (e.g. ".agents/skills", ".claude/skills") whose DDx-managed
-// ddx entry is still a symlink. That symlink indicates a pre-FEAT-015 DDx
-// install; unrelated project-owned skill symlinks are ignored.
-func legacySkillSymlinkDirs(workingDir string) []string {
+// brokenSkillLinks finds dangling links in the path to either project skill.
+func brokenSkillLinks(workingDir string) []string {
 	if workingDir == "" {
 		return nil
 	}
 	var found []string
-	for _, rel := range []string{".agents/skills", ".claude/skills"} {
-		ddxSkillDir := filepath.Join(workingDir, rel, "ddx")
-		info, err := os.Lstat(ddxSkillDir)
-		if err != nil {
-			continue
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			found = append(found, rel)
+	for _, surface := range []string{".agents", ".claude"} {
+		for _, rel := range []string{surface, filepath.Join(surface, "skills"), filepath.Join(surface, "skills", "ddx")} {
+			path := filepath.Join(workingDir, rel)
+			info, err := os.Lstat(path)
+			if err != nil {
+				break
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+					found = append(found, rel)
+				}
+				break
+			}
 		}
 	}
 	return found
@@ -435,7 +345,7 @@ func legacySkillSymlinkDirs(workingDir string) []string {
 //
 // Any other paths (e.g. Go source files staged alongside config) are silently
 // ignored — the scoped run only validates the DDx-relevant categories present
-// in the staged set. Global checks (legacy symlinks, binary location, git repo
+// in the staged set. Global checks (broken skill links, binary location, git repo
 // health, etc.) are never run in scoped mode.
 func (f *CommandFactory) runDoctorScoped(paths []string) error {
 	cats := categorizeStagedPaths(paths)
@@ -575,28 +485,6 @@ func checkConfiguration(workingDir string) bool {
 	}
 	_, err := config.LoadWithWorkingDir(workingDir)
 	return err == nil
-}
-
-func checkLegacyModelCatalogFile() *DiagnosticIssue {
-	homeDir, err := os.UserHomeDir()
-	if err != nil || homeDir == "" {
-		return nil
-	}
-	path := ddxroot.JoinHome(homeDir, "model-catalog.yaml")
-	if _, err := os.Stat(path); err != nil {
-		return nil
-	}
-	return &DiagnosticIssue{
-		Type:        "legacy_model_catalog",
-		Description: "Legacy DDx-side model catalog file is still present",
-		Remediation: []string{
-			fmt.Sprintf("Remove %s", path),
-			"Use the upstream agent service routing model instead of the retired DDx-side catalog file",
-		},
-		SystemInfo: map[string]string{
-			"path": path,
-		},
-	}
 }
 
 type proseCheckerStatus struct {
@@ -944,97 +832,6 @@ func installedEntryRootCandidate(entry registry.InstalledEntry) string {
 	return strings.TrimSpace(entry.Source)
 }
 
-// checkGitRepoHealth detects git-repo corruption from prior ddx incidents:
-//  1. core.bare=true on a repo that has a working tree (not actually bare)
-//  2. Stray core.worktree that does not match the actual toplevel
-//  3. Local core.hooksPath that prevents lefthook from managing hook sync
-//  4. extensions.worktreeConfig not enabled (warning only)
-//
-// If fix is true, conditions (1), (2), and (3) are remediated with git config unset.
-// (4) is always a warning — never auto-fixed, since enabling per-worktree config
-// is a user-facing choice.
-func checkGitRepoHealth(workingDir string, fix bool) []DiagnosticIssue {
-	repoIssues := gitrepohealth.Check(workingDir, fix)
-	if len(repoIssues) == 0 {
-		return nil
-	}
-	issues := make([]DiagnosticIssue, 0, len(repoIssues))
-	for _, issue := range repoIssues {
-		issues = append(issues, DiagnosticIssue{
-			Type:        issue.Type,
-			Description: issue.Description,
-			Remediation: issue.Remediation,
-		})
-	}
-	return issues
-}
-
-// checkDefaultBranchPreflight runs the network-free default-branch diagnostic
-// and maps hard-fail / warn results into DiagnosticIssue rows for ddx doctor.
-// Pass results produce no issues. Does not fetch (P9).
-func checkDefaultBranchPreflight(workingDir string) []DiagnosticIssue {
-	res := gitpkg.CheckDefaultBranchPreflight(workingDir)
-	if res.Pass() {
-		return nil
-	}
-	issueType := "default_branch_advisory"
-	if res.HardFail() {
-		issueType = "default_branch_hard_fail"
-	} else if res.Warn() {
-		issueType = "default_branch_advisory"
-	}
-	remediation := []string{res.Message}
-	switch res.Kind {
-	case gitpkg.DefaultBranchDetachedHEAD:
-		remediation = []string{
-			res.Message,
-			"git switch <default-branch>",
-		}
-	case gitpkg.DefaultBranchMismatch:
-		// Tell operators how to return to the default branch, retarget
-		// upstream tracking, or deliberately drain a feature branch.
-		switchHint := "git switch " + res.DefaultBranch
-		if res.DefaultBranch == "" {
-			switchHint = "git switch <default-branch>"
-		}
-		remediation = []string{
-			res.Message,
-			switchHint + "  # switch to the default branch",
-			"git branch -u origin/" + res.DefaultBranch + "  # update upstream tracking",
-			"or: git config branch." + res.CurrentBranch + ".merge refs/heads/" + res.DefaultBranch,
-		}
-	case gitpkg.DefaultBranchBehind:
-		remediation = []string{
-			res.Message,
-			"ddx sync",
-			"git pull --ff-only",
-		}
-	case gitpkg.DefaultBranchMissingOriginHEAD:
-		remediation = []string{
-			res.Message,
-			"git remote set-head origin -a",
-		}
-	case gitpkg.DefaultBranchMissingUpstream:
-		remediation = []string{
-			res.Message,
-			"git branch -u origin/" + res.DefaultBranch,
-		}
-	}
-	return []DiagnosticIssue{{
-		Type:        issueType,
-		Description: res.Message,
-		Remediation: remediation,
-		SystemInfo: map[string]string{
-			"kind":            string(res.Kind),
-			"current_branch":  res.CurrentBranch,
-			"upstream_branch": res.UpstreamBranch,
-			"default_branch":  res.DefaultBranch,
-			"upstream_ref":    res.UpstreamRef,
-			"origin_head_ref": res.OriginHEADRef,
-		},
-	}}
-}
-
 // packageJSONCheck holds the result of scanning one package.json location.
 type packageJSONCheck struct {
 	Dir      string // relative path from project root (e.g. "website")
@@ -1135,48 +932,4 @@ func checkMetaPromptSync(workingDir string) error {
 	}
 
 	return nil
-}
-
-// checkStaleWorktreesMaster detects when worktrees.json contains a Master
-// pointer that no longer exists on disk. A stale master causes ddx bead
-// commands and ddx work plan to potentially resolve different physical stores,
-// producing split-brain state where a bead appears open in one view and
-// closed in another.
-func checkStaleWorktreesMaster(workingDir string) *DiagnosticIssue {
-	projectRoot := resolveProjectRoot("", workingDir)
-	if projectRoot == "" {
-		projectRoot = workingDir
-	}
-
-	ctx := context.Background()
-	registry, err := ddxroot.LoadWorktreeRegistry(ctx, projectRoot)
-	if err != nil || registry.Master == "" {
-		return nil
-	}
-
-	if _, statErr := os.Stat(registry.Master); statErr == nil {
-		return nil
-	}
-
-	desc := fmt.Sprintf("worktrees.json master path does not exist: %s", registry.Master)
-	remediation := []string{
-		"Run 'ddx project worktree master <correct-path>' to update the master pointer",
-		"Or remove the stale master entry from .ddx/worktrees.json manually",
-	}
-
-	if strings.Contains(registry.Master, "execute-bead-wt") {
-		desc = fmt.Sprintf("worktrees.json master points at a missing execute-bead temporary path: %s", registry.Master)
-		remediation = append([]string{
-			"The master pointer was set from an ephemeral execute-bead worktree that no longer exists; bead commands may read a stale store",
-		}, remediation...)
-	}
-
-	return &DiagnosticIssue{
-		Type:        "stale_worktrees_master",
-		Description: desc,
-		Remediation: remediation,
-		SystemInfo: map[string]string{
-			"master_path": registry.Master,
-		},
-	}
 }
