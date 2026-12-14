@@ -34,10 +34,12 @@ microsite — and that new visitors can see DDx working before they install it.
 
 ### 1. Lefthook remains the test orchestrator
 
-CI does not duplicate `go test` — lefthook's `ci` target is the single source
-of truth for which checks run. The CI workflow calls `lefthook run ci` and adds
-only stages that are CI-specific (E2E smoke tests against a built binary, demo
-regeneration).
+Lefthook's `ci` target is the single source of truth for which checks run,
+and it still drives local pre-commit hooks. Note, however, that no GitHub
+workflow calls `lefthook run ci` anymore: the former "CI Validation" job was
+removed from `.github/workflows/ci.yml`, which is now a pull-request gate only
+(an evidence check plus an optional heavy-suite call for PRs labelled
+`ci:full`).
 
 ### 2. Demo recording tool: asciinema + agg
 
@@ -68,9 +70,13 @@ changed. This keeps demo updates visible and reviewable.
 
 ### 5. Pages deployment gated on CI
 
-`.github/workflows/pages.yml` gains a `workflow_run` trigger on the CI
-workflow, ensuring the site only deploys when tests pass. It also triggers on
-demo recording changes to pick up fresh assets.
+`.github/workflows/pages.yml` has a `workflow_run` trigger on the "CI" and
+"Regenerate Demos" workflows; the deploy proceeds only when such a run
+completes with `conclusion == success`. In practice the gate is now fed by
+"Regenerate Demos", because ci.yml runs only on pull requests and produces no
+post-merge main run to wait on. Pages also deploys on `v*` tag pushes and on
+manual `workflow_dispatch`; those paths deploy without waiting for any CI
+status.
 
 ## Component Design
 

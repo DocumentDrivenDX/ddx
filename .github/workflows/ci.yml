@@ -1,13 +1,19 @@
 name: CI
 
 # Pull-request gate only: an evidence check that proves the heavy suite was
-# run for this exact tree before merging. Run scripts/verify-full.sh locally
-# and commit .ci/evidence/full-suite.json (hash of all tracked files), or
-# label the PR `ci:full` to run the heavy suite (heavy.yml) here directly.
+# run for this exact tree before merging — except that it also passes without
+# any heavy-suite run when the PR diff touches no path the heavy suite covers
+# (see HEAVY_RE in the `evidence-gate` job below). Run
+# scripts/verify-full.sh locally and commit .ci/evidence/full-suite.json
+# (hash of all tracked files), or label the PR `ci:full` to run the heavy
+# suite (heavy.yml) here directly.
 # Integration tests, Playwright e2e, the cross-platform build matrix and test
-# timing live in heavy.yml and release.yml and run on release, weekly,
-# dispatch, or a PR labelled `ci:full`. Docs-only PRs skip this workflow
-# (paths-ignore).
+# timing live in heavy.yml, which has no release trigger of its own: it runs on
+# its weekly schedule (Monday 04:00 UTC), on manual dispatch, and via
+# workflow_call — release.yml calls it at gate scope (integration + frontend
+# e2e only) on tagged releases, and the `full` job below calls it at full scope
+# for PRs labelled `ci:full`. The build matrix and test timing run only at full
+# scope. Docs-only PRs skip this workflow (paths-ignore).
 
 on:
   pull_request:
