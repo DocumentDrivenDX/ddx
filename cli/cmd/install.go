@@ -834,7 +834,10 @@ func (f *CommandFactory) runOutdated(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			continue // not in registry, skip
 		}
-		latest := pkg.Version
+		// latest is always assigned below before use: the default ddx plugin
+		// tracks the binary's release tag, everything else comes from a
+		// latest-release lookup that skips the package on failure.
+		var latest string
 		if pkg.Name == "ddx" && !isDevBuild(f.Version) {
 			latest = strings.TrimPrefix(f.Version, "v")
 		} else {

@@ -439,3 +439,27 @@ func TestOutdated_LookupFailureDoesNotReportCurrent(t *testing.T) {
 	require.Contains(t, out, "All installed packages are up to date")
 	require.NotContains(t, out, "ddx\t1.0.0\t")
 }
+
+// TestOutdated_ReportsLatestReleaseForNonDDxPackage guards runOutdated's
+// latest-version resolution for packages other than the default ddx plugin:
+// the latest version must come from the latest-release lookup, not from the
+// registry pin baked into the binary (which may name a tag that never
+// existed).
+func TestOutdated_ReportsLatestReleaseForNonDDxPackage(t *testing.T) {
+	t.Setenv("DDX_DISABLE_UPDATE_CHECK", "1")
+	isolateHome(t)
+	writeRegistryInstalled(t, []registry.InstalledEntry{{Name: "helix", Version: "0.1.0"}})
+	factory := NewCommandFactory(t.TempDir())
+	factory.Version = "v1.2.3"
+	lookedUp := false
+	factory.updateFetchLatestReleaseForRepo = func(repo string) (*updatepkg.GitHubRelease, error) {
+		lookedUp = true
+		require.Equal(t, "https://github.com/DocumentDrivenDX/helix", repo)
+		return &updatepkg.GitHubRelease{TagName: "v9.9.9"}, nil
+	}
+	out, err := executeCommand(factory.NewRootCommand(), "outdated")
+	require.NoError(t, err, out)
+	require.True(t, lookedUp)
+	require.Contains(t, out, "9.9.9")
+	require.NotContains(t, out, "All installed packages are up to date")
+}
