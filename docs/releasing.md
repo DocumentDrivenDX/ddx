@@ -6,7 +6,10 @@ metadata, and installer behavior have been verified and the evidence record is
 filled in.
 
 The release workflow ties every checkout and build to the commit peeled from
-the requested tag. That provides source traceability and artifact integrity,
+the requested tag. All four release archives (`linux/amd64`, `linux/arm64`,
+`darwin/amd64`, and `darwin/arm64`) are built on Ubuntu (`ubuntu-latest`)
+runners using pure-Go cross-compilation (`CGO_ENABLED=0`)—no macOS CI runners
+are used. That provides source traceability and artifact integrity,
 not bit-for-bit reproducibility: runner images, actions, Bun, and build
 timestamps are not all pinned. Do not describe two runs for the same commit as
 producing byte-identical archives.
