@@ -198,10 +198,10 @@ jobs:
             runner: ubuntu-latest
           - goos: darwin
             goarch: amd64
-            runner: macos-latest
+            runner: ubuntu-latest
           - goos: darwin
             goarch: arm64
-            runner: macos-latest
+            runner: ubuntu-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -229,6 +229,7 @@ jobs:
       working-directory: cli
       shell: bash
       env:
+        CGO_ENABLED: '0'
         GOOS: ${{ matrix.goos }}
         GOARCH: ${{ matrix.goarch }}
         VERSION: ${{ needs.prepare.outputs.version }}
