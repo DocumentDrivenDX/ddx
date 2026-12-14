@@ -5,7 +5,7 @@
     "1.4.5",
     "Darwin arm64"
   ],
-  "content_hash": "a92e99c8d872f51b6d9b3445c0687f9b8f2166dcdb6af9c11042bb9e48933b10",
-  "timestamp": "2026-12-14T03:38:36Z",
+  "content_hash": "dfca3d0515a919e3465ce6192158bbd84f546cee3a39dd9041d5a4ab9fc3a025",
+  "timestamp": "2026-12-14T04:36:48Z",
   "command": "(cd cli && make test-full) && (cd cli && go build -o ../bin/ddx . && go test ./cmd -run TestE2ESmokeJourney -count=1) && (cd cli && make frontend-rebuild && make build) && (cd cli/internal/docbrowser/web && bun run test:unit -- --run) && (cd cli/internal/docbrowser/web && bunx playwright install chromium && env -u DDX_BROWSER_BINARY -u DDX_EXPECT_WEFT_SYNC DDX_BROWSER_ORDINARY_BINARY=\"$PWD/../../../build/ddx\" bun run test:e2e --grep-invert \"\\(Truss\\)\")"
 }

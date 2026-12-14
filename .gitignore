@@ -476,3 +476,10 @@ cli/gendoc
 .claude/scheduled_tasks.lock
 # Tool-managed skill scratch.
 .crush/
+
+# Plugin-installed skill links under cli/. These are materialized per machine
+# by ddx plugin install and point into that machine's plugin tree; tracking
+# them ships dangling symlinks in release archives and fails plugin install
+# validation everywhere else.
+cli/.agents/skills/
+cli/.claude/skills/
