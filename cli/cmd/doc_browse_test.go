@@ -43,11 +43,17 @@ func TestDocBrowseQuickStartWithoutConfiguredRoots(t *testing.T) {
 	if _, err := web.BrowserBundle(); err != nil {
 		t.Skip("the browser bundle is not built:", err)
 	}
+	// Run offline like the release job: serve the default plugin tarball from
+	// a local stub and simulate a released binary, which installs the ddx
+	// plugin from its own release tag instead of a latest-release lookup.
+	t.Setenv("DDX_DISABLE_UPDATE_CHECK", "1")
+	serveDefaultDDxPluginArchive(t)
 	project := filepath.Join(t.TempDir(), "your-project")
 	require.NoError(t, os.Mkdir(project, 0o755))
 	t.Chdir(project)
 	gitIn(t, project, "init")
 	factory := NewCommandFactory(project)
+	factory.Version = defaultPluginArchiveTag
 	for _, args := range [][]string{{"init"}, {"plugin", "install", "ddx"}} {
 		out, err := executeCommand(factory.NewRootCommand(), args...)
 		require.NoError(t, err, out)

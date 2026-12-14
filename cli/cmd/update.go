@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -39,9 +40,11 @@ func (f *CommandFactory) runUpdate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	packages, updated, err := f.fetchUpdates(state, target, global, force, out)
-	if err != nil {
+	var lookupErrs pluginLookupErrors
+	if err != nil && !errors.As(err, &lookupErrs) {
 		return err
 	}
+	lookupErr := err
 	w, err := f.fileWriter(global, packages, out, out)
 	if err != nil {
 		return err
@@ -76,7 +79,7 @@ func (f *CommandFactory) runUpdate(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		_, _ = fmt.Fprintln(out, "Nothing was changed.")
-		return nil
+		return lookupErr
 	}
 	if err := w.Write(files); err != nil {
 		return err
@@ -96,6 +99,12 @@ func (f *CommandFactory) runUpdate(cmd *cobra.Command, args []string) error {
 	default:
 		message += "All packages are up to date."
 	}
+	if lookupErr != nil {
+		// A failed lookup is still a failure, but what shipped did get
+		// refreshed; report it without the success marker.
+		_, _ = fmt.Fprintln(out, message)
+		return lookupErr
+	}
 	_, _ = color.New(color.FgGreen).Fprintln(out.(io.Writer), "✅", message)
 	return nil
 }
@@ -108,6 +117,7 @@ func (f *CommandFactory) fetchUpdates(state *registry.InstalledState, target str
 		return nil, nil, err
 	}
 	reg := registry.BuiltinRegistry()
+	var lookupFailures []error
 	for _, entry := range state.Installed {
 		if target != "" && entry.Name != target {
 			continue
@@ -127,8 +137,18 @@ func (f *CommandFactory) fetchUpdates(state *registry.InstalledState, target str
 			}
 		}
 		latest := *pkg
-		if release, err := f.updateFetchLatestReleaseForRepo(pkg.Source); err == nil {
-			latest.Version = strings.TrimPrefix(release.TagName, "v")
+		// Released binaries take the default ddx plugin from their own tag;
+		// every other version comes from the latest-release lookup, and a
+		// failed lookup is an error rather than a silent fallback to a pinned
+		// version that may never have been published.
+		version, err := f.resolvePluginVersion(pkg)
+		if err != nil {
+			lookupFailures = append(lookupFailures, fmt.Errorf("updating %s: %w", entry.Name, err))
+			continue
+		}
+		latest.Version = version
+		if versionIsNewer(entry.Version, latest.Version) {
+			continue
 		}
 		if !force && entry.Version == latest.Version {
 			continue
@@ -140,8 +160,16 @@ func (f *CommandFactory) fetchUpdates(state *registry.InstalledState, target str
 		packages = append(packages, prepared)
 		updated = append(updated, entry.Name+" "+entry.Version+" → "+latest.Version)
 	}
+	if len(lookupFailures) > 0 {
+		return packages, updated, pluginLookupErrors{errors.Join(lookupFailures...)}
+	}
 	return packages, updated, nil
 }
+
+type pluginLookupErrors struct{ err error }
+
+func (e pluginLookupErrors) Error() string { return e.err.Error() }
+func (e pluginLookupErrors) Unwrap() error { return e.err }
 
 // shippedFiles lists the embedded `ddx` skill in both skill folders, and
 // AGENTS.md if its DDx block is out of date. Only `ddx init` adds that block.

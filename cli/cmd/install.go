@@ -101,10 +101,14 @@ func (f *CommandFactory) runPluginInstall(cmd *cobra.Command, args []string) err
 		return err
 	}
 
-	// Fetch actual latest version from GitHub (overrides hardcoded registry version).
-	if release, err := f.updateFetchLatestReleaseForRepo(pkg.Source); err == nil {
-		pkg.Version = strings.TrimPrefix(release.TagName, "v")
+	// Resolve the version to install. Released binaries take the default ddx
+	// plugin from their own tag; everything else comes from the latest-release
+	// lookup, and a failed lookup is an error rather than a silent fallback.
+	version, err := f.resolvePluginVersion(pkg)
+	if err != nil {
+		return err
 	}
+	pkg.Version = version
 
 	// Check if already installed at the latest version.
 	state, err := registry.LoadStateFor(global)
@@ -113,6 +117,9 @@ func (f *CommandFactory) runPluginInstall(cmd *cobra.Command, args []string) err
 	}
 	if e := state.FindInstalled(name); e != nil {
 		switch {
+		case versionIsNewer(e.Version, pkg.Version):
+			fmt.Fprintf(out, "%s %s is newer than the selected version %s; leaving it installed\n", e.Name, e.Version, pkg.Version)
+			return nil
 		case e.Version != pkg.Version:
 			fmt.Fprintf(out, "Updating %s from %s to %s...\n", e.Name, e.Version, pkg.Version)
 		case force:
@@ -827,13 +834,27 @@ func (f *CommandFactory) runOutdated(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			continue // not in registry, skip
 		}
-		if pkg.Version != entry.Version {
-			outdated = append(outdated, outdatedEntry{
-				Name:             entry.Name,
-				InstalledVersion: entry.Version,
-				LatestVersion:    pkg.Version,
-			})
+		// latest is always assigned below before use: the default ddx plugin
+		// tracks the binary's release tag, everything else comes from a
+		// latest-release lookup that skips the package on failure.
+		var latest string
+		if pkg.Name == "ddx" && !isDevBuild(f.Version) {
+			latest = strings.TrimPrefix(f.Version, "v")
+		} else {
+			release, lookupErr := f.updateFetchLatestReleaseForRepo(pkg.Source)
+			if lookupErr != nil || release == nil || strings.TrimSpace(release.TagName) == "" {
+				continue // unknown latest version must not be reported as current or outdated
+			}
+			latest = strings.TrimPrefix(release.TagName, "v")
 		}
+		if latest == "" || latest == entry.Version || versionIsNewer(entry.Version, latest) {
+			continue // no version known offline, or already current
+		}
+		outdated = append(outdated, outdatedEntry{
+			Name:             entry.Name,
+			InstalledVersion: entry.Version,
+			LatestVersion:    latest,
+		})
 	}
 
 	if len(outdated) == 0 {

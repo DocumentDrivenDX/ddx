@@ -54,6 +54,14 @@ func TestBuiltinRegistry_DDxPackage(t *testing.T) {
 	if pkg.Name != "ddx" {
 		t.Errorf("expected name=ddx, got %q", pkg.Name)
 	}
+	// The default plugin must not carry a hardcoded version pin: released
+	// binaries install from their own release tag and dev builds resolve the
+	// latest release, with a failed lookup reported as an error (see
+	// cmd.resolvePluginVersion). A stale pin once named 0.4.7, a tag that was
+	// never published, which made offline installs fail with HTTP 404.
+	if pkg.Version != "" {
+		t.Errorf("expected no version pin for ddx, got %q", pkg.Version)
+	}
 	if pkg.Type != PackageTypePlugin {
 		t.Errorf("expected type=plugin, got %q", pkg.Type)
 	}
