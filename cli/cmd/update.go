@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -39,9 +40,11 @@ func (f *CommandFactory) runUpdate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	packages, updated, err := f.fetchUpdates(state, target, global, force, out)
-	if err != nil {
+	var lookupErrs pluginLookupErrors
+	if err != nil && !errors.As(err, &lookupErrs) {
 		return err
 	}
+	lookupErr := err
 	w, err := f.fileWriter(global, packages, out, out)
 	if err != nil {
 		return err
@@ -97,7 +100,7 @@ func (f *CommandFactory) runUpdate(cmd *cobra.Command, args []string) error {
 		message += "All packages are up to date."
 	}
 	_, _ = color.New(color.FgGreen).Fprintln(out.(io.Writer), "✅", message)
-	return nil
+	return lookupErr
 }
 
 // fetchUpdates downloads every package that needs an update. It writes nothing
@@ -108,6 +111,7 @@ func (f *CommandFactory) fetchUpdates(state *registry.InstalledState, target str
 		return nil, nil, err
 	}
 	reg := registry.BuiltinRegistry()
+	var lookupFailures []error
 	for _, entry := range state.Installed {
 		if target != "" && entry.Name != target {
 			continue
@@ -133,9 +137,13 @@ func (f *CommandFactory) fetchUpdates(state *registry.InstalledState, target str
 		// version that may never have been published.
 		version, err := f.resolvePluginVersion(pkg)
 		if err != nil {
-			return nil, nil, fmt.Errorf("updating %s: %w", entry.Name, err)
+			lookupFailures = append(lookupFailures, fmt.Errorf("updating %s: %w", entry.Name, err))
+			continue
 		}
 		latest.Version = version
+		if versionIsNewer(entry.Version, latest.Version) {
+			continue
+		}
 		if !force && entry.Version == latest.Version {
 			continue
 		}
@@ -146,8 +154,16 @@ func (f *CommandFactory) fetchUpdates(state *registry.InstalledState, target str
 		packages = append(packages, prepared)
 		updated = append(updated, entry.Name+" "+entry.Version+" → "+latest.Version)
 	}
+	if len(lookupFailures) > 0 {
+		return packages, updated, pluginLookupErrors{errors.Join(lookupFailures...)}
+	}
 	return packages, updated, nil
 }
+
+type pluginLookupErrors struct{ err error }
+
+func (e pluginLookupErrors) Error() string { return e.err.Error() }
+func (e pluginLookupErrors) Unwrap() error { return e.err }
 
 // shippedFiles lists the embedded `ddx` skill in both skill folders, and
 // AGENTS.md if its DDx block is out of date. Only `ddx init` adds that block.

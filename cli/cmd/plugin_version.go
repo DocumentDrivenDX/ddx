@@ -2,10 +2,15 @@ package cmd
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/DocumentDrivenDX/ddx/internal/registry"
+	"golang.org/x/mod/semver"
 )
+
+var releaseVersionPattern = regexp.MustCompile(`^v\d+\.\d+\.\d+(-alpha\d+)?$`)
+var packageVersionPattern = regexp.MustCompile(`^v?\d+\.\d+\.\d+(-alpha\d+)?$`)
 
 // resolvePluginVersion returns the version of pkg that install and update
 // should download.
@@ -24,7 +29,13 @@ func (f *CommandFactory) resolvePluginVersion(pkg *registry.Package) (string, er
 	}
 	release, err := f.updateFetchLatestReleaseForRepo(pkg.Source)
 	if err != nil {
+		if pkg.Version != "" {
+			return pkg.Version, nil
+		}
 		return "", fmt.Errorf("resolving the latest %s release: %w", pkg.Name, err)
+	}
+	if release == nil {
+		return "", fmt.Errorf("resolving the latest %s release: GitHub returned no release", pkg.Name)
 	}
 	version := strings.TrimPrefix(release.TagName, "v")
 	if strings.TrimSpace(version) == "" {
@@ -36,5 +47,12 @@ func (f *CommandFactory) resolvePluginVersion(pkg *registry.Package) (string, er
 // isDevBuild reports whether the binary was built without a release version.
 // It mirrors the checks in checkVersionStaleness and friends.
 func isDevBuild(version string) bool {
-	return version == "" || version == "dev"
+	return !releaseVersionPattern.MatchString(version)
+}
+
+func versionIsNewer(candidate, current string) bool {
+	if !packageVersionPattern.MatchString(candidate) || !packageVersionPattern.MatchString(current) {
+		return false
+	}
+	return semver.Compare("v"+strings.TrimPrefix(candidate, "v"), "v"+strings.TrimPrefix(current, "v")) > 0
 }

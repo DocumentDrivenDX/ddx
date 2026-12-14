@@ -53,7 +53,7 @@ func TestDocBrowseQuickStartWithoutConfiguredRoots(t *testing.T) {
 	t.Chdir(project)
 	gitIn(t, project, "init")
 	factory := NewCommandFactory(project)
-	factory.Version = defaultPluginArchiveVersion
+	factory.Version = defaultPluginArchiveTag
 	for _, args := range [][]string{{"init"}, {"plugin", "install", "ddx"}} {
 		out, err := executeCommand(factory.NewRootCommand(), args...)
 		require.NoError(t, err, out)

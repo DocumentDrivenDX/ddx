@@ -26,9 +26,9 @@ import (
 const (
 	// defaultPluginArchiveTag is the release tag the offline transport stub
 	// serves for the default ddx plugin tarball.
-	defaultPluginArchiveTag = "v9.9.9-test"
+	defaultPluginArchiveTag = "v9.9.9-alpha9"
 	// defaultPluginArchiveVersion is defaultPluginArchiveTag without the 'v'.
-	defaultPluginArchiveVersion = "9.9.9-test"
+	defaultPluginArchiveVersion = "9.9.9-alpha9"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -158,7 +158,7 @@ func TestPluginInstall_DDx_ReleaseBuildUsesOwnVersion(t *testing.T) {
 	workDir := t.TempDir()
 
 	factory := NewCommandFactory(workDir)
-	factory.Version = defaultPluginArchiveVersion
+	factory.Version = defaultPluginArchiveTag
 	factory.updateFetchLatestReleaseForRepo = forbiddenLookup(t)
 	var downloaded string
 	factory.updatePreparePackage = capturingPrepare(&downloaded)
@@ -237,7 +237,7 @@ func TestPluginUpdate_DDx_ReleaseBuildUsesOwnVersion(t *testing.T) {
 	writeRegistryInstalled(t, []registry.InstalledEntry{{Name: "ddx", Version: "1.0.0"}})
 
 	factory := NewCommandFactory(te.Dir)
-	factory.Version = defaultPluginArchiveVersion
+	factory.Version = defaultPluginArchiveTag
 	factory.updateFetchLatestReleaseForRepo = forbiddenLookup(t)
 	var downloaded string
 	factory.updatePreparePackage = capturingPrepare(&downloaded)
@@ -285,4 +285,110 @@ func TestPluginUpdate_DDx_LookupFailureIsAnError(t *testing.T) {
 	require.NotNil(t, entry)
 	require.Equal(t, "1.0.0", entry.Version, "a failed update must leave the record alone")
 	_ = output
+}
+
+func TestPluginVersion_OnlyCleanReleaseTagsAreReleased(t *testing.T) {
+	for _, version := range []string{"v1.2.3", "v1.2.3-alpha2"} {
+		require.False(t, isDevBuild(version), "%q should be a release", version)
+	}
+	for _, version := range []string{"", "dev", "1.2.3", "v1.2.3-4-gabc123", "v1.2.3-dirty", "abc1234", "v1.2.3-beta1"} {
+		require.True(t, isDevBuild(version), "%q should be a dev build", version)
+	}
+}
+
+func TestPluginInstall_DoesNotDowngradeNewerInstalledPlugin(t *testing.T) {
+	t.Setenv("DDX_DISABLE_UPDATE_CHECK", "1")
+	isolateHome(t)
+	workDir := t.TempDir()
+	writeRegistryInstalled(t, []registry.InstalledEntry{{Name: "helix", Version: "0.3.2"}})
+	factory := NewCommandFactory(workDir)
+	factory.updateFetchLatestReleaseForRepo = func(string) (*updatepkg.GitHubRelease, error) {
+		return &updatepkg.GitHubRelease{TagName: "v0.2.0"}, nil
+	}
+	prepared := false
+	factory.updatePreparePackage = func(*registry.Package, string) (*registry.Prepared, error) {
+		prepared = true
+		return nil, nil
+	}
+	out, err := executeCommand(factory.NewRootCommand(), "plugin", "install", "helix")
+	require.NoError(t, err, out)
+	require.Contains(t, out, "is newer than the selected version")
+	require.False(t, prepared)
+}
+
+func TestPluginInstall_LookupFailureUsesRegistryPin(t *testing.T) {
+	t.Setenv("DDX_DISABLE_UPDATE_CHECK", "1")
+	isolateHome(t)
+	factory := NewCommandFactory(t.TempDir())
+	factory.updateFetchLatestReleaseForRepo = func(string) (*updatepkg.GitHubRelease, error) {
+		return nil, io.ErrUnexpectedEOF
+	}
+	var downloaded string
+	factory.updatePreparePackage = capturingPrepare(&downloaded)
+	out, err := executeCommand(factory.NewRootCommand(), "plugin", "install", "helix")
+	require.NoError(t, err, out)
+	require.Equal(t, "0.3.2", downloaded)
+}
+
+func TestPluginUpdate_LookupFailureKeepsPinAndRefreshesLocalFiles(t *testing.T) {
+	t.Setenv("DDX_DISABLE_UPDATE_CHECK", "1")
+	isolateHome(t)
+	te := NewTestEnvironment(t, WithGitInit(false))
+	writeRegistryInstalled(t, []registry.InstalledEntry{
+		{Name: "ddx", Version: "0.1.0"},
+		{Name: "helix", Version: "0.1.0"},
+	})
+	factory := NewCommandFactory(te.Dir)
+	factory.Version = "v1.2.3-4-gabc123"
+	factory.updateFetchLatestReleaseForRepo = func(string) (*updatepkg.GitHubRelease, error) {
+		return nil, io.ErrUnexpectedEOF
+	}
+	var prepared []string
+	factory.updatePreparePackage = func(pkg *registry.Package, _ string) (*registry.Prepared, error) {
+		prepared = append(prepared, pkg.Name+"@"+pkg.Version)
+		return &registry.Prepared{Entry: registry.InstalledEntry{Name: pkg.Name, Version: pkg.Version, Type: pkg.Type, Source: pkg.Source}}, nil
+	}
+	out, err := executeCommand(factory.NewRootCommand(), "update")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "updating ddx")
+	require.Contains(t, out, "Shipped skills refreshed")
+	require.Equal(t, []string{"helix@0.3.2"}, prepared)
+}
+
+func TestPluginUpdate_DoesNotDowngradeNewerInstalledPlugin(t *testing.T) {
+	t.Setenv("DDX_DISABLE_UPDATE_CHECK", "1")
+	isolateHome(t)
+	te := NewTestEnvironment(t, WithGitInit(false))
+	writeRegistryInstalled(t, []registry.InstalledEntry{{Name: "helix", Version: "0.3.2"}})
+	factory := NewCommandFactory(te.Dir)
+	factory.updateFetchLatestReleaseForRepo = func(string) (*updatepkg.GitHubRelease, error) {
+		return &updatepkg.GitHubRelease{TagName: "v0.2.0"}, nil
+	}
+	prepared := false
+	factory.updatePreparePackage = func(*registry.Package, string) (*registry.Prepared, error) {
+		prepared = true
+		return nil, nil
+	}
+	out, err := executeCommand(factory.NewRootCommand(), "update", "helix")
+	require.NoError(t, err, out)
+	require.False(t, prepared)
+	require.Contains(t, out, "All packages are up to date")
+}
+
+func TestOutdated_LookupFailureDoesNotReportCurrent(t *testing.T) {
+	t.Setenv("DDX_DISABLE_UPDATE_CHECK", "1")
+	isolateHome(t)
+	writeRegistryInstalled(t, []registry.InstalledEntry{{Name: "ddx", Version: "1.0.0"}})
+	factory := NewCommandFactory(t.TempDir())
+	factory.Version = "v1.2.3-4-gabc123"
+	lookedUp := false
+	factory.updateFetchLatestReleaseForRepo = func(string) (*updatepkg.GitHubRelease, error) {
+		lookedUp = true
+		return nil, io.ErrUnexpectedEOF
+	}
+	out, err := executeCommand(factory.NewRootCommand(), "outdated")
+	require.NoError(t, err, out)
+	require.True(t, lookedUp)
+	require.Contains(t, out, "All installed packages are up to date")
+	require.NotContains(t, out, "ddx\t1.0.0\t")
 }

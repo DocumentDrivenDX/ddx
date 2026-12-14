@@ -325,13 +325,12 @@ Desired behavior:
    - After upgrade, next command in project shows staleness hint (correct: new binary > old `ddx_version`)
    - Dogfood installs of prereleases remain possible via explicit version selection, e.g. `DDX_VERSION=v0.3.0-rc1 curl -fsSL https://raw.githubusercontent.com/DocumentDrivenDX/ddx/main/install.sh | bash`
 
-8. **Plugin Upgrade (`ddx plugin upgrade [plugin]`)**
+8. **Plugin Update (`ddx update [plugin]`)**
    - Checks plugin's GitHub releases for newer version; for the default `ddx`
      plugin a released binary instead moves onto its own release tag, and a
-     failed latest-release lookup is an error rather than a silent reinstall of
-     a possibly unpublished pinned version
-   - With a plugin name, upgrades that one registry-installed plugin
-   - Without a plugin name, upgrades all registry-installed plugins
+     failed lookup is an error when no valid registry pin exists
+   - With a plugin name, updates that one registry-installed plugin
+   - Without a plugin name, updates all registry-installed plugins and refreshes shipped skills; lookup failures are reported after the local refresh
    - Downloads new release tarball to `.ddx/plugins/<name>/` as real files
    - Reinstalls plugin skills as project files
    - Skips symlinked local overlays with explicit output:

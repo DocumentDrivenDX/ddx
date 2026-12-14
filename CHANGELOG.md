@@ -12,6 +12,14 @@ All notable changes to DDx are documented in this file.
   clear error instead of a silent fallback to the hardcoded registry version
   0.4.7 — a tag that never existed, which made the v0.7.0-alpha2 release job's
   quick-start test fail with HTTP 404.
+- Only clean `vX.Y.Z` and `vX.Y.Z-alphaN` builds count as released; dirty,
+  git-describe, and bare-SHA builds use the dev lookup. Installs and updates
+  keep a newer installed version, and `ddx outdated` reports only known newer
+  releases. A failed lookup keeps valid registry pins usable; `ddx update`
+  still refreshes shipped files and returns the lookup error.
+- The update command is `ddx update [plugin]`; without a plugin name it also
+  refreshes shipped skills and reports package lookup failures after that
+  local refresh.
 - The registry pin is removed; the plugin-install tests cover install, update,
   and lookup failure offline, including the document-browser quick-start with
   the browser bundle built.

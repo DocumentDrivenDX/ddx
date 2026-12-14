@@ -1,7 +1,7 @@
 # DDx CLI Makefile
 
 # Build variables
-VERSION ?= $(shell git describe --tags --always --dirty)
+VERSION ?= $(shell git describe --tags --always --dirty | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(-alpha[0-9]+)?$$' || echo dev)
 COMMIT ?= $(shell git rev-parse --short HEAD)
 DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS = -ldflags "-X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}"

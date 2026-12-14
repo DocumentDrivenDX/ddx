@@ -117,6 +117,9 @@ func (f *CommandFactory) runPluginInstall(cmd *cobra.Command, args []string) err
 	}
 	if e := state.FindInstalled(name); e != nil {
 		switch {
+		case versionIsNewer(e.Version, pkg.Version):
+			fmt.Fprintf(out, "%s %s is newer than the selected version %s; leaving it installed\n", e.Name, e.Version, pkg.Version)
+			return nil
 		case e.Version != pkg.Version:
 			fmt.Fprintf(out, "Updating %s from %s to %s...\n", e.Name, e.Version, pkg.Version)
 		case force:
@@ -832,11 +835,16 @@ func (f *CommandFactory) runOutdated(cmd *cobra.Command, args []string) error {
 			continue // not in registry, skip
 		}
 		latest := pkg.Version
-		if latest == "" && !isDevBuild(f.Version) {
-			// The default ddx plugin tracks the binary's own release tag.
+		if pkg.Name == "ddx" && !isDevBuild(f.Version) {
 			latest = strings.TrimPrefix(f.Version, "v")
+		} else {
+			release, lookupErr := f.updateFetchLatestReleaseForRepo(pkg.Source)
+			if lookupErr != nil || release == nil || strings.TrimSpace(release.TagName) == "" {
+				continue // unknown latest version must not be reported as current or outdated
+			}
+			latest = strings.TrimPrefix(release.TagName, "v")
 		}
-		if latest == "" || latest == entry.Version {
+		if latest == "" || latest == entry.Version || versionIsNewer(entry.Version, latest) {
 			continue // no version known offline, or already current
 		}
 		outdated = append(outdated, outdatedEntry{
