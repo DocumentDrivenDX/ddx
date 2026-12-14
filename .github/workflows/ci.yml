@@ -1,22 +1,21 @@
 name: CI
 
-# PR tier is deliberately light: lint, build, schema/lefthook checks and fast
-# unit tests (no -race/-cover) on one ubuntu runner. Integration, Playwright
-# e2e, the cross-platform build matrix and timing live in heavy.yml and run
-# on release, weekly, dispatch, or a PR labelled `ci:full`.
-#
-# Merge gate for heavy-suite code: `evidence-gate`. Run scripts/verify-full.sh
-# locally and commit .ci/evidence/full-suite.json (hash of all tracked files),
-# or label the PR `ci:full`.
-#
-# Branch protection: required checks are "CI Validation" (unchanged) and
-# "evidence-gate". Removed checks: "Build (linux/darwin x amd64/arm64)",
-# "Integration Tests", "Frontend Playwright E2E", "Test Timing". Docs-only PRs
-# skip this workflow (paths-ignore) so required checks would stay pending there.
+# Pull-request gate only: an evidence check that proves the heavy suite was
+# run for this exact tree before merging — except that it also passes without
+# any heavy-suite run when the PR diff touches no path the heavy suite covers
+# (see HEAVY_RE in the `evidence-gate` job below). Run
+# scripts/verify-full.sh locally and commit .ci/evidence/full-suite.json
+# (hash of all tracked files), or label the PR `ci:full` to run the heavy
+# suite (heavy.yml) here directly.
+# Integration tests, Playwright e2e, the cross-platform build matrix and test
+# timing live in heavy.yml, which has no release trigger of its own: it runs on
+# its weekly schedule (Monday 04:00 UTC), on manual dispatch, and via
+# workflow_call — release.yml calls it at gate scope (integration + frontend
+# e2e only) on tagged releases, and the `full` job below calls it at full scope
+# for PRs labelled `ci:full`. The build matrix and test timing run only at full
+# scope. Docs-only PRs skip this workflow (paths-ignore).
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, labeled]
@@ -39,85 +38,6 @@ permissions:
   pull-requests: write
 
 jobs:
-  # Main CI job using lefthook
-  ci:
-    name: CI Validation
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        fetch-depth: 0  # Need full history for some checks
-    
-    - name: Set up Go
-      uses: actions/setup-go@v5
-      with:
-        go-version-file: 'cli/go.mod'
-        cache-dependency-path: cli/go.sum
-
-    - name: golangci-lint
-      uses: golangci/golangci-lint-action@v8
-      with:
-        version: v2.13.2
-        working-directory: cli
-        skip-cache: false
-
-    - name: Install lefthook
-      run: |
-        # Download the pre-built binary rather than `go install`: lefthook's
-        # own dependency graph is outside this repo's go.mod, so compiling it
-        # with whichever Go toolchain actions/setup-go resolves (cli/go.mod's
-        # `go` directive) can break independently of this repo's own
-        # dependencies — e.g. it failed to compile under Go 1.27+ once
-        # GOEXPERIMENT=jsonv2 defaulted on, the same class of break this repo
-        # fixed in its own deps via the tailscale.com bump, but unfixable here
-        # since we don't control lefthook's go.sum.
-        version=$(curl -fsSL https://api.github.com/repos/evilmartians/lefthook/releases/latest | jq -r .tag_name | sed 's/^v//')
-        curl -fsSL -o lefthook.gz "https://github.com/evilmartians/lefthook/releases/download/v${version}/lefthook_${version}_Linux_x86_64.gz"
-        gunzip lefthook.gz
-        chmod +x lefthook
-        sudo mv lefthook /usr/local/bin/lefthook
-        lefthook version
-
-    - name: Set up Bun
-      uses: oven-sh/setup-bun@v2
-      with:
-        bun-version: latest
-
-    - name: Lint DESIGN.md
-      run: bunx @google/design.md@0.1.0 lint .stitch/DESIGN.md
-
-    - name: Build CLI binary
-      run: |
-        cd cli
-        make build
-
-    - name: Validate skill metadata
-      run: make skill-schema
-
-    - name: Validate ddx skill (agentskills.io conformance)
-      run: scripts/eval-skill.sh --validate
-
-    # PR tier: everything in `lefthook run ci` except the full -race suite
-    # (heavy.yml / scripts/verify-full.sh) and lint (golangci-lint action above).
-    - name: Run CI validation
-      # `lefthook run --exclude` did not drop go-test-all (the -race suite ran and hit the timeout),
-      # so delete those commands from a copy of the config instead.
-      run: |
-        yq 'del(.ci.commands.go-test-all) | del(.ci.commands.go-lint-all)' lefthook.yml > "$RUNNER_TEMP/lefthook-pr.yml"
-        LEFTHOOK_CONFIG="$RUNNER_TEMP/lefthook-pr.yml" lefthook run ci
-      env:
-        LEFTHOOK_QUIET: meta,execution
-
-    - name: Fast unit tests
-      working-directory: cli
-      run: |
-        go test -timeout 20m ./...
-        go test -timeout 5m ./internal/docbrowser/web -run 'TestReleaseWorkflow' -count=1
-      env:
-        CGO_ENABLED: "1"
-        SKIP_INTEGRATION_TESTS: "true"
-
   full:
     name: Heavy suite (ci:full)
     if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')

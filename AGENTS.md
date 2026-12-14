@@ -49,13 +49,13 @@ is to keep the commits intact and use `--ff-only` or a `--no-ff` merge.
 
 ## CI Green Policy (standing)
 
-**Keep `main` CI green.** Upstream CI Validation is a load-bearing gate for
+**Keep `main` CI green.** Upstream CI is a load-bearing gate for
 this repo; a red main line is a regression to fix, not background noise.
 
 - **Before landing changes that touch `cli/`:** run the packages you changed
   (`cd cli && go test ./<pkgs>/...`) and prefer `lefthook run pre-commit` on
   the staged set. Do not push knowing the suite is broken.
-- **When CI is red on main or a PR you own:** diagnose `CI Validation` first
+- **When CI is red on main or a PR you own:** diagnose the failing checks first
   (`gh run view <id> --log-failed`). Fix root causes; do not paper over with
   skipped suites or disabled hooks.
 - **Known failure classes to watch:**
@@ -64,9 +64,9 @@ this repo; a red main line is a regression to fix, not background noise.
 - **Prevention over hope:** if a class of failure lands twice, add a
   pre-commit and/or CI lint/test so it cannot silently recur. Prefer the
   existing `cli/tools/lint/*` + lefthook patterns.
-- **Do not merge with a red CI Validation** on the PR unless the operator
+- **Do not merge with red CI checks** on the PR unless the operator
   explicitly waives it. Pre-existing Security/Demos reds on main are separate
-  from CI Validation unless they block merge policy.
+  from the PR CI gate unless they block merge policy.
 
 ## CLI Development
 
