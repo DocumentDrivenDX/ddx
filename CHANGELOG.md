@@ -4,6 +4,18 @@ All notable changes to DDx are documented in this file.
 
 ## [Unreleased]
 
+### Fixed: `ddx plugin install ddx` no longer downloads an unpublished version
+
+- A released binary installs and updates the default `ddx` plugin from its own
+  release tag, with the same download and contents as before.
+- A dev build keeps the latest-release lookup, but a failed lookup is now a
+  clear error instead of a silent fallback to the hardcoded registry version
+  0.4.7 — a tag that never existed, which made the v0.7.0-alpha2 release job's
+  quick-start test fail with HTTP 404.
+- The registry pin is removed; the plugin-install tests cover install, update,
+  and lookup failure offline, including the document-browser quick-start with
+  the browser bundle built.
+
 ### Changed: the document browser's single Truss store
 
 - `ddx doc browse` now stores its graph only in Truss: the memory-store

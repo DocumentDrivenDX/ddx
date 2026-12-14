@@ -156,6 +156,13 @@ Desired behavior:
 
 5. **Project-Scoped Plugin Install**
    - Default: downloads released tarball from plugin's GitHub releases
+   - Version resolution for the default `ddx` plugin: a released binary
+     installs it from its own release tag (the tag provably exists), and a dev
+     build resolves the latest GitHub release. A failed lookup is a clear
+     error; there is no fallback to a hardcoded registry version, because a
+     pin can name a tag that was never published (0.4.7 once did, and the
+     download 404'd). Other plugins still resolve through the latest-release
+     lookup, with the same no-silent-fallback rule
    - Extracts real files to `$PROJECT/.ddx/plugins/<name>/`
    - Copies plugin skills as project files into `.agents/skills/<skill>` and
      `.claude/skills/<skill>`
@@ -319,7 +326,10 @@ Desired behavior:
    - Dogfood installs of prereleases remain possible via explicit version selection, e.g. `DDX_VERSION=v0.3.0-rc1 curl -fsSL https://raw.githubusercontent.com/DocumentDrivenDX/ddx/main/install.sh | bash`
 
 8. **Plugin Upgrade (`ddx plugin upgrade [plugin]`)**
-   - Checks plugin's GitHub releases for newer version
+   - Checks plugin's GitHub releases for newer version; for the default `ddx`
+     plugin a released binary instead moves onto its own release tag, and a
+     failed latest-release lookup is an error rather than a silent reinstall of
+     a possibly unpublished pinned version
    - With a plugin name, upgrades that one registry-installed plugin
    - Without a plugin name, upgrades all registry-installed plugins
    - Downloads new release tarball to `.ddx/plugins/<name>/` as real files

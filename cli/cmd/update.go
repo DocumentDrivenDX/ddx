@@ -127,9 +127,15 @@ func (f *CommandFactory) fetchUpdates(state *registry.InstalledState, target str
 			}
 		}
 		latest := *pkg
-		if release, err := f.updateFetchLatestReleaseForRepo(pkg.Source); err == nil {
-			latest.Version = strings.TrimPrefix(release.TagName, "v")
+		// Released binaries take the default ddx plugin from their own tag;
+		// every other version comes from the latest-release lookup, and a
+		// failed lookup is an error rather than a silent fallback to a pinned
+		// version that may never have been published.
+		version, err := f.resolvePluginVersion(pkg)
+		if err != nil {
+			return nil, nil, fmt.Errorf("updating %s: %w", entry.Name, err)
 		}
+		latest.Version = version
 		if !force && entry.Version == latest.Version {
 			continue
 		}

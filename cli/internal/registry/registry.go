@@ -91,8 +91,13 @@ func BuiltinRegistry() *Registry {
 	return &Registry{
 		Packages: []Package{
 			{
+				// Version is intentionally empty: released binaries install and
+				// update the default plugin from their own release tag, and dev
+				// builds look up the latest GitHub release (see
+				// cmd.resolvePluginVersion). A hardcoded pin here once named
+				// 0.4.7, a tag that was never published, so offline installs of
+				// the fallback version 404'd.
 				Name:        "ddx",
-				Version:     "0.4.7",
 				Description: "DDx default library: prompts, personas, MCP configs, environments, skills",
 				Type:        PackageTypePlugin,
 				Source:      "https://github.com/DocumentDrivenDX/ddx",
