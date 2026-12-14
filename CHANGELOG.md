@@ -13,6 +13,24 @@ All notable changes to DDx are documented in this file.
   store needs Linux (amd64, arm64) or an Apple-silicon Mac running as a
   non-root user. Every other `ddx doc` command works unchanged and never
   touches the store.
+- A refresh that finds nothing changed no longer writes to Truss or starts a
+  new generation: browsers keep their saved copies and cursors, and sync answers
+  short instead of re-sending the whole copy.
+- A library too large for one Truss Replace (the complete set is capped at
+  16777216 bytes, 16 MiB of serialized data, so the number of documents that
+  fits depends on their size) now stops with a plain report naming the
+  document and link counts and the limit, instead of the bare `too_large`
+  refusal code.
+- After a restart with a retained failed project, changes to the healthy
+  projects now reach Truss again: the failed project's stored records ride
+  along in the same Replace, so retitles, renames, additions and deletions in
+  the rescanned project publish while the failed scope stays. A retained link
+  pointing at a document another project deleted since the last publication is
+  left out of that one call instead of failing it with `missing_end`; it comes
+  back when the failed project scans again.
+- The `doc browse` help, README, PRD platform targets, and the website
+  getting-started and features pages state the platform support truthfully:
+  the browser needs the Truss store and does not run on Windows or Intel Macs.
 
 ## [0.7.0-alpha1] - 2026-12-12
 

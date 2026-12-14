@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -322,16 +323,215 @@ func TestSync(t *testing.T) {
 		require.Empty(t, final.FailedProjects)
 	})
 
+	t.Run("a retained failure after a restart does not swallow healthy changes", func(t *testing.T) {
+		both := &scan.Set{Projects: []scan.Project{
+			{Name: "a", Documents: []scan.Document{
+				{Key: `["a","one"]`, Title: "One", Path: "a/one.md", Body: "# One"},
+				{Key: `["a","two"]`, Title: "Two", Path: "a/two.md", Body: "# Two"},
+				{Key: `["a","gone"]`, Title: "Gone", Path: "a/gone.md", Body: "# Gone"},
+			}},
+			{Name: "b", Documents: []scan.Document{
+				{Key: `["b","bee"]`, Title: "Bee", Path: "b/bee.md", Body: "# Bee"},
+			}},
+		}}
+		client := newSyncClient(t)
+		store := openStore(t)
+		attachStore(t, client, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return both, nil
+		})
+		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+		initial := client.full(t, "")
+
+		// A restarted run holds no prior scan: b's root fails again, and a
+		// changed since the last publication — one is retitled, two keeps its id
+		// but moves path, three is new, and gone was deleted.
+		restarted := newSyncClient(t)
+		attachStore(t, restarted, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return &scan.Set{
+				Projects: []scan.Project{{Name: "a", Documents: []scan.Document{
+					{Key: `["a","one"]`, Title: "One renamed", Path: "a/one.md", Body: "# One renamed"},
+					{Key: `["a","two"]`, Title: "Two", Path: "a/TWO.md", Body: "# Two"},
+					{Key: `["a","three"]`, Title: "Three", Path: "a/three.md", Body: "# Three"},
+				}}},
+				Failures: []scan.ProjectFailure{{Name: "b", Err: errors.New("missing root")}},
+			}, nil
+		})
+		require.Equal(t, http.StatusNoContent, restarted.post("/api/refresh", nil, true).Code)
+
+		// The fresh answer carries a's new state and still leaves b out...
+		after := restarted.full(t, initial.Position)
+		nodesAfter, _ := wireRefs(t, after.Items)
+		require.ElementsMatch(t, [][2]string{{"a", "one"}, {"a", "two"}, {"a", "three"}}, nodesAfter)
+
+		// ...and Truss itself holds it: the retained scope stayed, while a's
+		// retitle, rename, addition and deletion all reached the store. Skipping
+		// the write because b was retained would strand every healthy change.
+		type record struct{ title, path string }
+		stored := map[string]record{}
+		_, err := store.CopyChanges(t.Context(), "", func(raw json.RawMessage) error {
+			var envelope map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(raw, &envelope))
+			for kind, part := range envelope {
+				var item struct {
+					Key    []cell          `json:"key"`
+					Values map[string]cell `json:"values"`
+				}
+				require.NoError(t, json.Unmarshal(part, &item))
+				require.GreaterOrEqual(t, len(item.Key), 1)
+				name := item.Key[0].Text
+				switch kind {
+				case "node":
+					require.Len(t, item.Key, 2)
+					var payload struct {
+						Title string `json:"title"`
+						Path  string `json:"path"`
+					}
+					require.NoError(t, json.Unmarshal([]byte(item.Values["payload"].Text), &payload))
+					stored[name+"/"+item.Key[1].Text] = record{title: payload.Title, path: payload.Path}
+				case "deletedNode":
+					require.Len(t, item.Key, 2)
+					delete(stored, name+"/"+item.Key[1].Text)
+				default:
+					t.Fatalf("unexpected copy item kind %q", kind)
+				}
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, record{title: "Bee", path: "b/bee.md"}, stored["b/bee"], "the retained project's records must stay in Truss")
+		require.Equal(t, record{title: "One renamed", path: "a/one.md"}, stored["a/one"], "the retitle must reach Truss")
+		require.Equal(t, record{title: "Two", path: "a/TWO.md"}, stored["a/two"], "the rename must reach Truss")
+		require.Equal(t, record{title: "Three", path: "a/three.md"}, stored["a/three"], "the added document must reach Truss")
+		require.NotContains(t, stored, "a/gone", "the deleted document must leave Truss")
+	})
+
+	t.Run("a retained failure's link to a deleted document drops instead of failing the write", func(t *testing.T) {
+		both := &scan.Set{Projects: []scan.Project{
+			{Name: "a", Documents: []scan.Document{
+				{Key: `["a","one"]`, Title: "One", Path: "a/one.md", Body: "# One"},
+				{Key: `["a","gone"]`, Title: "Gone", Path: "a/gone.md", Body: "# Gone"},
+			}},
+			{Name: "b", Documents: []scan.Document{
+				{Key: `["b","bee"]`, Title: "Bee", Path: "b/bee.md", Body: "# Bee",
+					Links: []scan.Link{{Key: `["a","gone"]`, Origin: "links", Kind: "informed_by", State: "resolved"}}},
+			}},
+		}}
+		client := newSyncClient(t)
+		store := openStore(t)
+		attachStore(t, client, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return both, nil
+		})
+		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+		initial := client.full(t, "")
+		_, linksInit := wireRefs(t, initial.Items)
+		require.Len(t, linksInit, 1, "b's link to a/gone exists before the deletion")
+		require.Equal(t, [2]string{"b", "bee"}, linksInit[0].Source)
+		require.Equal(t, [2]string{"a", "gone"}, linksInit[0].Target)
+
+		// A restarted run holds no prior scan: b fails again while a deletes
+		// gone — the very document b's stored link points at. Restoring b's
+		// records must drop only that dangling link; resubmitting it would fail
+		// the whole Replace with missing_end and strand a's deletion until b
+		// scans again.
+		restarted := newSyncClient(t)
+		attachStore(t, restarted, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return &scan.Set{
+				Projects: []scan.Project{{Name: "a", Documents: []scan.Document{
+					{Key: `["a","one"]`, Title: "One", Path: "a/one.md", Body: "# One"},
+				}}},
+				Failures: []scan.ProjectFailure{{Name: "b", Err: errors.New("missing root")}},
+			}, nil
+		})
+		refreshed := restarted.post("/api/refresh", nil, true)
+		require.Equal(t, http.StatusNoContent, refreshed.Code, refreshed.Body.String())
+
+		after := restarted.full(t, initial.Position)
+		nodesAfter, linksAfter := wireRefs(t, after.Items)
+		require.ElementsMatch(t, [][2]string{{"a", "one"}}, nodesAfter)
+		require.Empty(t, linksAfter, "the retained project stays out of the answer entirely")
+
+		// Truss itself published a's deletion and kept b's documents; the stale
+		// edge is simply gone from the live set, and b's scope otherwise intact.
+		liveNodes := map[string]bool{}
+		liveLinks := map[string]bool{}
+		_, err := store.CopyChanges(t.Context(), "", func(raw json.RawMessage) error {
+			var envelope map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(raw, &envelope))
+			for kind, part := range envelope {
+				var item struct {
+					Key []cell `json:"key"`
+				}
+				require.NoError(t, json.Unmarshal(part, &item))
+				switch kind {
+				case "node":
+					require.Len(t, item.Key, 2)
+					liveNodes[item.Key[0].Text+"/"+item.Key[1].Text] = true
+				case "link":
+					require.Len(t, item.Key, 1)
+					liveLinks[item.Key[0].Text] = true
+				default:
+					t.Fatalf("unexpected copy item kind %q", kind)
+				}
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		require.True(t, liveNodes["a/one"], "a's surviving document is in Truss")
+		require.False(t, liveNodes["a/gone"], "a's deletion reaches Truss")
+		require.True(t, liveNodes["b/bee"], "the retained project's documents stay in Truss")
+		require.Empty(t, liveLinks, "only the dangling link leaves the library")
+	})
+
+	t.Run("an unchanged refresh writes nothing and answers short", func(t *testing.T) {
+		client := newSyncClient(t)
+		fixture := &faultStore{ManagedStore: openStore(t)}
+		body := "# Body"
+		s := attachStore(t, client, fixture, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return sampleScan("sample", body), nil
+		})
+		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+		published := client.full(t, "")
+		require.Equal(t, uint64(1), s.generation)
+		require.Equal(t, 1, fixture.replaceCalls)
+
+		// Identical files scan to the identical view even though the scan reruns
+		// and its timestamp differs: the second refresh must not write to Truss
+		// nor start a new generation.
+		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+		require.Equal(t, 1, fixture.replaceCalls, "an unchanged refresh wrote to the store")
+		require.Equal(t, uint64(1), s.generation)
+
+		// Browsers keep their cursors: syncing with the published position
+		// answers the stored position and zero items — no copy header, no resend.
+		client.current(t, published.Position)
+		lines := strings.Split(strings.TrimSpace(client.sync(t, published.Position, http.StatusOK).Body.String()), "\n")
+		require.Len(t, lines, 1, "an unchanged sync must not carry a reset header")
+		require.JSONEq(t, fmt.Sprintf(`{"position":%q,"items":0}`, published.Position), lines[0])
+
+		// A changed document publishes normally again.
+		body = "# Changed"
+		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+		require.Equal(t, 2, fixture.replaceCalls)
+		require.Equal(t, uint64(2), s.generation)
+		updated := client.full(t, "")
+		require.True(t, updated.Reset)
+		require.Equal(t, "# Changed", updated.BodyFor("sample", "doc"))
+	})
+
 	t.Run("a failing replace keeps the last published view", func(t *testing.T) {
 		client := newSyncClient(t)
 		fixture := &faultStore{ManagedStore: openStore(t)}
+		body := "# Body"
 		s := attachStore(t, client, fixture, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
-			return sampleScan("sample", "# Body"), nil
+			return sampleScan("sample", body), nil
 		})
 		require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
 		published := client.full(t, "")
 		require.Equal(t, uint64(1), s.generation)
 
+		// An unchanged refresh would skip the store entirely, so change the body:
+		// the next refresh attempts a real write, and the broken store refuses it.
+		body = "# Changed while the store is broken"
 		fixture.mode = "replace broken"
 		failed := client.post("/api/refresh", nil, true)
 		require.Equal(t, http.StatusInternalServerError, failed.Code)
@@ -386,14 +586,16 @@ func attachStore(t *testing.T, client syncTestClient, store graphstore.ManagedSt
 // faultStore injects failures into an otherwise real Truss store.
 type faultStore struct {
 	graphstore.ManagedStore
-	mode      string
-	gate      chan struct{}
-	started   chan struct{}
-	announced sync.Once
-	released  sync.Once
+	mode         string
+	replaceCalls int
+	gate         chan struct{}
+	started      chan struct{}
+	announced    sync.Once
+	released     sync.Once
 }
 
 func (s *faultStore) Replace(ctx context.Context, projects []graphstore.Project, retain []string) error {
+	s.replaceCalls++
 	if s.mode == "replace broken" {
 		return errors.New("replace failed")
 	}

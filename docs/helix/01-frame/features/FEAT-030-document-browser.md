@@ -96,7 +96,7 @@ to the document that defines it.
 2. **Typed links (FR-19).** A document page must show what it depends on and what
    depends on it, each with its origin (`depends_on`, `inputs`, a `ddx.links`
    kind, or a body link). Direct links, including links across projects, must
-   work without Truss.
+   work from the synced copy.
 3. **Links across projects (FR-19).** A project has a name; a reference of the
    form `<project>:<id>` in `depends_on`, `inputs`, or `ddx.links` names a
    document in that project. A bare id is looked up in its own project only. The
@@ -107,7 +107,8 @@ to the document that defines it.
    `.helix.yml` flow roots), never the whole
    repository. An unresolved reference is shown, with "did you mean
    `project:id`" when another loaded project defines the id; it is never linked
-   by guess.
+   by guess. A refresh that finds nothing changed writes nothing and starts no
+   new generation, so saved copies keep their cursors and answer unchanged.
 4. **Requirement links (FR-19).** A requirement page must show where it is defined
    and which documents cite it. A requirement is identified by its defining
    document. A table row is a reference, not a definition. A reference that
@@ -197,6 +198,13 @@ as inert text; no write route exists; a symlink out of the root is not read.
 - Truss cannot start or load (unsupported platform, incompatible version,
   running as root): `ddx doc browse` stops with the reason and files are left
   alone; no port reservation is left behind.
+- The library is larger than one Replace can carry — Truss 0.1.1 accepts a
+  complete set of at most 16777216 bytes (16 MiB) of serialized data, so how
+  many documents fit depends on their size: measurements took 60,000
+  small documents through and refused 90,000, while libraries with large
+  document bodies refuse far earlier. `ddx doc browse` stops with a plain
+  report naming the document and link counts and the limit. Nothing is written
+  partially and no generation starts.
 - The port is taken: `ddx doc browse` stops and says so.
 - An update in one tab keeps the current copy readable in another. Clearing
   from either tab removes the copy and offline app for the whole origin.
