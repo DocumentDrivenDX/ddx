@@ -128,25 +128,36 @@ jobs:
     - upload artifacts / open PR if changed
 ```
 
-**ci.yml changes:**
+**ci.yml:**
 ```
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled]
+    paths-ignore: ['**/*.md', 'docs/**', 'website/**', 'demos/**', '.ddx/**', 'LICENSE*']
 jobs:
-  ci:           # existing — lefthook run ci (unchanged)
-  build:        # existing — matrix builds (unchanged)
-  integration:  # existing — expanded with E2E smoke tests
-  e2e:          # new — build binary, run E2E smoke tests in temp dir
+  full:           # calls heavy.yml at full scope when the PR carries the ci:full label
+  evidence-gate:  # proves the heavy suite ran for this exact tree
+                  # (.ci/evidence/full-suite.json), or passes when the PR
+                  # diff touches no path the heavy suite covers
 ```
 
-**pages.yml changes:**
+**pages.yml:**
 ```
 on:
   workflow_run:
-    workflows: ["CI"]
+    workflows: ["Regenerate Demos"]
     types: [completed]
     branches: [main]
   push:
     branches: [main]
-    paths: ['website/**', 'scripts/demos/**']
+    tags: ['v*']
+  workflow_dispatch
+jobs:
+  build:   # runs on dispatch, v* tag pushes, pushes to main, and successful
+           # Regenerate Demos runs; builds the Hugo site and runs website
+           # Playwright checks — no separate CI test workflow gates it
+  deploy:  # publishes to GitHub Pages
 ```
 
 ### Microsite Changes
@@ -209,7 +220,7 @@ The key constraint is reproducibility: given only a tag, all release artifacts
 | Demo recordings are flaky in CI | Deterministic scripts with no network deps; controlled timing |
 | asciinema not available on CI runners | Install via pip; pin version |
 | Large GIFs bloat the repo | Use agg with frame-rate limiting; consider SVG fallback |
-| Pages deploy races with demo regen | Pages triggers on workflow_run completion, not push |
+| Pages deploy races with demo regen | All deploys share one `pages` concurrency group with `cancel-in-progress: false`, so overlapping runs queue instead of racing; pushes to main deploy immediately and a successful Regenerate Demos run re-triggers a deploy |
 | Tag push deploys stale site | Pages workflow fetches latest demo artifacts before Hugo build |
 
 
