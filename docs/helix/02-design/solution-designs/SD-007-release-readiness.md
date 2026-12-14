@@ -68,15 +68,15 @@ It builds the DDx binary, runs each demo script under asciinema, renders
 outputs, and either commits to a `demos` branch or opens a PR if recordings
 changed. This keeps demo updates visible and reviewable.
 
-### 5. Pages deployment gated on CI
+### 5. Pages deployment on merges to main
 
-`.github/workflows/pages.yml` has a `workflow_run` trigger on the "CI" and
-"Regenerate Demos" workflows; the deploy proceeds only when such a run
-completes with `conclusion == success`. In practice the gate is now fed by
-"Regenerate Demos", because ci.yml runs only on pull requests and produces no
-post-merge main run to wait on. Pages also deploys on `v*` tag pushes and on
-manual `workflow_dispatch`; those paths deploy without waiting for any CI
-status.
+`.github/workflows/pages.yml` deploys on every push to `main`, so an ordinary
+merge publishes the site without waiting on any other workflow; ci.yml runs only
+on pull requests and produces no post-merge main run for pages to wait on. It
+also triggers via `workflow_run` on the "Regenerate Demos" workflow, where the
+deploy proceeds only when such a run completes with `conclusion == success`, plus
+on `v*` tag pushes and manual `workflow_dispatch`. Version injection during the
+build stays tags-only.
 
 ## Component Design
 
