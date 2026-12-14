@@ -79,7 +79,7 @@ func (f *CommandFactory) runUpdate(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		_, _ = fmt.Fprintln(out, "Nothing was changed.")
-		return nil
+		return lookupErr
 	}
 	if err := w.Write(files); err != nil {
 		return err
@@ -99,8 +99,14 @@ func (f *CommandFactory) runUpdate(cmd *cobra.Command, args []string) error {
 	default:
 		message += "All packages are up to date."
 	}
+	if lookupErr != nil {
+		// A failed lookup is still a failure, but what shipped did get
+		// refreshed; report it without the success marker.
+		_, _ = fmt.Fprintln(out, message)
+		return lookupErr
+	}
 	_, _ = color.New(color.FgGreen).Fprintln(out.(io.Writer), "✅", message)
-	return lookupErr
+	return nil
 }
 
 // fetchUpdates downloads every package that needs an update. It writes nothing

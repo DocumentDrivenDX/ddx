@@ -175,6 +175,21 @@ func TestPluginInstall_DDx_ReleaseBuildUsesOwnVersion(t *testing.T) {
 	require.Equal(t, defaultPluginArchiveVersion, entry.Version)
 }
 
+func TestPluginInstall_DDx_UsesUnprefixedReleaseWorkflowVersion(t *testing.T) {
+	t.Setenv("DDX_DISABLE_UPDATE_CHECK", "1")
+	isolateHome(t)
+	factory := NewCommandFactory(t.TempDir())
+	// release.yml strips the leading v before passing VERSION to main.version.
+	factory.Version = "0.7.0-alpha2"
+	factory.updateFetchLatestReleaseForRepo = forbiddenLookup(t)
+	var downloaded string
+	factory.updatePreparePackage = capturingPrepare(&downloaded)
+
+	output, err := executeCommand(factory.NewRootCommand(), "plugin", "install", "ddx")
+	require.NoError(t, err, output)
+	require.Equal(t, "0.7.0-alpha2", downloaded)
+}
+
 // TestPluginInstall_DDx_DevBuildUsesLatestLookup proves a dev build still
 // resolves the default plugin through the latest-release lookup.
 func TestPluginInstall_DDx_DevBuildUsesLatestLookup(t *testing.T) {
@@ -287,12 +302,44 @@ func TestPluginUpdate_DDx_LookupFailureIsAnError(t *testing.T) {
 	_ = output
 }
 
+func TestPluginUpdate_CheckReportsLookupFailure(t *testing.T) {
+	t.Setenv("DDX_DISABLE_UPDATE_CHECK", "1")
+	isolateHome(t)
+	te := NewTestEnvironment(t, WithGitInit(false))
+	writeRegistryInstalled(t, []registry.InstalledEntry{{Name: "ddx", Version: "1.0.0"}})
+	factory := NewCommandFactory(te.Dir)
+	factory.Version = "dev"
+	factory.updateFetchLatestReleaseForRepo = func(string) (*updatepkg.GitHubRelease, error) {
+		return nil, io.ErrUnexpectedEOF
+	}
+	output, err := executeCommand(factory.NewRootCommand(), "update", "--check", "ddx")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "resolving the latest ddx release")
+	require.NotContains(t, output, "✅")
+}
+
 func TestPluginVersion_OnlyCleanReleaseTagsAreReleased(t *testing.T) {
-	for _, version := range []string{"v1.2.3", "v1.2.3-alpha2"} {
+	// The release workflow passes VERSION after stripping the tag's leading v.
+	for _, version := range []string{"v1.2.3", "v1.2.3-alpha2", "0.7.0-alpha2"} {
 		require.False(t, isDevBuild(version), "%q should be a release", version)
 	}
-	for _, version := range []string{"", "dev", "1.2.3", "v1.2.3-4-gabc123", "v1.2.3-dirty", "abc1234", "v1.2.3-beta1"} {
+	for _, version := range []string{"", "dev", "v1.2.3-4-gabc123", "v1.2.3-dirty", "abc1234", "v1.2.3-beta1"} {
 		require.True(t, isDevBuild(version), "%q should be a dev build", version)
+	}
+}
+
+func TestVersionIsNewerUsesUpdatePrereleaseOrdering(t *testing.T) {
+	for _, tc := range []struct {
+		candidate string
+		current   string
+		want      bool
+	}{
+		{candidate: "1.2.3-alpha10", current: "1.2.3-alpha2", want: true},
+		{candidate: "1.2.3-beta1", current: "1.2.3-alpha10", want: true},
+		{candidate: "1.2.3-rc1", current: "1.2.3-beta10", want: true},
+		{candidate: "1.2.3-rc2", current: "1.2.3-rc10", want: false},
+	} {
+		require.Equal(t, tc.want, versionIsNewer(tc.candidate, tc.current), "%s vs %s", tc.candidate, tc.current)
 	}
 }
 

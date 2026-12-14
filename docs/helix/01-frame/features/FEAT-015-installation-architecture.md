@@ -159,10 +159,10 @@ Desired behavior:
    - Version resolution for the default `ddx` plugin: a released binary
      installs it from its own release tag (the tag provably exists), and a dev
      build resolves the latest GitHub release. A failed lookup is a clear
-     error; there is no fallback to a hardcoded registry version, because a
-     pin can name a tag that was never published (0.4.7 once did, and the
-     download 404'd). Other plugins still resolve through the latest-release
-     lookup, with the same no-silent-fallback rule
+     error rather than a fallback to the registry pin, because a pin can name
+     a tag that was never published (0.4.7 once did, and the download 404'd).
+     Other plugins resolve through the latest-release lookup and fall back to
+     their builtin registry version if that lookup fails
    - Extracts real files to `$PROJECT/.ddx/plugins/<name>/`
    - Copies plugin skills as project files into `.agents/skills/<skill>` and
      `.claude/skills/<skill>`
