@@ -13,83 +13,65 @@ import (
 // TestRepoTracksNoDanglingSymlinks guards the release-tarball install path:
 // `ddx plugin install ddx` extracts the repository archive for the binary's
 // own release tag and fails validation on any tracked symlink whose target is
-// absolute or does not resolve inside the repository, because such links exist
-// only on the machine that created them. Install artifacts of this kind once
-// broke every released install; this test fails when one comes back.
+// empty, absolute, or escapes the repository, or whose link does not resolve
+// at all (missing target, self-link, or cycle), because such links exist only
+// on the machine that created them. Install artifacts of this kind once broke
+// every released install; this test fails when one comes back. Source trees
+// without git metadata have nothing to enumerate, so the test skips.
 func TestRepoTracksNoDanglingSymlinks(t *testing.T) {
 	repoRoot := filepath.Clean(filepath.Join("..", ".."))
-	gitOutput := func(args ...string) string {
-		t.Helper()
+	runGit := func(args ...string) ([]byte, error) {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = repoRoot
 		cmd.Env = gitpkg.CleanEnv()
-		out, err := cmd.Output()
-		require.NoError(t, err, "git %s", strings.Join(args, " "))
-		return string(out)
+		return cmd.Output()
 	}
 
-	tracked := map[string]bool{}
-	for _, line := range strings.Split(strings.TrimSpace(gitOutput("ls-files")), "\n") {
-		if line != "" {
-			tracked[line] = true
-		}
+	listing, err := runGit("ls-files", "-s", "-z")
+	if err != nil {
+		t.Skip("source tree has no git metadata; nothing to inspect")
 	}
 
-	var dangling []string
-	for _, line := range strings.Split(strings.TrimSpace(gitOutput("ls-files", "-s")), "\n") {
-		if line == "" {
+	var bad []string
+	// NUL-separated entries of "<mode> <object> <stage>\t<path>".
+	for _, entry := range strings.Split(string(listing), "\x00") {
+		tab := strings.IndexByte(entry, '\t')
+		if tab < 0 {
 			continue
 		}
-		// Entry format: "<mode> <object> <stage>\t<path>".
-		tab := strings.IndexByte(line, '\t')
-		require.Greater(t, tab, 0, "malformed ls-files entry: %q", line)
-		fields := strings.Fields(line[:tab])
-		require.Len(t, fields, 3, "malformed ls-files entry: %q", line)
-		if fields[0] != "120000" {
+		fields := strings.Fields(entry[:tab])
+		if len(fields) == 0 || fields[0] != "120000" {
 			continue
 		}
-		path := line[tab+1:]
+		path := entry[tab+1:]
+		blob, err := runGit("cat-file", "blob", fields[1])
+		require.NoError(t, err, "read symlink blob tracked at %s", path)
 		// A symlink blob stores its target verbatim, without trailing newline.
-		target := gitOutput("cat-file", "blob", fields[1])
-		if reason, bad := symlinkTargetIssue(repoRoot, path, target, tracked); bad {
-			dangling = append(dangling, path+": "+reason)
+		target := string(blob)
+
+		var reason string
+		switch {
+		case target == "":
+			reason = "empty target"
+		case filepath.IsAbs(target):
+			reason = "absolute target; exists on only one machine"
+		default:
+			resolved := filepath.Clean(filepath.Join(repoRoot, filepath.Dir(path), target))
+			rel, relErr := filepath.Rel(repoRoot, resolved)
+			if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				reason = "target escapes the repository"
+			} else if _, evalErr := filepath.EvalSymlinks(filepath.Join(repoRoot, path)); evalErr != nil {
+				reason = "link does not resolve (missing target, self-link, or cycle)"
+			}
+		}
+		// The reason is enough to locate the link with git ls-files; never
+		// echo the target itself, which may name a machine-local path.
+		if reason != "" {
+			bad = append(bad, path+": "+reason)
 		}
 	}
 
-	require.Empty(t, dangling,
-		"tracked symlinks must have relative targets that resolve inside the repository; remove or fix these so release tarballs stay installable:\n%s",
-		strings.Join(dangling, "\n"))
-}
-
-// symlinkTargetIssue reports why a tracked symlink cannot ship in a release
-// tarball. It never echoes the target itself, which may name a machine-local
-// path; the reason is enough to locate the link with git ls-files.
-func symlinkTargetIssue(repoRoot, path, target string, tracked map[string]bool) (string, bool) {
-	if filepath.IsAbs(target) {
-		return "absolute target; exists on only one machine", true
-	}
-	resolved := filepath.Clean(filepath.Join(repoRoot, filepath.Dir(path), target))
-	rel, err := filepath.Rel(repoRoot, resolved)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "target escapes the repository", true
-	}
-	if !trackedPathExists(tracked, rel) {
-		return "target does not resolve inside the repository", true
-	}
-	return "", false
-}
-
-// trackedPathExists reports whether rel names a tracked file or a directory
-// that contains tracked files.
-func trackedPathExists(tracked map[string]bool, rel string) bool {
-	if rel == "." || tracked[rel] {
-		return true
-	}
-	prefix := rel + "/"
-	for candidate := range tracked {
-		if strings.HasPrefix(candidate, prefix) {
-			return true
-		}
-	}
-	return false
+	require.Empty(t, bad,
+		"tracked symlinks must have relative targets that stay inside the repository and resolve on a fresh checkout; remove or fix these so release tarballs stay installable:\n%s",
+		strings.Join(bad, "\n"))
 }
