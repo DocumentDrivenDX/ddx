@@ -1,6 +1,7 @@
 package docbrowser
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -61,12 +62,30 @@ func scanRecords(set *scan.Set) ([]graphstore.Project, localRecords, error) {
 		Issues:         []issueRecord{},
 		Assets:         []assetRecord{},
 	}
+	linkFields := make(map[[2]string]json.RawMessage)
 	for _, project := range set.Projects {
 		local.Projects = append(local.Projects, projectRecord{
 			Name: project.Name, Revision: project.Commit, Dirty: project.Dirty, ScannedAt: project.ScannedAt,
 		})
 		records := graphstore.Project{Name: project.Name}
-		seen := make(map[graphstore.Ref]bool)
+		seenDocs := make(map[graphstore.Ref]bool, len(project.Documents))
+		hasDupDoc := false
+		for _, doc := range project.Documents {
+			ref, err := documentRef(doc.Key)
+			if err != nil {
+				return nil, localRecords{}, err
+			}
+			if seenDocs[ref] {
+				hasDupDoc = true
+				break
+			}
+			seenDocs[ref] = true
+		}
+		var projectSeen map[graphstore.Ref]bool
+		if hasDupDoc {
+			projectSeen = make(map[graphstore.Ref]bool)
+		}
+		docSeen := make(map[graphstore.Ref]bool)
 		for _, doc := range project.Documents {
 			node, err := documentNode(doc)
 			if err != nil {
@@ -74,11 +93,17 @@ func scanRecords(set *scan.Set) ([]graphstore.Project, localRecords, error) {
 			}
 			records.Nodes = append(records.Nodes, node)
 			local.Content = append(local.Content, contentRecord{Key: node.Key, Frontmatter: doc.Frontmatter, Body: doc.Body})
+			seen := docSeen
+			if hasDupDoc {
+				seen = projectSeen
+			} else {
+				clear(docSeen)
+			}
 			for _, ref := range doc.Links {
 				if ref.State != "resolved" {
 					continue
 				}
-				link, err := documentLink(node.Ref, ref)
+				link, err := documentLink(node.Ref, ref, linkFields)
 				if err != nil {
 					return nil, localRecords{}, err
 				}
@@ -130,20 +155,70 @@ func scanRecords(set *scan.Set) ([]graphstore.Project, localRecords, error) {
 // An unmarshalable publication returns "", which never matches and therefore
 // always publishes.
 func publishFingerprint(projects []graphstore.Project, retain []string, local localRecords) string {
-	stamped := append([]projectRecord(nil), local.Projects...)
-	for i := range stamped {
-		stamped[i].ScannedAt = time.Time{}
-	}
-	view := local
-	view.Projects = stamped
 	h := sha256.New()
-	for _, part := range []any{projects, retain, view} {
-		encoded, err := json.Marshal(part)
-		if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	write := func(tag string, v any) bool {
+		buf.Reset()
+		if err := enc.Encode(v); err != nil {
+			return false
+		}
+		h.Write([]byte(tag))
+		h.Write(buf.Bytes())
+		h.Write([]byte{0})
+		return true
+	}
+	writeCount := func(tag string, n int) {
+		fmt.Fprintf(h, "%s:%d\x00", tag, n)
+	}
+	writeCount("projects", len(projects))
+	for _, project := range projects {
+		if !write("p", project.Name) {
 			return ""
 		}
-		h.Write(encoded)
-		h.Write([]byte{0})
+		writeCount("n", len(project.Nodes))
+		for _, node := range project.Nodes {
+			if !write("node", node) {
+				return ""
+			}
+		}
+		writeCount("l", len(project.Links))
+		for _, link := range project.Links {
+			if !write("link", link) {
+				return ""
+			}
+		}
+	}
+	if !write("retain", retain) {
+		return ""
+	}
+	writeCount("lprojects", len(local.Projects))
+	for _, p := range local.Projects {
+		p.ScannedAt = time.Time{}
+		if !write("lp", p) {
+			return ""
+		}
+	}
+	if !write("failed", local.FailedProjects) {
+		return ""
+	}
+	writeCount("content", len(local.Content))
+	for _, c := range local.Content {
+		if !write("c", c) {
+			return ""
+		}
+	}
+	writeCount("issues", len(local.Issues))
+	for _, issue := range local.Issues {
+		if !write("i", issue) {
+			return ""
+		}
+	}
+	writeCount("assets", len(local.Assets))
+	for _, asset := range local.Assets {
+		if !write("a", asset) {
+			return ""
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -160,7 +235,7 @@ func documentNode(doc scan.Document) (graphstore.Node, error) {
 	return graphstore.Node{Ref: ref, Fields: fields}, err
 }
 
-func documentLink(source graphstore.Ref, link scan.Link) (graphstore.Link, error) {
+func documentLink(source graphstore.Ref, link scan.Link, fieldCache map[[2]string]json.RawMessage) (graphstore.Link, error) {
 	target, err := documentRef(link.Key)
 	if err != nil {
 		return graphstore.Link{}, err
@@ -174,14 +249,22 @@ func documentLink(source graphstore.Ref, link scan.Link) (graphstore.Link, error
 		return graphstore.Link{}, err
 	}
 	hash := sha256.Sum256(identity)
-	fields, err := json.Marshal(struct {
-		Origin string `json:"origin"`
-		Kind   string `json:"kind"`
-	}{Origin: link.Origin, Kind: link.Kind})
+	cacheKey := [2]string{link.Origin, link.Kind}
+	fields, ok := fieldCache[cacheKey]
+	if !ok {
+		fields, err = json.Marshal(struct {
+			Origin string `json:"origin"`
+			Kind   string `json:"kind"`
+		}{Origin: link.Origin, Kind: link.Kind})
+		if err != nil {
+			return graphstore.Link{}, err
+		}
+		fieldCache[cacheKey] = fields
+	}
 	return graphstore.Link{
 		Ref:    graphstore.Ref{Type: linkType, Key: [2]string{source.Key[0], hex.EncodeToString(hash[:])}},
 		Source: source, Target: target, Fields: fields,
-	}, err
+	}, nil
 }
 
 func documentRef(raw string) (graphstore.Ref, error) {

@@ -336,25 +336,75 @@ before it writes any of it. On `ErrStartOver` it discards, asks with `""`, and
 sets `reset` (also set when it asked with `""`). `ErrNotReady` is 503: the page
 keeps its copy, never an empty graph, and asks again.
 
-**One store: Truss** (CONTRACT-015). The server adapter implements `Store`
-with the Truss graph host and its private PostgreSQL; there is no second store
-and no build tag switch. The adapter answers `ErrNotReady` until the first
-successful `Replace`, and publishes an emptied library with
-`ReplaceOptions.AllowEmpty`, which the module otherwise refuses; the scopes it
-removes come from that same unlisted-scope refusal, minus retained failures.
+**One store: Truss** (CONTRACT-016). The server adapter implements `Store`
+with the Truss 0.2.0 graph host and its private PostgreSQL; there is no second
+store and no build tag switch. The adapter answers `ErrNotReady` until the first
+successful `Replace`, and publishes an emptied fresh library via a single no-op
+`ApplyBatch` delete of an absent key (which creates no tombstone while moving
+the feed boundary to ready).
 
-- `Replace`: one `truss.Scope` per project in one `Graph.Replace` inside
-  one `local.Store.Write`. Include the last good scope for each listed project
-  that failed, omitting only its links whose ends are no longer in the
-  submitted set — their documents and other links ride along, and the edges
-  return when that project scans again. `Remove` contains stored scope names
-  absent from the current
-  library or now known to be empty, taken from the module's unlisted-scope
-  refusal minus the configured projects whose scan failed this run. A
-  configured project is never removed while it stays configured, with or
-  without a retained scan; its refresh reports the failure and leaves the
-  scope untouched. Only projects dropped from the configuration are removed.
-  One call carries at most 16 MiB.
+- `Replace`: pre-validates project, node, and link invariants (including UTF-8,
+  no NUL, link-key length bounds 1..2688 bytes, and 1 MiB rendered copy-item
+  limit) before opening any write transaction, and preserves the prior complete
+  view across late failures, HTTP timeouts, source reversion, and interrupted
+  restarts using two real Truss 0.2.0 `local.Store` slots (`slot-a`, `slot-b`)
+  selected by an fsynced, atomically renamed `active` pointer file under the
+  workspace store directory:
+  - **Cold start** populates `slot-a` directly with a single PostgreSQL process
+    and writes `active` only after every batch succeeds; a failure after any
+    batch commits closes and removes the partial slot so reopening stays
+    unready.
+  - **Single-batch warm fast path** tries one atomic `Graph.ApplyBatch` on the
+    active slot (up to `singleBatchMaxOps = 256` / 2 MiB when using default
+    batch settings, with no-op zero-diff refreshes advancing only the
+    generation), keeping the same slot and Truss epoch without starting a second
+    PostgreSQL process.
+  - **Multi-batch warm refresh** (or fallback after a multi-op `too_large` or
+    `work_limit` refusal) releases diff/batch buffers and stages the complete
+    desired set (including retained failed scopes minus dangling links whose
+    endpoints left the combined set) in the inactive slot via `PrepareReplace`
+    outside reader locks, using four sequential `Graph.ApplyBatch` phases (put
+    nodes, put links, delete links, delete nodes) in short `local.Store.Write`
+    transactions. On `Commit`, it updates `active` atomically and fsyncs the
+    store directory, re-reading `active` to verify it matches the target slot.
+    Whenever any forward rename, directory sync, rollback rename/remove, or
+    rollback confirmation sync/read fails, `writeActiveSlot` returns
+    `activeSwitchUncertain`, `Commit` sets `pointerUncertain`, `Discard` keeps
+    the staging slot untouched, and later refreshes fail closed in
+    `reconcileUncertainPointer` (without deleting or mutating either slot)
+    until the on-disk pointer is durably synced, restored if needed, and
+    re-read to match `activeSlot`. On `OpenTruss`, the store directory is synced
+    before reading `active` or opening/cleaning either slot; if directory sync
+    fails, `OpenTruss` fails closed without touching either slot. Superseded
+    slots are deleted only via
+    `removeSlotIfInactive` after `Close` succeeds, outside `Sync.mu`.
+  - **Cross-process ownership & abandoned-slot cleanup:** `OpenTruss` holds an
+    advisory flock (`slots.lock`, opened with `O_NOFOLLOW`, verified regular
+    file and `os.SameFile`) from before reading `active` and cleaning up
+    abandoned slots until `Close` finishes closing PostgreSQL, so overlapping
+    restarts (including after `Server.Serve`'s 5-second HTTP shutdown grace
+    window) wait or time out without deleting live slots. `cleanupAbandonedSlot`
+    preserves a slot whenever `local.Open` returns an error (including open or
+    lifecycle timeouts) or `Close` fails.
+  `Graph.ApplyBatch` enforces 2 MiB / 2,048 operations per batch; `ddx` starts
+  multi-batch streaming at 512 KiB / 128 operations per batch (tuned for Truss
+  0.2.0's PL/pgSQL `jsonb[]` batch loop) and adaptively halves batches on
+  `too_large` or `work_limit` refusals. Libraries over 16 MiB open without a
+  whole-library Replace ceiling.
+- `cmd/doc_browse.go` sets `debug.SetMemoryLimit(768 << 20)` when `GOMEMLIMIT`
+  is unset so Go heap growth stays bounded alongside the private PostgreSQL
+  subprocess during large cold starts. `Sync.Refresh` has no timeout for CLI
+  startup; HTTP `POST /api/refresh` scales its scan and write budget with
+  corpus size (`max(45s, items * 25ms)`) via `PrepareOptions.WriteBudget` and
+  `PreparedReplace.ItemCount()` — dynamically expanding as `readLiveDiff` and
+  `readRetainedProjects` stream restart-retained scopes so retained projects
+  never force a full rebuild through the 45-second floor — while honoring
+  shorter request deadlines, keeping lock waits and commit bounded to 45
+  seconds, and serving `POST /api/sync` readers from the active slot
+  throughout multi-batch staging via a writer-preferring `rwLock`.
+  `Server.Serve` cancels request base contexts before calling `http.Server.Close`
+  if the 5-second shutdown grace period expires so `Sync.Close` does not hang
+  behind an in-flight refresh.
 - **Keys.** A node's `["project","id"]` is two `String` values. A link's single
   key value is the `String` `project/hash` for changed and deleted links alike.
   The catalog carries the graph record fields as a JSON string on each node or
@@ -403,8 +453,11 @@ The worker receives the whole answer before opening a write transaction, so
 local reads continue while waiting for ddx. It verifies that the copy position
 is unchanged and checks the final position, item count, and response end
 before committing the graph and local records in the same transaction.
-Server sync and refresh work is bounded to 45 seconds. The page allows 60
-seconds for each request and displays a timeout with a retry message. A cut-off
+Server sync work and HTTP refresh lock/commit waits are bounded to 45 seconds;
+HTTP `POST /api/refresh` scales its scan and staging write budget to
+`max(45s, items * 25ms)` and the page does not apply the 60-second request
+timeout to `/api/refresh` (while keeping 60 seconds for `/api/sync`) and
+displays timeouts with a retry message. A cut-off
 response rolls back the transaction. On a full copy the worker carries forward
 nodes and links belonging to failed projects whose snapshots were omitted,
 keeping links only if both endpoints still exist.
@@ -505,6 +558,40 @@ changes within 0.5 s. With a difference-only replace, 2 s is plausible for a
 refresh with few changes; for a first full load it is a target, not shown.
 Weft's first call took 3.4 s with an empty compile cache. The server adds about
 5 MB compressed to the binary, and Weft 0.32 MB.
+
+**Scale measurements (Truss 0.2.0 `Graph.ApplyBatch`, 2026-12-20).** Measured
+with `DDX_TRUSS_SCALE=1 go test ./internal/docbrowser -run TestTrussScaleFirstStart`
+on Linux amd64 (12 cores, shared host with unrelated builds; load average noted
+per run) using the built `ddx doc browse` binary on four invented projects
+(~1,850 bytes per markdown file, 10% outgoing links alternating intra-/cross-scope,
+768 MiB default `GOMEMLIMIT`, `defaultBatchOps=128`, `singleBatchMaxOps=256`,
+100 ms `smaps_rollup` simultaneous process-tree PSS sampling over Go + all
+private PostgreSQL subprocesses matching the workspace state dir, rescanning
+`/proc` every 1 s). After cold start (`slot-a` active), the test edits 300
+documents (`> singleBatchMaxOps`) and runs a real HTTP `POST /api/refresh` to
+measure the multi-batch warm swap to `slot-b` while probing `POST /api/refresh`
+concurrently (`409 busy` in 1 ms):
+
+| Corpus | Markdown | Payload / Wire | Store Disk | First Start | Warm Multi-Batch Refresh | Reopen | Full `Changes` | Cold Peak PSS (Go + PG) | Warm Peak PSS (Go + PG) | Warm Peak RSS | Load Avg (end) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 25,000 docs, 2,500 links (~90 B titles, dual-slot) | 46.4 MB | 2.8 MB / 9.3 MB | 251.9 MB | 1m46s | 2m10s | 0.21 s | 3.6 s | 397.5 MB (343.0 + 54.5, 9 procs) | 822.6 MB (710.2 + 112.4, 15 procs) | 920.8 MB | 4.69 |
+| 100,000 docs, 10,000 links (~90 B titles, dual-slot) | 185.4 MB | 11.3 MB / 37.1 MB | 669.9 MB | 8m23s | 9m23s | 0.20 s | 12.3 s | 875.5 MB (796.2 + 79.3, 9 procs) | 1,178.8 MB (1,066.0 + 112.8, 15 procs) | 1,281.2 MB | 3.24 |
+
+Prior cold-only baselines on the same invented corpus shapes measured 414.5 MB
+(25k dual-slot, 3m14s), 464.3 MB (25k pre-dual-slot with 19.8 MB payloads,
+6m17s), and 874.2 MB (100k dual-slot, 19m38s, load 16.92). Both cold starts and
+both warm multi-batch HTTP refreshes stay under the unchanged 1,200 MB
+simultaneous peak PSS cap. The 100k warm dual-slot refresh peaks at 1,178.8 MB (a **21.2 MB margin** below the 1,200 MB cap, measured with
+no concurrent full `/api/sync`) because the prior `lastScan`/local records,
+incoming scan/local records, and both PostgreSQL slot processes coexist during
+staging; the 100,000-document library publishes 37.1 MB of serialized Truss
+wire JSON (over 2× the former 16 MiB `Replace` ceiling) well inside the 45m50s
+scaled HTTP write budget. Throughput on Truss 0.2.0's current
+`graph_apply_batch` SQL is bounded by per-batch PL/pgSQL `jsonb[]` loop costs
+(micro-benchmark on 1,000 nodes + 2,000 links at host load 23–35: 64 ops/batch
+took 210.6 s, 128 took 101.3 s, 200 took 117.1 s, 350 took 215.5 s, and 500
+timed out past 255 s); the browser-side full copy at 25k–100k documents remains
+separate future work.
 
 ## Listener
 

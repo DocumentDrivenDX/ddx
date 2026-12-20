@@ -36,18 +36,50 @@ All notable changes to DDx are documented in this file.
 - A refresh that finds nothing changed no longer writes to Truss or starts a
   new generation: browsers keep their saved copies and cursors, and sync answers
   short instead of re-sending the whole copy.
-- A library too large for one Truss Replace (the complete set is capped at
-  16777216 bytes, 16 MiB of serialized data, so the number of documents that
-  fits depends on their size) now stops with a plain report naming the
-  document and link counts and the limit, instead of the bare `too_large`
-  refusal code.
+- `ddx doc browse` now uses published Truss 0.2.0 Go `Graph.ApplyBatch`
+  (CONTRACT-016, up to 2 MiB / 2,048 operations per batch; `ddx` defaults to
+  512 KiB / 128 operations per batch and halves on `too_large` or `work_limit`
+  refusals) instead of a single 16 MiB `Graph.Replace`, lifting the whole-library
+  size ceiling. Because `graph_apply_batch` allows only one batch per SQL
+  transaction, the adapter manages two real Truss 0.2.0 `local.Store` slots
+  (`slot-a` / `slot-b`) selected by an fsynced atomic `active` pointer: cold
+  starts populate `slot-a` directly, single-batch warm updates (up to 256 ops /
+  2 MiB with default batch settings) commit atomically in place without an
+  epoch swap, multi-batch warm refreshes stage outside reader locks (so
+  `/api/sync` keeps serving the prior slot) and swap slots atomically (copying
+  retained failed scopes minus dangling links), and failed, superseded, or
+  abandoned slots are cleaned up only when inactive and cleanly closed so disk
+  does not leak. Any uncertain pointer switch or open (forward rename/sync,
+  rollback rename/remove, or rollback confirmation sync/read failure) marks the
+  store `pointerUncertain` and fails closed — neither slot is deleted or
+  mutated until `reconcileUncertainPointer` durably syncs, restores if needed,
+  and re-reads `active`. A cross-process `slots.lock` flock prevents overlapping
+  restarts (including after `Server.Serve`'s 5 s shutdown timeout) from deleting
+  live slots, and `cleanupAbandonedSlot` preserves slots when `local.Open`
+  returns an error or timeout.
+  Individual records remain capped at 1 MiB (including Truss's rendered
+  copy-item limit), and empty fresh libraries initialize via a no-op delete so
+  `Graph.Changes` becomes ready without creating tombstones.
+- `ddx doc browse` now sets a default 768 MiB soft Go memory limit (when
+  `GOMEMLIMIT` is unset), streams `publishFingerprint`, avoids duplicating link
+  field JSON and full record maps during validation, scales HTTP
+  `POST /api/refresh` scan and staging write budgets with corpus size
+  (`max(45s, items * 25ms)`) — dynamically including restart-retained scopes
+  as `readLiveDiff` and `readRetainedProjects` stream them — with no 60-second
+  browser abort on `/api/refresh`, keeps HTTP lock waits and commit at 45
+  seconds honoring request context cancellation and deadlines, and cancels
+  server request base contexts before `http.Server.Close` after shutdown
+  timeout. Verified with opt-in `DDX_TRUSS_SCALE=1` cold + warm multi-batch
+  HTTP refresh (300 edited docs, no concurrent full `/api/sync`) measurements on
+  Linux amd64: 25,000 docs / 2,500 links took 1m46s cold (397.5 MB PSS) and
+  2m10s warm (822.6 MB PSS, 15 procs); 100,000 docs / 10,000 links (37.1 MB
+  Truss wire JSON) took 8m23s cold (875.5 MB PSS) and 9m23s warm (1,178.8 MB
+  PSS, 15 procs, 21.2 MB margin under the unchanged 1,200 MB cap).
 - After a restart with a retained failed project, changes to the healthy
-  projects now reach Truss again: the failed project's stored records ride
-  along in the same Replace, so retitles, renames, additions and deletions in
-  the rescanned project publish while the failed scope stays. A retained link
-  pointing at a document another project deleted since the last publication is
-  left out of that one call instead of failing it with `missing_end`; it comes
-  back when the failed project scans again.
+  projects now reach Truss through incremental `ApplyBatch` reconciliation:
+  the failed project's stored nodes and links remain untouched, and only
+  retained links pointing at deleted documents are deleted so healthy deletions
+  are not blocked. They return when the failed project scans again.
 - The `doc browse` help, README, PRD platform targets, and the website
   getting-started and features pages state the platform support truthfully:
   the browser needs the Truss store and does not run on Windows or Intel Macs.

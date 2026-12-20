@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"runtime/debug"
 	"strings"
 
 	"github.com/DocumentDrivenDX/ddx/internal/docbrowser"
@@ -26,6 +28,13 @@ func (f *CommandFactory) newDocBrowseCommand() *cobra.Command {
 		PersistentPreRun: func(*cobra.Command, []string) {},
 		SilenceUsage:     true,
 		RunE: func(cmd *cobra.Command, _ []string) (runErr error) {
+			// Keep Go heap and page scavenging bounded on large libraries (25k–100k
+			// documents) so Go + private PostgreSQL stays well under the 1,200 MB
+			// first-start memory cap unless the operator sets GOMEMLIMIT explicitly.
+			if os.Getenv("GOMEMLIMIT") == "" {
+				prev := debug.SetMemoryLimit(768 << 20)
+				defer debug.SetMemoryLimit(prev)
+			}
 			projects := make([]scan.Config, 0, len(flags))
 			for _, flag := range flags {
 				name, path, ok := strings.Cut(flag, "=")

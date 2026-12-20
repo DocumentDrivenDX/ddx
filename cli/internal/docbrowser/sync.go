@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/DocumentDrivenDX/ddx/internal/docbrowser/graphstore"
@@ -26,7 +27,7 @@ var errRefreshBusy = errors.New("refresh already running")
 
 // trussSource names the store every sync answer reports. There is no second
 // store to fall back to; a failure surfaces as an error instead.
-const trussSource = "truss 0.1.1"
+const trussSource = "truss 0.2.0"
 
 // Sync publishes graph records and local data together for the browser API.
 type Sync struct {
@@ -34,13 +35,15 @@ type Sync struct {
 	diagnostics io.Writer
 	projects    []scan.Config
 	load        func(context.Context, []scan.Config) (*scan.Set, error)
+	writeBudget func(itemCount int) time.Duration
 	run         string
 
-	refreshMu  sync.Mutex
-	lastScan   *scan.Set
-	mu         sync.RWMutex
-	generation uint64
-	local      localRecords
+	refreshMu     sync.Mutex
+	lastScan      *scan.Set
+	mu            rwLock
+	generation    uint64
+	lastItemCount atomic.Int64
+	local         localRecords
 
 	// published fingerprints the last successfully published view. A refresh
 	// whose scan reproduces that exact view writes nothing and starts no new
@@ -56,28 +59,69 @@ func NewSync(server *Server, store graphstore.ManagedStore, projects []scan.Conf
 
 // Close releases the graph store when this is its last owner.
 func (s *Sync) Close() error {
-	s.mu.Lock()
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	_ = s.mu.Lock(context.Background())
 	defer s.mu.Unlock()
 	return s.store.Close()
 }
 
 func newSync(server *Server, store graphstore.ManagedStore, projects []scan.Config, load func(context.Context, []scan.Config) (*scan.Set, error), diagnostics io.Writer) *Sync {
-	s := &Sync{store: store, projects: slices.Clone(projects), load: load, run: rand.Text(), diagnostics: diagnostics}
+	s := &Sync{store: store, projects: slices.Clone(projects), load: load, writeBudget: refreshWriteBudget, run: rand.Text(), diagnostics: diagnostics}
 	server.HandleAPI("POST /api/sync", http.HandlerFunc(s.handleSync))
 	server.HandleAPI("POST /api/refresh", http.HandlerFunc(s.handleRefresh))
 	return s
 }
 
+func (s *Sync) budgetFor(itemCount int) time.Duration {
+	if s.writeBudget != nil {
+		return s.writeBudget(itemCount)
+	}
+	return refreshWriteBudget(itemCount)
+}
+
+// refreshWriteBudget scales the HTTP refresh write budget with corpus size so
+// multi-batch full-corpus slot rebuilds finish while small refreshes remain
+// bounded by operationTimeout.
+func refreshWriteBudget(itemCount int) time.Duration {
+	budget := time.Duration(itemCount) * 25 * time.Millisecond
+	if budget < operationTimeout {
+		return operationTimeout
+	}
+	return budget
+}
+
+func countProjectItems(projects []graphstore.Project) int {
+	total := 0
+	for _, p := range projects {
+		total += len(p.Nodes) + len(p.Links)
+	}
+	return total
+}
+
 // Refresh scans the entire project list before replacing the published view.
 func (s *Sync) Refresh(ctx context.Context) error {
+	return s.refresh(ctx, false)
+}
+
+func (s *Sync) refresh(ctx context.Context, httpBounded bool) error {
 	if !s.refreshMu.TryLock() {
 		return errRefreshBusy
 	}
 	defer s.refreshMu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
-	defer cancel()
-	set, err := s.load(ctx, s.projects)
+	prevItems := int(s.lastItemCount.Load())
+	loadCtx := ctx
+	cancelLoad := func() {}
+	if httpBounded {
+		loadCtx, cancelLoad = context.WithTimeout(ctx, s.budgetFor(prevItems))
+	}
+	set, err := s.load(loadCtx, s.projects)
+	loadErr := loadCtx.Err()
+	cancelLoad()
 	if err != nil {
+		if loadErr != nil {
+			return loadErr
+		}
 		return err
 	}
 	set.RetainFailedProjects(s.lastScan)
@@ -85,15 +129,126 @@ func (s *Sync) Refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	itemCount := countProjectItems(projects)
+	var defaultDocs []string
+	for _, project := range set.Projects {
+		if project.DefaultDocs {
+			defaultDocs = append(defaultDocs, project.Name)
+		}
+	}
 	// Configured projects whose scan failed keep their stored scope: only
 	// projects dropped from the configuration are ever removed from Truss.
 	retain := make([]string, 0, len(set.Failures))
 	for _, failure := range set.Failures {
 		retain = append(retain, failure.Name)
 	}
+	retainLastScan := len(s.projects) > 1 || len(set.Projects) > 1 || len(set.Failures) > 0
+	if !retainLastScan {
+		// Single-project runs never need RetainFailedProjects; drop scan.Set
+		// before writing to Truss so GC can reclaim document buffers early.
+		set = nil
+	}
 	fingerprint := publishFingerprint(projects, retain, local)
 
-	s.mu.Lock()
+	withLockTimeout := func() (context.Context, context.CancelFunc) {
+		if httpBounded {
+			return context.WithTimeout(ctx, operationTimeout)
+		}
+		return ctx, func() {}
+	}
+	withWriteTimeout := func(prevItems int) (context.Context, context.CancelFunc) {
+		if httpBounded {
+			return context.WithTimeout(ctx, s.budgetFor(max(itemCount, prevItems)))
+		}
+		return ctx, func() {}
+	}
+
+	publishMetadata := func(storedItems int) {
+		if s.generation == 0 && s.diagnostics != nil {
+			for _, name := range defaultDocs {
+				fmt.Fprintf(s.diagnostics, "Using the docs/ folder for %s because no document roots are configured.\n", name)
+			}
+		}
+		s.published = fingerprint
+		s.lastScan = set
+		s.local = local
+		s.lastItemCount.Store(int64(storedItems))
+		s.generation++
+	}
+
+	if staged, ok := s.store.(graphstore.StagedStore); ok {
+		readCtx, cancelRead := withLockTimeout()
+		if err := s.mu.RLock(readCtx); err != nil {
+			cancelRead()
+			return err
+		}
+		gen := s.generation
+		published := s.published
+		s.mu.RUnlock()
+		cancelRead()
+
+		if gen != 0 && fingerprint == published {
+			lockCtx, cancelLock := withLockTimeout()
+			if err := s.mu.Lock(lockCtx); err != nil {
+				cancelLock()
+				return err
+			}
+			s.lastScan = set
+			s.local = local
+			s.mu.Unlock()
+			cancelLock()
+			return nil
+		}
+
+		var budgetFn func(int) time.Duration
+		if httpBounded {
+			budgetFn = s.budgetFor
+		}
+		for attempt := 0; attempt < 2; attempt++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			prepared, err := staged.PrepareReplace(ctx, projects, retain, graphstore.PrepareOptions{
+				ForceStage:  attempt > 0,
+				MinItems:    prevItems,
+				WriteBudget: budgetFn,
+			})
+			if err != nil {
+				return err
+			}
+			lockCtx, cancelLock := withLockTimeout()
+			if err := s.mu.Lock(lockCtx); err != nil {
+				cancelLock()
+				prepared.Discard()
+				return err
+			}
+			commitErr := prepared.Commit(lockCtx)
+			if commitErr == nil {
+				publishMetadata(prepared.ItemCount())
+			}
+			s.mu.Unlock()
+			lockErr := lockCtx.Err()
+			cancelLock()
+			prepared.Discard()
+			if errors.Is(commitErr, graphstore.ErrRetryStaged) && attempt == 0 {
+				continue
+			}
+			if commitErr != nil && lockErr != nil {
+				return lockErr
+			}
+			if commitErr != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return commitErr
+		}
+		return graphstore.ErrRetryStaged
+	}
+
+	lockCtx, cancelLock := withLockTimeout()
+	defer cancelLock()
+	if err := s.mu.Lock(lockCtx); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	if s.generation != 0 && fingerprint == s.published {
 		// Nothing changed since the last publication: do not write to Truss and
@@ -107,23 +262,15 @@ func (s *Sync) Refresh(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.store.Replace(ctx, projects, retain); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	writeCtx, cancelWrite := withWriteTimeout(prevItems)
+	defer cancelWrite()
+	if err := s.store.Replace(writeCtx, projects, retain); err != nil {
+		if writeCtx.Err() != nil {
+			return writeCtx.Err()
 		}
 		return err
 	}
-	if s.generation == 0 && s.diagnostics != nil {
-		for _, project := range set.Projects {
-			if project.DefaultDocs {
-				fmt.Fprintf(s.diagnostics, "Using the docs/ folder for %s because no document roots are configured.\n", project.Name)
-			}
-		}
-	}
-	s.published = fingerprint
-	s.lastScan = set
-	s.local = local
-	s.generation++
+	publishMetadata(itemCount)
 	return nil
 }
 
@@ -174,9 +321,9 @@ func (s *Sync) handleSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Sync) handleRefresh(w http.ResponseWriter, r *http.Request) {
-	err := s.Refresh(r.Context())
+	err := s.refresh(r.Context(), true)
 	switch {
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(r.Context().Err(), context.DeadlineExceeded):
 		writeSyncError(w, http.StatusGatewayTimeout, syncError{Error: "timeout", Message: "ddx took too long to refresh the library. Try Refresh."})
 	case errors.Is(err, errRefreshBusy):
 		writeSyncError(w, http.StatusConflict, syncError{Error: "busy"})
@@ -188,7 +335,9 @@ func (s *Sync) handleRefresh(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Sync) syncAnswerFor(ctx context.Context, position string) ([]byte, error) {
-	s.mu.RLock()
+	if err := s.mu.RLock(ctx); err != nil {
+		return nil, err
+	}
 	defer s.mu.RUnlock()
 	return s.syncAnswerLocked(ctx, position)
 }

@@ -37,7 +37,7 @@ func TestWireCopySync(t *testing.T) {
 	lines := read("")
 	require.Len(t, lines, 3)
 	require.Contains(t, string(lines[0]), `"reset":true`)
-	require.Contains(t, string(lines[0]), `"source":"truss 0.1.1"`)
+	require.Contains(t, string(lines[0]), `"source":"truss 0.2.0"`)
 	require.Contains(t, string(lines[0]), `"body":"# One"`)
 	require.JSONEq(t, `{"node":{"type":["ddx-doc-browser","docs","Document"],"key":[{"kind":"string","text":"p"},{"kind":"string","text":"one"}],"values":{"payload":{"kind":"string","text":"{\"path\":\"docs/one.md\",\"title\":\"One\"}"}},"version":"1"}}`, string(lines[1]))
 	var end struct {

@@ -4,8 +4,7 @@ import { openCopyWorker } from '../src/browse/db/client';
 import {
 	post,
 	RequestError,
-	RequestTimeoutError,
-	withRequestTimeout
+	RequestTimeoutError
 } from '../src/browse/db/network';
 import type { Key, copyStatus } from '../src/browse/db/queries';
 import {
@@ -510,10 +509,7 @@ async function synchronize(refresh: boolean) {
 			if (epoch !== copyEpoch) return;
 			if (refresh) {
 				try {
-					await withRequestTimeout(
-						(signal) => post('/api/refresh', credential, undefined, signal),
-						abort.signal
-					);
+					await post('/api/refresh', credential, undefined, abort.signal);
 				} catch (err) {
 					if (
 						epoch === copyEpoch &&

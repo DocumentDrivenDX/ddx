@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 )
 
 // Ref identifies one record by its type and [project, id] key.
@@ -34,8 +35,9 @@ type Project struct {
 type Position string
 
 var (
-	ErrNotReady  = errors.New("no generation yet")
-	ErrStartOver = errors.New("ask again with no position")
+	ErrNotReady    = errors.New("no generation yet")
+	ErrStartOver   = errors.New("ask again with no position")
+	ErrRetryStaged = errors.New("retry replace with staged slot swap")
 )
 
 type Store interface {
@@ -51,6 +53,33 @@ type Store interface {
 	// full graph, and the current position emits nothing. If a read fails,
 	// including ErrStartOver, discard the position and any items delivered.
 	CopyChanges(ctx context.Context, after Position, each func(json.RawMessage) error) (Position, error)
+}
+
+// PrepareOptions configures staged replacement and dynamic write budgeting.
+type PrepareOptions struct {
+	ForceStage  bool
+	MinItems    int
+	WriteBudget func(itemCount int) time.Duration
+}
+
+// PreparedReplace represents a validated refresh waiting to commit under the
+// caller's short publication lock. Callers must call Discard after Commit (or
+// if Commit is skipped) to close superseded slots and release write ownership.
+type PreparedReplace interface {
+	Commit(ctx context.Context) error
+	Discard()
+	ItemCount() int
+}
+
+// StagedStore stages multi-batch refreshes outside reader locks so readers
+// continue serving the prior generation until Commit swaps pointers.
+type StagedStore interface {
+	// PrepareReplace validates projects and prepares either an in-place
+	// single-batch update (unless opts.ForceStage is true) or a staged slot
+	// swap. If an in-place single-batch Commit returns ErrRetryStaged, the
+	// caller must Discard it, release its publication lock, and retry with
+	// opts.ForceStage true.
+	PrepareReplace(ctx context.Context, projects []Project, retain []string, opts PrepareOptions) (PreparedReplace, error)
 }
 
 // ManagedStore owns a backend that the browser closes on shutdown.
