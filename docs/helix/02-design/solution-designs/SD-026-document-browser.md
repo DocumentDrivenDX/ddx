@@ -345,14 +345,27 @@ the feed boundary to ready).
 
 - `Replace`: pre-validates project, node, and link invariants (including UTF-8,
   no NUL, link-key length bounds 1..2688 bytes, and 1 MiB rendered copy-item
-  limit) before opening any write transaction, then reconciles against the live
-  change feed using four sequential `Graph.ApplyBatch` phases (put nodes, put
-  links, delete links, delete nodes) in short `local.Store.Write` transactions.
-  Unchanged live records are skipped by payload digest. Configured projects
-  named in `retain` whose scan failed keep their stored nodes and links
-  untouched, except links whose endpoints left the combined live set are deleted
-  so deletions in healthy projects are not blocked. Projects omitted from both
-  `projects` and `retain` have their links and nodes deleted.
+  limit) before opening any write transaction, and preserves the prior complete
+  view across late failures, HTTP timeouts, source reversion, and interrupted
+  restarts using two real Truss 0.2.0 `local.Store` slots (`slot-a`, `slot-b`)
+  selected by an fsynced, atomically renamed `active` pointer file under the
+  workspace store directory:
+  - **Cold start** populates `slot-a` directly with a single PostgreSQL process
+    and writes `active` only after every batch succeeds; a failure after any
+    batch commits closes and removes the partial slot so reopening stays
+    unready.
+  - **Single-batch warm fast path** tries one atomic `Graph.ApplyBatch` on the
+    active slot (with no-op zero-diff refreshes advancing only the generation),
+    keeping the same slot and Truss epoch without starting a second PostgreSQL
+    process.
+  - **Multi-batch warm refresh** (or fallback after a multi-op `too_large` or
+    `work_limit` refusal) stages the complete desired set (including retained
+    failed scopes minus dangling links whose endpoints left the combined set)
+    in the inactive slot using four sequential `Graph.ApplyBatch` phases (put
+    nodes, put links, delete links, delete nodes) in short `local.Store.Write`
+    transactions, flips `active` atomically, and closes and deletes the
+    superseded or failed slot. On reopen, any abandoned inactive slot directory
+    is stopped and removed before serving.
   `Graph.ApplyBatch` enforces 2 MiB / 2,048 operations per batch; `ddx` starts
   at 512 KiB / 128 operations per batch (tuned for Truss 0.2.0's PL/pgSQL
   `jsonb[]` batch loop) and adaptively halves batches on `too_large` or
@@ -361,7 +374,9 @@ the feed boundary to ready).
 - `cmd/doc_browse.go` sets `debug.SetMemoryLimit(768 << 20)` when `GOMEMLIMIT`
   is unset so Go heap growth stays bounded alongside the private PostgreSQL
   subprocess during large cold starts. `Sync.Refresh` has no hard 45-second
-  timeout for CLI startup; HTTP `POST /api/refresh` keeps the 45-second limit.
+  timeout for CLI startup; HTTP `POST /api/refresh` keeps the 45-second limit,
+  and HTTP read/write lock waits honor request context cancellation and
+  deadlines via a writer-preferring `rwLock`.
 - **Keys.** A node's `["project","id"]` is two `String` values. A link's single
   key value is the `String` `project/hash` for changed and deleted links alike.
   The catalog carries the graph record fields as a JSON string on each node or
@@ -523,9 +538,9 @@ simultaneous process-tree PSS sampling over Go + private PostgreSQL):
 
 | Corpus | Markdown | Payload / Wire | Store Disk | First Start | Reopen | Full `Changes` | Peak Simultaneous PSS (Go + PG) | Peak RSS | Load Avg (end) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 25,000 docs, 2,500 links (~90 B titles) | 46.4 MB | 2.8 MB / 9.3 MB | 218.5 MB | 9m32s | 0.51 s | 11.4 s | 372.8 MB (326.8 + 46.1) | 437.9 MB | 18.15 |
-| 25,000 docs, 2,500 links (~700 B titles) | 46.4 MB | 19.8 MB / n/a | 355.4 MB | 6m17s | 0.83 s | 19.2 s | 464.3 MB (363.5 + 100.8) | 538.0 MB | 12.95 |
-| 100,000 docs, 10,000 links (~90 B titles) | 185.4 MB | 11.3 MB / 37.1 MB | 502.0 MB | 21m36s | 1.13 s | 51.7 s | 872.2 MB (792.7 + 79.5) | 948.2 MB | 14.51 |
+| 25,000 docs, 2,500 links (~90 B titles, dual-slot `slot-a`) | 46.4 MB | 2.8 MB / 9.3 MB | 252.1 MB | 3m14s | 0.24 s | 3.6 s | 414.5 MB (342.2 + 72.3) | 474.9 MB | 5.38 |
+| 25,000 docs, 2,500 links (~700 B titles, pre-dual-slot) | 46.4 MB | 19.8 MB / n/a | 355.4 MB | 6m17s | 0.83 s | 19.2 s | 464.3 MB (363.5 + 100.8) | 538.0 MB | 12.95 |
+| 100,000 docs, 10,000 links (~90 B titles, dual-slot `slot-a`) | 185.4 MB | 11.3 MB / 37.1 MB | 518.9 MB | 19m38s | 0.86 s | 52.8 s | 874.2 MB (797.6 + 76.6) | 944.0 MB | 16.92 |
 
 Both sizes stay well under the 1,200 MB first-start peak memory cap, and the
 100,000-document library publishes 37.1 MB of serialized Truss wire JSON (over

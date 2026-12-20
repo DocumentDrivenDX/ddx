@@ -38,7 +38,7 @@ type Sync struct {
 
 	refreshMu  sync.Mutex
 	lastScan   *scan.Set
-	mu         sync.RWMutex
+	mu         rwLock
 	generation uint64
 	local      localRecords
 
@@ -56,7 +56,7 @@ func NewSync(server *Server, store graphstore.ManagedStore, projects []scan.Conf
 
 // Close releases the graph store when this is its last owner.
 func (s *Sync) Close() error {
-	s.mu.Lock()
+	_ = s.mu.Lock(context.Background())
 	defer s.mu.Unlock()
 	return s.store.Close()
 }
@@ -95,7 +95,7 @@ func (s *Sync) Refresh(ctx context.Context) error {
 	for _, failure := range set.Failures {
 		retain = append(retain, failure.Name)
 	}
-	retainLastScan := len(s.projects) > 1 || len(set.Projects) > 1
+	retainLastScan := len(s.projects) > 1 || len(set.Projects) > 1 || len(set.Failures) > 0
 	if !retainLastScan {
 		// Single-project runs never need RetainFailedProjects; drop scan.Set
 		// before writing to Truss so GC can reclaim document buffers early.
@@ -103,7 +103,9 @@ func (s *Sync) Refresh(ctx context.Context) error {
 	}
 	fingerprint := publishFingerprint(projects, retain, local)
 
-	s.mu.Lock()
+	if err := s.mu.Lock(ctx); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	if s.generation != 0 && fingerprint == s.published {
 		// Nothing changed since the last publication: do not write to Truss and
@@ -186,7 +188,7 @@ func (s *Sync) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	err := s.Refresh(ctx)
 	switch {
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
 		writeSyncError(w, http.StatusGatewayTimeout, syncError{Error: "timeout", Message: "ddx took too long to refresh the library. Try Refresh."})
 	case errors.Is(err, errRefreshBusy):
 		writeSyncError(w, http.StatusConflict, syncError{Error: "busy"})
@@ -198,7 +200,9 @@ func (s *Sync) handleRefresh(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Sync) syncAnswerFor(ctx context.Context, position string) ([]byte, error) {
-	s.mu.RLock()
+	if err := s.mu.RLock(ctx); err != nil {
+		return nil, err
+	}
 	defer s.mu.RUnlock()
 	return s.syncAnswerLocked(ctx, position)
 }

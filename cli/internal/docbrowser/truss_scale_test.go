@@ -226,13 +226,19 @@ func runScaleCase(t *testing.T, binary, base string, docCount int) {
 	storeDir := filepath.Join(stateDir, "ddx", "doc-browser", workspace, "truss")
 	diskBytes := dirSizeBytes(t, storeDir)
 
-	// Reopen the exact store with real Truss 0.2.0 and stream Graph.Changes
+	activeBytes, err := os.ReadFile(filepath.Join(storeDir, "active"))
+	require.NoError(t, err)
+	activeSlot := strings.TrimSpace(string(activeBytes))
+	require.Equal(t, "slot-a", activeSlot)
+	require.NoDirExists(t, filepath.Join(storeDir, "slot-b"))
+
+	// Reopen the active slot with real Truss 0.2.0 and stream Graph.Changes
 	// to verify all nodes and links committed intact.
 	verifyStart := time.Now()
 	catalog, err := truss.OpenCatalog(scaleTrussCatalog, truss.CatalogOptions{})
 	require.NoError(t, err)
 	localCache := filepath.Join(cacheDir, "truss")
-	db, err := local.Open(ctx, local.Options{Dir: storeDir, Cache: localCache, Catalog: catalog})
+	db, err := local.Open(ctx, local.Options{Dir: filepath.Join(storeDir, activeSlot), Cache: localCache, Catalog: catalog})
 	require.NoError(t, err)
 	reopenElapsed := time.Since(verifyStart)
 

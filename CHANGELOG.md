@@ -40,18 +40,27 @@ All notable changes to DDx are documented in this file.
   (CONTRACT-016, up to 2 MiB / 2,048 operations per batch; `ddx` defaults to
   512 KiB / 128 operations per batch and halves on `too_large` or `work_limit`
   refusals) instead of a single 16 MiB `Graph.Replace`, lifting the whole-library
-  size ceiling. Individual records remain capped at 1 MiB (including Truss's
-  rendered copy-item limit), and empty fresh libraries initialize via a no-op
-  delete so `Graph.Changes` becomes ready without creating tombstones.
+  size ceiling. Because `graph_apply_batch` allows only one batch per SQL
+  transaction, the adapter manages two real Truss 0.2.0 `local.Store` slots
+  (`slot-a` / `slot-b`) selected by an fsynced atomic `active` pointer: cold
+  starts populate `slot-a` directly, single-batch warm updates commit atomically
+  in place without an epoch swap, multi-batch warm refreshes swap slots
+  atomically (copying retained failed scopes minus dangling links), and failed,
+  superseded, or abandoned slots are cleaned up so disk does not leak.
+  Individual records remain capped at 1 MiB (including Truss's rendered
+  copy-item limit), and empty fresh libraries initialize via a no-op delete so
+  `Graph.Changes` becomes ready without creating tombstones.
 - `ddx doc browse` now sets a default 768 MiB soft Go memory limit (when
   `GOMEMLIMIT` is unset), streams `publishFingerprint`, avoids duplicating link
-  field JSON and full record maps during validation, and keeps the 45-second
-  refresh timeout on HTTP `POST /api/refresh` instead of aborting large CLI
-  first starts. Verified with opt-in `DDX_TRUSS_SCALE=1` cold first-start
-  measurements on Linux amd64 (under shared host load 13–27): 25,000 docs /
-  2,500 links peaked at 372.8 MB simultaneous Go + PostgreSQL PSS (464.3 MB
-  with 19.8 MB node payloads); 100,000 docs / 10,000 links (37.1 MB Truss wire
-  JSON) peaked at 872.2 MB, both under the 1,200 MB cap.
+  field JSON and full record maps during validation, keeps the 45-second refresh
+  timeout on HTTP `POST /api/refresh` instead of aborting large CLI first
+  starts, and makes HTTP sync/refresh lock waits honor request context
+  cancellation and deadlines. Verified with opt-in `DDX_TRUSS_SCALE=1` cold
+  first-start measurements on Linux amd64 with dual-slot `slot-a` active:
+  25,000 docs / 2,500 links peaked at 414.5 MB simultaneous Go + PostgreSQL PSS
+  (464.3 MB pre-dual-slot with 19.8 MB node payloads); 100,000 docs / 10,000
+  links (37.1 MB Truss wire JSON) peaked at 874.2 MB, both under the 1,200 MB
+  cap.
 - After a restart with a retained failed project, changes to the healthy
   projects now reach Truss through incremental `ApplyBatch` reconciliation:
   the failed project's stored nodes and links remain untouched, and only

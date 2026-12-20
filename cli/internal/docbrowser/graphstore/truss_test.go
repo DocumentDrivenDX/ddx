@@ -2,6 +2,7 @@ package graphstore
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/DocumentDrivenDX/truss/hosts/go"
+	"github.com/DocumentDrivenDX/truss/hosts/go/local"
 	"github.com/stretchr/testify/require"
 )
 
@@ -313,4 +315,423 @@ func TestTrussAdaptiveBatchSplit(t *testing.T) {
 	require.Contains(t, err.Error(), "rendered item limit")
 	_, err = store2.CopyChanges(t.Context(), "", func(json.RawMessage) error { return nil })
 	require.ErrorIs(t, err, ErrNotReady)
+}
+
+func testDocNode(project, id, title string) Node {
+	return Node{
+		Ref:    Ref{Type: "document", Key: [2]string{project, id}},
+		Fields: json.RawMessage(`{"path":"` + project + `/` + id + `.md","title":"` + title + `"}`),
+	}
+}
+
+func testDocLink(project, key, srcProj, srcID, dstProj, dstID string) Link {
+	return Link{
+		Ref:    Ref{Type: "depends_on", Key: [2]string{project, key}},
+		Source: Ref{Type: "document", Key: [2]string{srcProj, srcID}},
+		Target: Ref{Type: "document", Key: [2]string{dstProj, dstID}},
+		Fields: json.RawMessage(`{"origin":"depends_on","kind":""}`),
+	}
+}
+
+func readAllChanges(t *testing.T, store Store, after Position) (Position, []string) {
+	t.Helper()
+	var items []string
+	pos, err := store.CopyChanges(t.Context(), after, func(raw json.RawMessage) error {
+		items = append(items, string(raw))
+		return nil
+	})
+	require.NoError(t, err)
+	return pos, items
+}
+
+func batchOpCount(b truss.Batch) int {
+	return len(b.PutNodes) + len(b.PutLinks) + len(b.DeleteNodes) + len(b.DeleteLinks)
+}
+
+// TestTrussLateFailurePreservesPriorView verifies that a failure on a later
+// ApplyBatch leaves the previous complete generation intact on warm updates
+// and keeps a fresh store unready on cold starts (even after reopening).
+func TestTrussLateFailurePreservesPriorView(t *testing.T) {
+	skipUnlessTrussHost(t)
+
+	t.Run("warm update", func(t *testing.T) {
+		root := t.TempDir()
+		store, err := OpenTruss(t.Context(), filepath.Join(root, "store"), filepath.Join(root, "cache"))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+		gen1 := []Project{{
+			Name: "a",
+			Nodes: []Node{
+				testDocNode("a", "A1", "A1 v1"),
+				testDocNode("a", "A2", "A2 v1"),
+				testDocNode("a", "A3", "A3 v1"),
+				testDocNode("a", "A4", "A4 v1"),
+			},
+			Links: []Link{
+				testDocLink("a", "L1", "a", "A1", "a", "A2"),
+				testDocLink("a", "L2", "a", "A2", "a", "A3"),
+			},
+		}}
+		require.NoError(t, store.Replace(t.Context(), gen1, nil))
+		pos1, items1 := readAllChanges(t, store, "")
+		require.Len(t, items1, 6)
+
+		gen2 := []Project{{
+			Name: "a",
+			Nodes: []Node{
+				testDocNode("a", "A1", "A1 v2"),
+				testDocNode("a", "A2", "A2 v1"),
+				testDocNode("a", "A3", "A3 v1"),
+				testDocNode("a", "A5", "A5 v2"),
+				testDocNode("a", "A6", "A6 v2"),
+			},
+			Links: []Link{
+				testDocLink("a", "L1", "a", "A1", "a", "A2"),
+				testDocLink("a", "L2", "a", "A2", "a", "A3"),
+			},
+		}}
+		SetTrussBatchControl(store, TrussBatchControl{
+			MaxOps: 2,
+			OnBatch: func(call int, _ truss.Batch) error {
+				if call == 2 {
+					return errors.New("injected late refusal")
+				}
+				return nil
+			},
+		})
+		err = store.Replace(t.Context(), gen2, nil)
+		require.Error(t, err)
+
+		gotPos, gotItems := readAllChanges(t, store, "")
+		require.Equal(t, pos1, gotPos)
+		require.ElementsMatch(t, items1, gotItems)
+
+		unchangedPos, unchangedItems := readAllChanges(t, store, pos1)
+		require.Equal(t, pos1, unchangedPos)
+		require.Empty(t, unchangedItems)
+	})
+
+	t.Run("cold start", func(t *testing.T) {
+		root := t.TempDir()
+		storeDir := filepath.Join(root, "store")
+		cacheDir := filepath.Join(root, "cache")
+		store, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+
+		cold := []Project{{
+			Name: "b",
+			Nodes: []Node{
+				testDocNode("b", "B1", "B1"),
+				testDocNode("b", "B2", "B2"),
+				testDocNode("b", "B3", "B3"),
+				testDocNode("b", "B4", "B4"),
+			},
+		}}
+		SetTrussBatchControl(store, TrussBatchControl{
+			MaxOps: 2,
+			OnBatch: func(call int, _ truss.Batch) error {
+				if call == 2 {
+					return errors.New("injected cold late refusal")
+				}
+				return nil
+			},
+		})
+		require.Error(t, store.Replace(t.Context(), cold, nil))
+		_, err = store.CopyChanges(t.Context(), "", func(json.RawMessage) error { return nil })
+		require.ErrorIs(t, err, ErrNotReady)
+		require.NoError(t, store.Close())
+
+		// Reopening after a failed cold start must not surface uncommitted b records.
+		reopened, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+		_, err = reopened.CopyChanges(t.Context(), "", func(json.RawMessage) error { return nil })
+		require.ErrorIs(t, err, ErrNotReady)
+
+		require.NoError(t, reopened.Replace(t.Context(), []Project{{
+			Name:  "a",
+			Nodes: []Node{testDocNode("a", "X", "X")},
+		}}, []string{"b"}))
+		_, items := readAllChanges(t, reopened, "")
+		require.Len(t, items, 1)
+		require.Contains(t, items[0], `"text":"X"`)
+		require.NotContains(t, items[0], `"text":"b"`)
+	})
+}
+
+// TestTrussInterruptedRestartPreservesPriorView verifies that both a failed
+// multi-batch refresh and an abandoned inactive slot directory left on disk
+// leave the prior complete generation intact across restart and clean up the
+// abandoned slot.
+func TestTrussInterruptedRestartPreservesPriorView(t *testing.T) {
+	skipUnlessTrussHost(t)
+	root := t.TempDir()
+	storeDir := filepath.Join(root, "store")
+	cacheDir := filepath.Join(root, "cache")
+
+	store, err := OpenTruss(t.Context(), storeDir, cacheDir)
+	require.NoError(t, err)
+
+	gen1 := []Project{
+		{
+			Name: "a",
+			Nodes: []Node{
+				testDocNode("a", "A1", "A1 v1"),
+				testDocNode("a", "A2", "A2 v1"),
+				testDocNode("a", "A3", "A3 v1"),
+				testDocNode("a", "A4", "A4 v1"),
+			},
+		},
+		{
+			Name: "b",
+			Nodes: []Node{
+				testDocNode("b", "B1", "B1 v1"),
+				testDocNode("b", "B2", "B2 v1"),
+			},
+		},
+	}
+	require.NoError(t, store.Replace(t.Context(), gen1, nil))
+
+	// First interrupt a warm multi-batch refresh mid-flight.
+	gen2 := []Project{
+		{
+			Name: "a",
+			Nodes: []Node{
+				testDocNode("a", "A1", "A1 v2"),
+				testDocNode("a", "A2", "A2 v2"),
+				testDocNode("a", "A3", "A3 v2"),
+				testDocNode("a", "A5", "A5 v2"),
+				testDocNode("a", "A6", "A6 v2"),
+			},
+		},
+		{
+			Name: "b",
+			Nodes: []Node{
+				testDocNode("b", "B1", "B1 v2"),
+				testDocNode("b", "B3", "B3 v2"),
+			},
+		},
+	}
+	SetTrussBatchControl(store, TrussBatchControl{
+		MaxOps: 2,
+		OnBatch: func(call int, _ truss.Batch) error {
+			if call == 2 {
+				return errors.New("interrupted before commit")
+			}
+			return nil
+		},
+	})
+	require.Error(t, store.Replace(t.Context(), gen2, nil))
+	require.NoError(t, store.Close())
+
+	// Also plant an abandoned inactive slot-b directory directly on disk to
+	// simulate a hard crash before cleanup.
+	abandoned := filepath.Join(storeDir, "slot-b")
+	catalog, err := truss.OpenCatalog(trussCatalog, truss.CatalogOptions{})
+	require.NoError(t, err)
+	orphanDB, err := local.Open(t.Context(), local.Options{Dir: abandoned, Cache: cacheDir, Catalog: catalog})
+	require.NoError(t, err)
+	require.NoError(t, orphanDB.Close())
+	require.DirExists(t, abandoned)
+
+	reopened, err := OpenTruss(t.Context(), storeDir, cacheDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	require.NoDirExists(t, abandoned)
+
+	// New run stays unready until it publishes its own first generation.
+	_, err = reopened.CopyChanges(t.Context(), "", func(json.RawMessage) error { return nil })
+	require.ErrorIs(t, err, ErrNotReady)
+
+	// Retaining b must preserve exact gen 1 b records with zero partial gen 2 items.
+	require.NoError(t, reopened.Replace(t.Context(), gen1[:1], []string{"b"}))
+	_, items := readAllChanges(t, reopened, "")
+	joined := strings.Join(items, "\n")
+	require.Len(t, items, 6)
+	require.Contains(t, joined, "B1 v1")
+	require.Contains(t, joined, "B2 v1")
+	require.NotContains(t, joined, "B1 v2")
+	require.NotContains(t, joined, "B3 v2")
+	require.NotContains(t, joined, "A5 v2")
+}
+
+// TestTrussWorkLimitSplitAndSingletonRefusal verifies adaptive splitting on
+// work_limit (including falling back from the single-batch warm fast path)
+// and verifies that a singleton work_limit refusal preserves the prior view.
+func TestTrussWorkLimitSplitAndSingletonRefusal(t *testing.T) {
+	skipUnlessTrussHost(t)
+	root := t.TempDir()
+	store, err := OpenTruss(t.Context(), filepath.Join(root, "store"), filepath.Join(root, "cache"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	makeSet := func(prefix string, count int) []Project {
+		nodes := make([]Node, count)
+		links := make([]Link, count)
+		for i := range count {
+			id := fmt.Sprintf("%s%d", prefix, i+1)
+			nextID := fmt.Sprintf("%s%d", prefix, ((i+1)%count)+1)
+			nodes[i] = testDocNode("w", id, id+" title")
+			links[i] = testDocLink("w", fmt.Sprintf("L%s%d", prefix, i+1), "w", id, "w", nextID)
+		}
+		return []Project{{Name: "w", Nodes: nodes, Links: links}}
+	}
+
+	// Cold start: force work_limit whenever batch has >2 ops.
+	cold := makeSet("C", 6)
+	sawSplit := false
+	SetTrussBatchControl(store, TrussBatchControl{
+		MaxOps: 100,
+		OnBatch: func(_ int, b truss.Batch) error {
+			if batchOpCount(b) > 2 {
+				sawSplit = true
+				return &truss.BatchError{Reason: "work_limit"}
+			}
+			return nil
+		},
+	})
+	require.NoError(t, store.Replace(t.Context(), cold, nil))
+	require.True(t, sawSplit)
+	_, coldItems := readAllChanges(t, store, "")
+	require.Len(t, coldItems, 12)
+
+	// Warm update: single-batch fast path hits work_limit (>2 ops) and must
+	// fall back cleanly to the staging slot without altering active on failure.
+	warm := makeSet("W", 6)
+	sawWarmSplit := false
+	SetTrussBatchControl(store, TrussBatchControl{
+		MaxOps: 100,
+		OnBatch: func(_ int, b truss.Batch) error {
+			if batchOpCount(b) > 2 {
+				sawWarmSplit = true
+				return &truss.BatchError{Reason: "work_limit"}
+			}
+			return nil
+		},
+	})
+	require.NoError(t, store.Replace(t.Context(), warm, nil))
+	require.True(t, sawWarmSplit)
+	warmPos, warmItems := readAllChanges(t, store, "")
+	require.Len(t, warmItems, 12)
+	require.Contains(t, strings.Join(warmItems, "\n"), "W6 title")
+
+	// Singleton work_limit refusal (after an earlier batch in the staging slot
+	// already succeeded) must surface work_limit and preserve warmItems intact.
+	withPoison := append([]Node{}, warm[0].Nodes...)
+	withPoison[0] = testDocNode("w", "W1", "W1 mutated")
+	withPoison = append(withPoison, testDocNode("w", "EXTRA", "extra title"), testDocNode("w", "POISON", "poison title"))
+	SetTrussBatchControl(store, TrussBatchControl{
+		MaxOps: 2,
+		OnBatch: func(_ int, b truss.Batch) error {
+			for _, n := range b.PutNodes {
+				if len(n.Key) == 2 && n.Key[1].Text() == "POISON" {
+					return &truss.BatchError{Reason: "work_limit"}
+				}
+			}
+			return nil
+		},
+	})
+	err = store.Replace(t.Context(), []Project{{Name: "w", Nodes: withPoison, Links: warm[0].Links}}, nil)
+	require.Error(t, err)
+	var batchErr *truss.BatchError
+	require.ErrorAs(t, err, &batchErr)
+	require.Equal(t, "work_limit", batchErr.Reason)
+
+	afterPos, afterItems := readAllChanges(t, store, "")
+	require.Equal(t, warmPos, afterPos)
+	require.ElementsMatch(t, warmItems, afterItems)
+	require.NotContains(t, strings.Join(afterItems, "\n"), "W1 mutated")
+}
+
+// TestTrussSlotSemantics verifies the Option 1 dual-slot layout: cold start
+// activates slot-a with no slot-b, single-batch warm updates stay in place on
+// slot-a, multi-batch warm refreshes swap to slot-b and delete slot-a, and a
+// failed multi-batch refresh leaves slot-b active and cleans up failed slot-a.
+func TestTrussSlotSemantics(t *testing.T) {
+	skipUnlessTrussHost(t)
+	root := t.TempDir()
+	storeDir := filepath.Join(root, "store")
+	cacheDir := filepath.Join(root, "cache")
+	store, err := OpenTruss(t.Context(), storeDir, cacheDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	readSlot := func() string {
+		data, err := os.ReadFile(filepath.Join(storeDir, "active"))
+		require.NoError(t, err)
+		return strings.TrimSpace(string(data))
+	}
+
+	gen1 := []Project{{
+		Name: "s",
+		Nodes: []Node{
+			testDocNode("s", "S1", "S1 v1"),
+			testDocNode("s", "S2", "S2 v1"),
+			testDocNode("s", "S3", "S3 v1"),
+			testDocNode("s", "S4", "S4 v1"),
+			testDocNode("s", "S5", "S5 v1"),
+			testDocNode("s", "S6", "S6 v1"),
+		},
+	}}
+	positionEpoch := func(pos Position) string {
+		// Position is <run>.<gen>.truss-graph-copy/0.1:<install>:<epoch>:<xid>.
+		parts := strings.Split(string(pos), ":")
+		require.Len(t, parts, 4, "unexpected Truss position %q", pos)
+		return parts[2]
+	}
+
+	require.NoError(t, store.Replace(t.Context(), gen1, nil))
+	require.Equal(t, "slot-a", readSlot())
+	require.NoDirExists(t, filepath.Join(storeDir, "slot-b"))
+	ts := store.(*trussStore)
+	ptrBefore := ts.active
+	pos1, _ := readAllChanges(t, store, "")
+	epochBefore := positionEpoch(pos1)
+	require.NotEmpty(t, epochBefore)
+
+	// Single-batch warm edit stays in place on slot-a with no slot-b or epoch swap.
+	singleEdit := []Project{{Name: "s", Nodes: append([]Node{}, gen1[0].Nodes...)}}
+	singleEdit[0].Nodes[0] = testDocNode("s", "S1", "S1 v2")
+	require.NoError(t, store.Replace(t.Context(), singleEdit, nil))
+	require.Equal(t, "slot-a", readSlot())
+	require.NoDirExists(t, filepath.Join(storeDir, "slot-b"))
+	require.Same(t, ptrBefore, ts.active)
+	posSingle, _ := readAllChanges(t, store, "")
+	require.Equal(t, epochBefore, positionEpoch(posSingle))
+
+	// Multi-batch warm refresh swaps atomically to slot-b and deletes slot-a.
+	multiEdit := []Project{{Name: "s", Nodes: append([]Node{}, singleEdit[0].Nodes...)}}
+	multiEdit[0].Nodes[1] = testDocNode("s", "S2", "S2 v3")
+	multiEdit[0].Nodes[2] = testDocNode("s", "S3", "S3 v3")
+	multiEdit[0].Nodes[3] = testDocNode("s", "S4", "S4 v3")
+	SetTrussBatchControl(store, TrussBatchControl{MaxOps: 2})
+	require.NoError(t, store.Replace(t.Context(), multiEdit, nil))
+	require.Equal(t, "slot-b", readSlot())
+	require.NoDirExists(t, filepath.Join(storeDir, "slot-a"))
+	require.NotSame(t, ptrBefore, ts.active)
+	posB, itemsB := readAllChanges(t, store, "")
+	require.NotEqual(t, epochBefore, positionEpoch(posB))
+	require.Contains(t, strings.Join(itemsB, "\n"), "S4 v3")
+
+	// Failed multi-batch warm refresh leaves slot-b active and cleans up slot-a.
+	failedEdit := []Project{{Name: "s", Nodes: append([]Node{}, multiEdit[0].Nodes...)}}
+	failedEdit[0].Nodes[1] = testDocNode("s", "S2", "S2 v4")
+	failedEdit[0].Nodes[2] = testDocNode("s", "S3", "S3 v4")
+	failedEdit[0].Nodes[3] = testDocNode("s", "S4", "S4 v4")
+	SetTrussBatchControl(store, TrussBatchControl{
+		MaxOps: 2,
+		OnBatch: func(call int, _ truss.Batch) error {
+			if call == 2 {
+				return errors.New("late failure")
+			}
+			return nil
+		},
+	})
+	require.Error(t, store.Replace(t.Context(), failedEdit, nil))
+	require.Equal(t, "slot-b", readSlot())
+	require.NoDirExists(t, filepath.Join(storeDir, "slot-a"))
+	afterPos, afterItems := readAllChanges(t, store, "")
+	require.Equal(t, posB, afterPos)
+	require.ElementsMatch(t, itemsB, afterItems)
 }
