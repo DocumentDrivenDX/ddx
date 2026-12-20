@@ -364,7 +364,10 @@ func openLocalSlot(ctx context.Context, slotPath, cache string, catalog *truss.C
 	return db, nil
 }
 
-var testOpenLocalSlot func(ctx context.Context, slotPath, cache string, catalog *truss.Catalog) (*local.Store, error)
+var (
+	testOpenLocalSlot func(ctx context.Context, slotPath, cache string, catalog *truss.Catalog) (*local.Store, error)
+	testOpenSyncDir   func(dir string) error
+)
 
 func cleanupAbandonedSlot(ctx context.Context, dir, slotName, cache string, catalog *truss.Catalog) {
 	slotPath := filepath.Join(dir, slotName)
@@ -417,40 +420,44 @@ func OpenTruss(ctx context.Context, dir, cache string) (ManagedStore, error) {
 	if err != nil {
 		return nil, err
 	}
+	syncOpenFn := syncDir
+	if testOpenSyncDir != nil {
+		syncOpenFn = testOpenSyncDir
+	}
+	if err := syncOpenFn(dir); err != nil {
+		return nil, fmt.Errorf("confirm Truss store directory: %w", err)
+	}
 	activeSlot, err := readActiveSlot(dir)
 	if err != nil {
 		return nil, err
 	}
 	cleanupTempActiveFiles(dir)
-	syncErr := syncDir(dir)
+	openFn := openLocalSlot
+	if testOpenLocalSlot != nil {
+		openFn = testOpenLocalSlot
+	}
 	if activeSlot != "" {
-		activeDB, err := openLocalSlot(ctx, filepath.Join(dir, activeSlot), cache, catalog)
+		activeDB, err := openFn(ctx, filepath.Join(dir, activeSlot), cache, catalog)
 		if err != nil {
 			return nil, err
 		}
-		if syncErr == nil {
-			cleanupAbandonedSlot(ctx, dir, otherSlot(activeSlot), cache, catalog)
-		}
+		cleanupAbandonedSlot(ctx, dir, otherSlot(activeSlot), cache, catalog)
 		releaseLock = false
 		return &trussStore{
-			dir:              dir,
-			cache:            cache,
-			catalog:          catalog,
-			run:              rand.Text(),
-			lock:             lock,
-			active:           activeDB,
-			activeSlot:       activeSlot,
-			pointerUncertain: syncErr != nil,
-			batchMaxBytes:    truss.BatchDefaultBytes,
-			batchMaxOps:      defaultBatchOps,
+			dir:           dir,
+			cache:         cache,
+			catalog:       catalog,
+			run:           rand.Text(),
+			lock:          lock,
+			active:        activeDB,
+			activeSlot:    activeSlot,
+			batchMaxBytes: truss.BatchDefaultBytes,
+			batchMaxOps:   defaultBatchOps,
 		}, nil
-	}
-	if syncErr != nil {
-		return nil, fmt.Errorf("confirm Truss store directory: %w", syncErr)
 	}
 	cleanupAbandonedSlot(ctx, dir, slotA, cache, catalog)
 	cleanupAbandonedSlot(ctx, dir, slotB, cache, catalog)
-	stagingDB, err := openLocalSlot(ctx, filepath.Join(dir, slotA), cache, catalog)
+	stagingDB, err := openFn(ctx, filepath.Join(dir, slotA), cache, catalog)
 	if err != nil {
 		return nil, err
 	}

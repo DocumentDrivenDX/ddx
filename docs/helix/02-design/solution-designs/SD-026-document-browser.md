@@ -373,10 +373,10 @@ the feed boundary to ready).
     the staging slot untouched, and later refreshes fail closed in
     `reconcileUncertainPointer` (without deleting or mutating either slot)
     until the on-disk pointer is durably synced, restored if needed, and
-    re-read to match `activeSlot`. On `OpenTruss`, a directory sync failure
-    when `active` is set skips abandoned-slot cleanup and marks
-    `pointerUncertain`; when `active` is absent, it returns an error without
-    touching either slot. Superseded slots are deleted only via
+    re-read to match `activeSlot`. On `OpenTruss`, the store directory is synced
+    before reading `active` or opening/cleaning either slot; if directory sync
+    fails, `OpenTruss` fails closed without touching either slot. Superseded
+    slots are deleted only via
     `removeSlotIfInactive` after `Close` succeeds, outside `Sync.mu`.
   - **Cross-process ownership & abandoned-slot cleanup:** `OpenTruss` holds an
     advisory flock (`slots.lock`, opened with `O_NOFOLLOW`, verified regular

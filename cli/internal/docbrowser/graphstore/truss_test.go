@@ -1411,3 +1411,95 @@ func TestTrussOverlappingOpenDoesNotDeleteLiveSlot(t *testing.T) {
 	require.Contains(t, joined, "B1 v2")
 	require.NotContains(t, joined, "B1 v1")
 }
+
+func TestTrussOpenFailsClosedOnDirSyncError(t *testing.T) {
+	skipUnlessTrussHost(t)
+
+	t.Run("active pointer present", func(t *testing.T) {
+		root := t.TempDir()
+		storeDir := filepath.Join(root, "store")
+		cacheDir := filepath.Join(root, "cache")
+
+		store, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+		require.NoError(t, store.Replace(t.Context(), []Project{{
+			Name:  "a",
+			Nodes: []Node{testDocNode("a", "A1", "A1 v1")},
+		}}, nil))
+		require.NoError(t, store.Close())
+
+		// Plant an inactive slot-b sentinel to confirm OpenTruss touches neither slot.
+		sentinelPath := filepath.Join(storeDir, "slot-b", "sentinel")
+		require.NoError(t, os.MkdirAll(filepath.Dir(sentinelPath), 0o700))
+		require.NoError(t, os.WriteFile(sentinelPath, []byte("keep"), 0o600))
+
+		prevSync := testOpenSyncDir
+		prevOpen := testOpenLocalSlot
+		openCalled := false
+		testOpenSyncDir = func(string) error { return errors.New("injected open syncDir error") }
+		testOpenLocalSlot = func(context.Context, string, string, *truss.Catalog) (*local.Store, error) {
+			openCalled = true
+			return nil, errors.New("must not open slot before dir sync confirms active")
+		}
+		t.Cleanup(func() {
+			testOpenSyncDir = prevSync
+			testOpenLocalSlot = prevOpen
+		})
+
+		reopened, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		if reopened != nil {
+			_ = reopened.Close()
+		}
+		require.Nil(t, reopened)
+		require.ErrorContains(t, err, "injected open syncDir error")
+		require.False(t, openCalled, "OpenTruss opened a slot before confirming directory sync")
+
+		data, readErr := os.ReadFile(filepath.Join(storeDir, "active"))
+		require.NoError(t, readErr)
+		require.Equal(t, "slot-a", strings.TrimSpace(string(data)))
+		require.DirExists(t, filepath.Join(storeDir, "slot-a"))
+		require.FileExists(t, sentinelPath)
+
+		// Once dir sync recovers, reopening succeeds and serves intact gen 1.
+		testOpenSyncDir = nil
+		testOpenLocalSlot = nil
+		recovered, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, recovered.Close()) })
+		require.NoDirExists(t, filepath.Join(storeDir, "slot-b"))
+		require.NoError(t, recovered.Replace(t.Context(), nil, []string{"a"}))
+		_, items := readAllChanges(t, recovered, "")
+		require.Contains(t, strings.Join(items, "\n"), "A1 v1")
+	})
+
+	t.Run("active pointer absent", func(t *testing.T) {
+		root := t.TempDir()
+		storeDir := filepath.Join(root, "store")
+		cacheDir := filepath.Join(root, "cache")
+		sentinelPath := filepath.Join(storeDir, "slot-a", "sentinel")
+		require.NoError(t, os.MkdirAll(filepath.Dir(sentinelPath), 0o700))
+		require.NoError(t, os.WriteFile(sentinelPath, []byte("keep"), 0o600))
+
+		prevSync := testOpenSyncDir
+		prevOpen := testOpenLocalSlot
+		openCalled := false
+		testOpenSyncDir = func(string) error { return errors.New("injected open syncDir error") }
+		testOpenLocalSlot = func(context.Context, string, string, *truss.Catalog) (*local.Store, error) {
+			openCalled = true
+			return nil, errors.New("must not open slot before dir sync confirms absent pointer")
+		}
+		t.Cleanup(func() {
+			testOpenSyncDir = prevSync
+			testOpenLocalSlot = prevOpen
+		})
+
+		reopened, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		if reopened != nil {
+			_ = reopened.Close()
+		}
+		require.Nil(t, reopened)
+		require.ErrorContains(t, err, "injected open syncDir error")
+		require.False(t, openCalled, "OpenTruss opened a slot before confirming directory sync")
+		require.FileExists(t, sentinelPath)
+	})
+}
