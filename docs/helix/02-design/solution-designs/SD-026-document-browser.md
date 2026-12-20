@@ -355,28 +355,47 @@ the feed boundary to ready).
     batch commits closes and removes the partial slot so reopening stays
     unready.
   - **Single-batch warm fast path** tries one atomic `Graph.ApplyBatch` on the
-    active slot (with no-op zero-diff refreshes advancing only the generation),
-    keeping the same slot and Truss epoch without starting a second PostgreSQL
-    process.
+    active slot (up to `singleBatchMaxOps = 256` / 2 MiB when using default
+    batch settings, with no-op zero-diff refreshes advancing only the
+    generation), keeping the same slot and Truss epoch without starting a second
+    PostgreSQL process.
   - **Multi-batch warm refresh** (or fallback after a multi-op `too_large` or
-    `work_limit` refusal) stages the complete desired set (including retained
-    failed scopes minus dangling links whose endpoints left the combined set)
-    in the inactive slot using four sequential `Graph.ApplyBatch` phases (put
+    `work_limit` refusal) releases diff/batch buffers and stages the complete
+    desired set (including retained failed scopes minus dangling links whose
+    endpoints left the combined set) in the inactive slot via `PrepareReplace`
+    outside reader locks, using four sequential `Graph.ApplyBatch` phases (put
     nodes, put links, delete links, delete nodes) in short `local.Store.Write`
-    transactions, flips `active` atomically, and closes and deletes the
-    superseded or failed slot. On reopen, any abandoned inactive slot directory
-    is stopped and removed before serving.
+    transactions. On `Commit`, it updates `active` atomically and fsyncs the
+    store directory: if directory sync fails, `writeActiveSlot` attempts to
+    revert `active` to the previous slot (or removes it on cold start) and
+    returns `published=true` if revert fails; callers never delete a slot when
+    `published` is true and always remove superseded/failed slots through
+    `removeSlotIfInactive` after `Close` succeeds. Superseded slots are closed
+    and removed outside `Sync.mu`.
+  - **Cross-process ownership & abandoned-slot cleanup:** `OpenTruss` holds an
+    advisory flock (`slots.lock`, opened with `O_NOFOLLOW`, verified regular
+    file and `os.SameFile`) from before reading `active` and cleaning up
+    abandoned slots until `Close` finishes closing PostgreSQL, so overlapping
+    restarts (including after `Server.Serve`'s 5-second HTTP shutdown grace
+    window) wait or time out without deleting live slots. `cleanupAbandonedSlot`
+    preserves a slot whenever `local.Open` returns an error (including open or
+    lifecycle timeouts) or `Close` fails.
   `Graph.ApplyBatch` enforces 2 MiB / 2,048 operations per batch; `ddx` starts
-  at 512 KiB / 128 operations per batch (tuned for Truss 0.2.0's PL/pgSQL
-  `jsonb[]` batch loop) and adaptively halves batches on `too_large` or
-  `work_limit` refusals. Libraries over 16 MiB open without a whole-library
-  Replace ceiling.
+  multi-batch streaming at 512 KiB / 128 operations per batch (tuned for Truss
+  0.2.0's PL/pgSQL `jsonb[]` batch loop) and adaptively halves batches on
+  `too_large` or `work_limit` refusals. Libraries over 16 MiB open without a
+  whole-library Replace ceiling.
 - `cmd/doc_browse.go` sets `debug.SetMemoryLimit(768 << 20)` when `GOMEMLIMIT`
   is unset so Go heap growth stays bounded alongside the private PostgreSQL
-  subprocess during large cold starts. `Sync.Refresh` has no hard 45-second
-  timeout for CLI startup; HTTP `POST /api/refresh` keeps the 45-second limit,
-  and HTTP read/write lock waits honor request context cancellation and
-  deadlines via a writer-preferring `rwLock`.
+  subprocess during large cold starts. `Sync.Refresh` has no timeout for CLI
+  startup; HTTP `POST /api/refresh` scales its scan and write budget with
+  corpus size (`max(45s, items * 25ms)`) so multi-batch full-corpus slot
+  rebuilds finish while honoring shorter request deadlines, keeps lock waits and
+  commit bounded to 45 seconds, and serves `POST /api/sync` readers from the
+  active slot throughout multi-batch staging via a writer-preferring `rwLock`.
+  `Server.Serve` cancels request base contexts before calling `http.Server.Close`
+  if the 5-second shutdown grace period expires so `Sync.Close` does not hang
+  behind an in-flight refresh.
 - **Keys.** A node's `["project","id"]` is two `String` values. A link's single
   key value is the `String` `project/hash` for changed and deleted links alike.
   The catalog carries the graph record fields as a JSON string on each node or
@@ -425,8 +444,11 @@ The worker receives the whole answer before opening a write transaction, so
 local reads continue while waiting for ddx. It verifies that the copy position
 is unchanged and checks the final position, item count, and response end
 before committing the graph and local records in the same transaction.
-Server sync and refresh work is bounded to 45 seconds. The page allows 60
-seconds for each request and displays a timeout with a retry message. A cut-off
+Server sync work and HTTP refresh lock/commit waits are bounded to 45 seconds;
+HTTP `POST /api/refresh` scales its scan and staging write budget to
+`max(45s, items * 25ms)` and the page does not apply the 60-second request
+timeout to `/api/refresh` (while keeping 60 seconds for `/api/sync`) and
+displays timeouts with a retry message. A cut-off
 response rolls back the transaction. On a full copy the worker carries forward
 nodes and links belonging to failed projects whose snapshots were omitted,
 keeping links only if both endpoints still exist.
@@ -533,18 +555,28 @@ with `DDX_TRUSS_SCALE=1 go test ./internal/docbrowser -run TestTrussScaleFirstSt
 on Linux amd64 (12 cores, shared host with unrelated builds; load average noted
 per run) using the built `ddx doc browse` binary on four invented projects
 (~1,850 bytes per markdown file, 10% outgoing links alternating intra-/cross-scope,
-768 MiB default `GOMEMLIMIT`, `defaultBatchOps=128`, 100 ms `smaps_rollup`
-simultaneous process-tree PSS sampling over Go + private PostgreSQL):
+768 MiB default `GOMEMLIMIT`, `defaultBatchOps=128`, `singleBatchMaxOps=256`,
+100 ms `smaps_rollup` simultaneous process-tree PSS sampling over Go + all
+private PostgreSQL subprocesses matching the workspace state dir, rescanning
+`/proc` every 1 s). After cold start (`slot-a` active), the test edits 300
+documents (`> singleBatchMaxOps`) and runs a real HTTP `POST /api/refresh` to
+measure the multi-batch warm swap to `slot-b` while probing `POST /api/refresh`
+concurrently (`409 busy` in 1 ms):
 
-| Corpus | Markdown | Payload / Wire | Store Disk | First Start | Reopen | Full `Changes` | Peak Simultaneous PSS (Go + PG) | Peak RSS | Load Avg (end) |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 25,000 docs, 2,500 links (~90 B titles, dual-slot `slot-a`) | 46.4 MB | 2.8 MB / 9.3 MB | 252.1 MB | 3m14s | 0.24 s | 3.6 s | 414.5 MB (342.2 + 72.3) | 474.9 MB | 5.38 |
-| 25,000 docs, 2,500 links (~700 B titles, pre-dual-slot) | 46.4 MB | 19.8 MB / n/a | 355.4 MB | 6m17s | 0.83 s | 19.2 s | 464.3 MB (363.5 + 100.8) | 538.0 MB | 12.95 |
-| 100,000 docs, 10,000 links (~90 B titles, dual-slot `slot-a`) | 185.4 MB | 11.3 MB / 37.1 MB | 518.9 MB | 19m38s | 0.86 s | 52.8 s | 874.2 MB (797.6 + 76.6) | 944.0 MB | 16.92 |
+| Corpus | Markdown | Payload / Wire | Store Disk | First Start | Warm Multi-Batch Refresh | Reopen | Full `Changes` | Cold Peak PSS (Go + PG) | Warm Peak PSS (Go + PG) | Warm Peak RSS | Load Avg (end) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 25,000 docs, 2,500 links (~90 B titles, dual-slot) | 46.4 MB | 2.8 MB / 9.3 MB | 251.9 MB | 1m46s | 2m10s | 0.21 s | 3.6 s | 397.5 MB (343.0 + 54.5, 9 procs) | 822.6 MB (710.2 + 112.4, 15 procs) | 920.8 MB | 4.69 |
+| 100,000 docs, 10,000 links (~90 B titles, dual-slot) | 185.4 MB | 11.3 MB / 37.1 MB | 669.9 MB | 8m23s | 9m23s | 0.20 s | 12.3 s | 875.5 MB (796.2 + 79.3, 9 procs) | 1,178.8 MB (1,066.0 + 112.8, 15 procs) | 1,281.2 MB | 3.24 |
 
-Both sizes stay well under the 1,200 MB first-start peak memory cap, and the
-100,000-document library publishes 37.1 MB of serialized Truss wire JSON (over
-2× the former 16 MiB `Replace` ceiling). Throughput on Truss 0.2.0's current
+Prior cold-only baselines on the same invented corpus shapes measured 414.5 MB
+(25k dual-slot, 3m14s), 464.3 MB (25k pre-dual-slot with 19.8 MB payloads,
+6m17s), and 874.2 MB (100k dual-slot, 19m38s, load 16.92). Both cold starts and
+both warm multi-batch HTTP refreshes stay under the 1,200 MB simultaneous peak
+PSS cap (100k warm sits 21.2 MB below the cap because the prior `lastScan`/local
+records, incoming scan/local records, and both PostgreSQL slot processes coexist
+during staging), and the 100,000-document library publishes 37.1 MB of
+serialized Truss wire JSON (over 2× the former 16 MiB `Replace` ceiling) well
+inside the 45m50s scaled HTTP write budget. Throughput on Truss 0.2.0's current
 `graph_apply_batch` SQL is bounded by per-batch PL/pgSQL `jsonb[]` loop costs
 (micro-benchmark on 1,000 nodes + 2,000 links at host load 23–35: 64 ops/batch
 took 210.6 s, 128 took 101.3 s, 200 took 117.1 s, 350 took 215.5 s, and 500

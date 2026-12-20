@@ -39,6 +39,11 @@ const (
 	// jsonb[] array in 1..n loops; measured throughput peaks near 128 ops/batch.
 	defaultBatchOps = 128
 
+	// singleBatchMaxOps allows modest warm edits (129..256 ops, up to the full
+	// 2 MiB Truss ApplyBatch envelope) to commit atomically in place on the
+	// active slot without triggering a full-corpus slot rebuild.
+	singleBatchMaxOps = 256
+
 	// maxTrussLinkKeyBytes mirrors the UTF-8 byte cap enforced in
 	// release/_catalog_runtime/graph-apply-batch.sql.
 	maxTrussLinkKeyBytes = 2688
@@ -50,6 +55,7 @@ const (
 	slotA          = "slot-a"
 	slotB          = "slot-b"
 	activeSlotFile = "active"
+	slotsLockFile  = "slots.lock"
 )
 
 var (
@@ -61,11 +67,12 @@ var (
 	payloadKeyCost    = quotedWireLen("payload") + 1
 )
 
-// TrussBatchControl configures per-batch limits and a fault-injection hook
+// TrussBatchControl configures per-batch limits and fault-injection hooks
 // on a real Truss store for deterministic tests.
 type TrussBatchControl struct {
 	MaxOps  int
 	OnBatch func(call int, batch truss.Batch) error
+	SyncDir func(dir string) error
 }
 
 // SetTrussBatchControl attaches test batch controls to a Truss ManagedStore.
@@ -77,25 +84,30 @@ func SetTrussBatchControl(store ManagedStore, ctrl TrussBatchControl) {
 	_ = ts.writeMu.Lock(context.Background())
 	defer ts.writeMu.Unlock()
 	ts.batchMaxOps = ctrl.MaxOps
+	ts.customBatchOps = ctrl.MaxOps > 0
 	ts.onBatch = ctrl.OnBatch
+	ts.syncDirFn = ctrl.SyncDir
 }
 
 type trussStore struct {
-	dir           string
-	cache         string
-	catalog       *truss.Catalog
-	run           string
-	writeMu       rwLock
-	mu            rwLock
-	active        *local.Store
-	activeSlot    string
-	staging       *local.Store
-	stagingSlot   string
-	closed        bool
-	generation    uint64
-	batchMaxBytes int
-	batchMaxOps   int
-	onBatch       func(call int, batch truss.Batch) error
+	dir            string
+	cache          string
+	catalog        *truss.Catalog
+	run            string
+	lock           *slotLock
+	writeMu        rwLock
+	mu             rwLock
+	active         *local.Store
+	activeSlot     string
+	staging        *local.Store
+	stagingSlot    string
+	closed         bool
+	generation     uint64
+	batchMaxBytes  int
+	batchMaxOps    int
+	customBatchOps bool
+	onBatch        func(call int, batch truss.Batch) error
+	syncDirFn      func(string) error
 }
 
 func otherSlot(slot string) string {
@@ -138,10 +150,18 @@ func syncDir(dir string) error {
 	return errors.Join(syncErr, closeErr)
 }
 
-func writeActiveSlot(dir, slot string) error {
+func removeSlotIfInactive(dir, slot string) {
 	if slot != slotA && slot != slotB {
-		return fmt.Errorf("invalid Truss slot %q", slot)
+		return
 	}
+	cur, err := readActiveSlot(dir)
+	if err != nil || cur == slot {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(dir, slot))
+}
+
+func renameActivePointer(dir, slot string) error {
 	tmp, err := os.CreateTemp(dir, ".active-*.tmp")
 	if err != nil {
 		return err
@@ -172,7 +192,40 @@ func writeActiveSlot(dir, slot string) error {
 		return err
 	}
 	cleanup = false
-	return syncDir(dir)
+	return nil
+}
+
+// writeActiveSlot atomically updates the active slot pointer and fsyncs dir.
+// It returns published=true whenever active on disk points (or may still point)
+// to slot; callers must never remove slot when published is true.
+func writeActiveSlot(dir, slot, prevSlot string, syncFn func(string) error) (bool, error) {
+	if slot != slotA && slot != slotB {
+		return false, fmt.Errorf("invalid Truss slot %q", slot)
+	}
+	if err := renameActivePointer(dir, slot); err != nil {
+		return false, err
+	}
+	if syncFn == nil {
+		syncFn = syncDir
+	}
+	syncErr := syncFn(dir)
+	if syncErr == nil {
+		return true, nil
+	}
+	var revertErr error
+	if prevSlot == "" {
+		err := os.Remove(filepath.Join(dir, activeSlotFile))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			revertErr = err
+		}
+	} else {
+		revertErr = renameActivePointer(dir, prevSlot)
+	}
+	if revertErr != nil {
+		return true, errors.Join(syncErr, revertErr)
+	}
+	_ = syncFn(dir)
+	return false, syncErr
 }
 
 func cleanupTempActiveFiles(dir string) {
@@ -200,20 +253,28 @@ func openLocalSlot(ctx context.Context, slotPath, cache string, catalog *truss.C
 	return db, nil
 }
 
-func cleanupAbandonedSlot(ctx context.Context, slotPath, cache string, catalog *truss.Catalog) {
+var testOpenLocalSlot func(ctx context.Context, slotPath, cache string, catalog *truss.Catalog) (*local.Store, error)
+
+func cleanupAbandonedSlot(ctx context.Context, dir, slotName, cache string, catalog *truss.Catalog) {
+	slotPath := filepath.Join(dir, slotName)
 	st, err := os.Lstat(slotPath)
 	if err != nil || !st.IsDir() || ctx.Err() != nil {
 		return
 	}
-	stopCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	db, openErr := openLocalSlot(stopCtx, slotPath, cache, catalog)
-	cancel()
-	if openErr == nil {
-		if err := db.Close(); err != nil {
-			return
-		}
+	openFn := openLocalSlot
+	if testOpenLocalSlot != nil {
+		openFn = testOpenLocalSlot
 	}
-	_ = os.RemoveAll(slotPath)
+	stopCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	db, openErr := openFn(stopCtx, slotPath, cache, catalog)
+	cancel()
+	if openErr != nil {
+		return
+	}
+	if err := db.Close(); err != nil {
+		return
+	}
+	removeSlotIfInactive(dir, slotName)
 }
 
 func OpenTruss(ctx context.Context, dir, cache string) (ManagedStore, error) {
@@ -231,6 +292,16 @@ func OpenTruss(ctx context.Context, dir, cache string) (ManagedStore, error) {
 	} else {
 		return nil, err
 	}
+	lock, err := acquireSlotLock(ctx, filepath.Join(dir, slotsLockFile))
+	if err != nil {
+		return nil, err
+	}
+	releaseLock := true
+	defer func() {
+		if releaseLock {
+			_ = lock.Close()
+		}
+	}()
 	catalog, err := truss.OpenCatalog(trussCatalog, truss.CatalogOptions{})
 	if err != nil {
 		return nil, err
@@ -245,29 +316,33 @@ func OpenTruss(ctx context.Context, dir, cache string) (ManagedStore, error) {
 		if err != nil {
 			return nil, err
 		}
-		cleanupAbandonedSlot(ctx, filepath.Join(dir, otherSlot(activeSlot)), cache, catalog)
+		cleanupAbandonedSlot(ctx, dir, otherSlot(activeSlot), cache, catalog)
+		releaseLock = false
 		return &trussStore{
 			dir:           dir,
 			cache:         cache,
 			catalog:       catalog,
 			run:           rand.Text(),
+			lock:          lock,
 			active:        activeDB,
 			activeSlot:    activeSlot,
 			batchMaxBytes: truss.BatchDefaultBytes,
 			batchMaxOps:   defaultBatchOps,
 		}, nil
 	}
-	cleanupAbandonedSlot(ctx, filepath.Join(dir, slotA), cache, catalog)
-	cleanupAbandonedSlot(ctx, filepath.Join(dir, slotB), cache, catalog)
+	cleanupAbandonedSlot(ctx, dir, slotA, cache, catalog)
+	cleanupAbandonedSlot(ctx, dir, slotB, cache, catalog)
 	stagingDB, err := openLocalSlot(ctx, filepath.Join(dir, slotA), cache, catalog)
 	if err != nil {
 		return nil, err
 	}
+	releaseLock = false
 	return &trussStore{
 		dir:           dir,
 		cache:         cache,
 		catalog:       catalog,
 		run:           rand.Text(),
+		lock:          lock,
 		staging:       stagingDB,
 		stagingSlot:   slotA,
 		batchMaxBytes: truss.BatchDefaultBytes,
@@ -289,6 +364,10 @@ func (s *trussStore) Close() error {
 	if s.staging != nil {
 		errs = append(errs, s.staging.Close())
 		s.staging = nil
+	}
+	if s.lock != nil {
+		errs = append(errs, s.lock.Close())
+		s.lock = nil
 	}
 	return errors.Join(errs...)
 }
@@ -337,27 +416,183 @@ func digestTrussPayload(fields []truss.Field) payloadDigest {
 	return payloadDigest{}
 }
 
-func (s *trussStore) Replace(ctx context.Context, projects []Project, retain []string) error {
-	if err := validateProjects(ctx, projects); err != nil {
+type trussPreparedReplace struct {
+	store     *trussStore
+	done      bool
+	kind      string // "noop", "single", "cold", "warm"
+	single    truss.Batch
+	singleOps int
+	stageDB   *local.Store
+	stageSlot string
+	execBatch func(context.Context, *local.Store, truss.Batch) error
+	syncDirFn func(string) error
+	oldActive *local.Store
+	oldSlot   string
+	keepStage bool
+}
+
+func (p *trussPreparedReplace) Commit(ctx context.Context) error {
+	s := p.store
+	switch p.kind {
+	case "noop":
+		if err := s.mu.Lock(ctx); err != nil {
+			return err
+		}
+		if s.closed {
+			s.mu.Unlock()
+			return errors.New("truss store closed")
+		}
+		s.generation++
+		s.mu.Unlock()
+		return nil
+
+	case "single":
+		if err := s.mu.Lock(ctx); err != nil {
+			return err
+		}
+		if s.closed {
+			s.mu.Unlock()
+			return errors.New("truss store closed")
+		}
+		err := p.execBatch(ctx, s.active, p.single)
+		if err == nil {
+			s.generation++
+			s.mu.Unlock()
+			return nil
+		}
+		s.mu.Unlock()
+		var batchErr *truss.BatchError
+		if errors.As(err, &batchErr) && (batchErr.Reason == "too_large" || batchErr.Reason == "work_limit") {
+			if p.singleOps == 1 {
+				return wrapSingletonBatchError(batchErr, err)
+			}
+			return ErrRetryStaged
+		}
 		return err
+
+	case "cold":
+		if err := s.mu.Lock(ctx); err != nil {
+			return err
+		}
+		if s.closed {
+			s.mu.Unlock()
+			return errors.New("truss store closed")
+		}
+		published, err := writeActiveSlot(s.dir, p.stageSlot, "", p.syncDirFn)
+		if published {
+			p.keepStage = true
+		}
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		s.active = s.staging
+		s.activeSlot = s.stagingSlot
+		s.staging = nil
+		s.stagingSlot = ""
+		s.generation++
+		p.stageDB = nil
+		s.mu.Unlock()
+		return nil
+
+	case "warm":
+		if err := s.mu.Lock(ctx); err != nil {
+			return err
+		}
+		if s.closed {
+			s.mu.Unlock()
+			return errors.New("truss store closed")
+		}
+		published, err := writeActiveSlot(s.dir, p.stageSlot, s.activeSlot, p.syncDirFn)
+		if published {
+			p.keepStage = true
+		}
+		if err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		p.oldActive, p.oldSlot = s.active, s.activeSlot
+		s.active = p.stageDB
+		s.activeSlot = p.stageSlot
+		s.generation++
+		p.stageDB = nil
+		s.mu.Unlock()
+		return nil
+
+	default:
+		return fmt.Errorf("unknown prepared replace kind %q", p.kind)
+	}
+}
+
+func (p *trussPreparedReplace) Discard() {
+	if p.done {
+		return
+	}
+	p.done = true
+	s := p.store
+	if p.stageDB != nil {
+		closeErr := p.stageDB.Close()
+		if p.kind == "cold" {
+			s.staging = nil
+			s.stagingSlot = ""
+		}
+		if !p.keepStage && closeErr == nil {
+			removeSlotIfInactive(s.dir, p.stageSlot)
+		}
+		p.stageDB = nil
+	}
+	if p.oldActive != nil {
+		closeErr := p.oldActive.Close()
+		if closeErr == nil {
+			removeSlotIfInactive(s.dir, p.oldSlot)
+		}
+		p.oldActive = nil
+	}
+	s.writeMu.Unlock()
+}
+
+func (s *trussStore) Replace(ctx context.Context, projects []Project, retain []string) error {
+	for attempt := 0; attempt < 2; attempt++ {
+		prepared, err := s.PrepareReplace(ctx, projects, retain, attempt > 0)
+		if err != nil {
+			return err
+		}
+		commitErr := prepared.Commit(ctx)
+		prepared.Discard()
+		if errors.Is(commitErr, ErrRetryStaged) && attempt == 0 {
+			continue
+		}
+		return commitErr
+	}
+	return ErrRetryStaged
+}
+
+func (s *trussStore) PrepareReplace(ctx context.Context, projects []Project, retain []string, forceStage bool) (PreparedReplace, error) {
+	if err := validateProjects(ctx, projects); err != nil {
+		return nil, err
 	}
 	if err := validateTrussProjects(ctx, projects); err != nil {
-		return err
+		return nil, err
 	}
 	if err := s.writeMu.Lock(ctx); err != nil {
-		return err
+		return nil, err
 	}
-	defer s.writeMu.Unlock()
+	unlockWrite := true
+	defer func() {
+		if unlockWrite {
+			s.writeMu.Unlock()
+		}
+	}()
 
 	if err := s.mu.RLock(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	closed := s.closed
 	active := s.active
 	activeSlot := s.activeSlot
 	s.mu.RUnlock()
 	if closed {
-		return errors.New("truss store closed")
+		return nil, errors.New("truss store closed")
 	}
 
 	maxBytes := s.batchMaxBytes
@@ -368,17 +603,24 @@ func (s *trussStore) Replace(ctx context.Context, projects []Project, retain []s
 	if maxOps <= 0 {
 		maxOps = defaultBatchOps
 	}
+	singleMaxBytes := maxBytes
+	singleMaxOps := maxOps
+	if !s.customBatchOps {
+		singleMaxBytes = truss.BatchMaxBytes
+		singleMaxOps = singleBatchMaxOps
+	}
 	onBatch := s.onBatch
+	syncDirFn := s.syncDirFn
 	batchCall := 0
-	execBatch := func(db *local.Store, batch truss.Batch) error {
+	execBatch := func(execCtx context.Context, db *local.Store, batch truss.Batch) error {
 		batchCall++
 		var err error
 		if onBatch != nil {
 			err = onBatch(batchCall, batch)
 		}
 		if err == nil {
-			err = db.Write(ctx, func(tx pgx.Tx) error {
-				_, err := db.Graph().ApplyBatch(ctx, tx, batch)
+			err = db.Write(execCtx, func(tx pgx.Tx) error {
+				_, err := db.Graph().ApplyBatch(execCtx, tx, batch)
 				return err
 			})
 		}
@@ -389,105 +631,81 @@ func (s *trussStore) Replace(ctx context.Context, projects []Project, retain []s
 	// process and publish active only after every batch succeeds.
 	if active == nil {
 		if s.staging == nil {
-			cleanupAbandonedSlot(ctx, filepath.Join(s.dir, slotA), s.cache, s.catalog)
+			cleanupAbandonedSlot(ctx, s.dir, slotA, s.cache, s.catalog)
 			stagingDB, err := openLocalSlot(ctx, filepath.Join(s.dir, slotA), s.cache, s.catalog)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			s.staging = stagingDB
 			s.stagingSlot = slotA
 		}
-		diff, err := s.readLiveDiff(ctx, s.staging, projects, nil)
-		if err != nil {
-			return err
-		}
 		dropStaging := func() {
-			_ = s.staging.Close()
-			_ = os.RemoveAll(filepath.Join(s.dir, s.stagingSlot))
+			if s.staging == nil {
+				return
+			}
+			closeErr := s.staging.Close()
+			slot := s.stagingSlot
 			s.staging = nil
 			s.stagingSlot = ""
+			if closeErr == nil {
+				removeSlotIfInactive(s.dir, slot)
+			}
+		}
+		diff, err := s.readLiveDiff(ctx, s.staging, projects, nil)
+		if err != nil {
+			dropStaging()
+			return nil, err
 		}
 		if _, err := s.applyFullDiff(ctx, s.staging, projects, diff, maxBytes, maxOps, execBatch); err != nil {
 			dropStaging()
-			return err
+			return nil, err
 		}
-		if err := s.mu.Lock(ctx); err != nil {
-			dropStaging()
-			return err
-		}
-		if s.closed {
-			s.mu.Unlock()
-			return errors.New("truss store closed")
-		}
-		if err := writeActiveSlot(s.dir, s.stagingSlot); err != nil {
-			s.mu.Unlock()
-			dropStaging()
-			return err
-		}
-		s.active = s.staging
-		s.activeSlot = s.stagingSlot
-		s.staging = nil
-		s.stagingSlot = ""
-		s.generation++
-		s.mu.Unlock()
-		return nil
+		unlockWrite = false
+		return &trussPreparedReplace{
+			store:     s,
+			kind:      "cold",
+			stageDB:   s.staging,
+			stageSlot: s.stagingSlot,
+			syncDirFn: syncDirFn,
+		}, nil
 	}
 
 	// Warm update: try an atomic in-place single ApplyBatch on the active slot
 	// first so small edits never swap slots or Truss epochs.
-	diff, err := s.readLiveDiff(ctx, active, projects, retain)
-	if err != nil {
-		return err
-	}
-	single, totalOps, fits := buildSingleBatch(projects, diff, maxBytes, maxOps)
-	if fits {
-		if totalOps == 0 {
-			if err := s.mu.Lock(ctx); err != nil {
-				return err
+	if !forceStage {
+		diff, err := s.readLiveDiff(ctx, active, projects, retain)
+		if err != nil {
+			return nil, err
+		}
+		single, totalOps, fits := buildSingleBatch(projects, diff, singleMaxBytes, singleMaxOps)
+		if fits {
+			unlockWrite = false
+			if totalOps == 0 {
+				return &trussPreparedReplace{store: s, kind: "noop"}, nil
 			}
-			if s.closed {
-				s.mu.Unlock()
-				return errors.New("truss store closed")
-			}
-			s.generation++
-			s.mu.Unlock()
-			return nil
+			return &trussPreparedReplace{
+				store:     s,
+				kind:      "single",
+				single:    single,
+				singleOps: totalOps,
+				execBatch: execBatch,
+			}, nil
 		}
-		if err := s.mu.Lock(ctx); err != nil {
-			return err
-		}
-		if s.closed {
-			s.mu.Unlock()
-			return errors.New("truss store closed")
-		}
-		err := execBatch(active, single)
-		if err == nil {
-			s.generation++
-			s.mu.Unlock()
-			return nil
-		}
-		s.mu.Unlock()
-		var batchErr *truss.BatchError
-		if errors.As(err, &batchErr) && (batchErr.Reason == "too_large" || batchErr.Reason == "work_limit") {
-			if totalOps == 1 {
-				return wrapSingletonBatchError(batchErr, err)
-			}
-			// PostgreSQL rolled the refused single batch back cleanly; fall
-			// through to staging a full multi-batch swap on the inactive slot.
-		} else {
-			return err
-		}
+		// Release live diff digests and partial single batch before opening a
+		// second PostgreSQL process for the inactive slot.
+		diff = liveDiff{}
+		single = truss.Batch{}
 	}
 
 	// Multi-batch warm refresh: stage the complete desired set (including
-	// retained failed scopes minus dangling links) in the inactive slot, flip
-	// the fsynced active pointer atomically, then close and remove the old slot.
+	// retained failed scopes minus dangling links) in the inactive slot so
+	// readers keep serving active until Commit swaps pointers atomically.
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	retained, err := s.readRetainedProjects(ctx, active, projects, retain)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	stageProjects := make([]Project, 0, len(projects)+len(retained))
 	stageProjects = append(stageProjects, projects...)
@@ -495,50 +713,40 @@ func (s *trussStore) Replace(ctx context.Context, projects []Project, retain []s
 
 	nextSlot := otherSlot(activeSlot)
 	nextPath := filepath.Join(s.dir, nextSlot)
-	cleanupAbandonedSlot(ctx, nextPath, s.cache, s.catalog)
+	cleanupAbandonedSlot(ctx, s.dir, nextSlot, s.cache, s.catalog)
 	stageDB, err := openLocalSlot(ctx, nextPath, s.cache, s.catalog)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	committed := false
+	keepStageDB := false
 	defer func() {
-		if !committed {
-			_ = stageDB.Close()
-			_ = os.RemoveAll(nextPath)
+		if !keepStageDB {
+			if closeErr := stageDB.Close(); closeErr == nil {
+				removeSlotIfInactive(s.dir, nextSlot)
+			}
 		}
 	}()
 
 	diffStage, err := s.readLiveDiff(ctx, stageDB, stageProjects, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := s.applyFullDiff(ctx, stageDB, stageProjects, diffStage, maxBytes, maxOps, execBatch); err != nil {
-		return err
+		return nil, err
 	}
-	if err := s.mu.Lock(ctx); err != nil {
-		return err
-	}
-	if s.closed {
-		s.mu.Unlock()
-		return errors.New("truss store closed")
-	}
-	if err := writeActiveSlot(s.dir, nextSlot); err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	oldActive, oldSlot := s.active, s.activeSlot
-	s.active = stageDB
-	s.activeSlot = nextSlot
-	s.generation++
-	committed = true
-	s.mu.Unlock()
+	diffStage = liveDiff{}
+	stageProjects = nil
+	retained = nil
 
-	if oldActive != nil {
-		if err := oldActive.Close(); err == nil {
-			_ = os.RemoveAll(filepath.Join(s.dir, oldSlot))
-		}
-	}
-	return nil
+	keepStageDB = true
+	unlockWrite = false
+	return &trussPreparedReplace{
+		store:     s,
+		kind:      "warm",
+		stageDB:   stageDB,
+		stageSlot: nextSlot,
+		syncDirFn: syncDirFn,
+	}, nil
 }
 
 func buildSingleBatch(projects []Project, diff liveDiff, maxBytes, maxOps int) (truss.Batch, int, bool) {
@@ -634,7 +842,7 @@ func (s *trussStore) applyFullDiff(
 	projects []Project,
 	diff liveDiff,
 	maxBytes, maxOps int,
-	execBatch func(*local.Store, truss.Batch) error,
+	execBatch func(context.Context, *local.Store, truss.Batch) error,
 ) (int, error) {
 	batchesWritten := 0
 	flush := func(batch truss.Batch) error {
@@ -1051,12 +1259,12 @@ func (s *trussStore) applyBatchAdaptive(
 	ctx context.Context,
 	db *local.Store,
 	batch truss.Batch,
-	execBatch func(*local.Store, truss.Batch) error,
+	execBatch func(context.Context, *local.Store, truss.Batch) error,
 ) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	err := execBatch(db, batch)
+	err := execBatch(ctx, db, batch)
 	if err == nil {
 		return 1, nil
 	}
@@ -1311,3 +1519,4 @@ func renderedLinkItemBytes(link Link, linkKey string) int {
 }
 
 var _ ManagedStore = (*trussStore)(nil)
+var _ StagedStore = (*trussStore)(nil)

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +33,7 @@ const (
 	scaleMaxPeakPSSBytes = 1_200_000_000 // 1,200 MB decimal
 	scaleScopes          = 4
 	scaleLinkEvery       = 10
+	scaleWarmEditCount   = 300 // > singleBatchMaxOps (256) to force multi-batch slot swap
 )
 
 type scaleSample struct {
@@ -117,7 +120,7 @@ func runScaleCase(t *testing.T, binary, base string, docCount int) {
 		args = append(args, "--project", cfg.Name+"="+cfg.Path)
 	}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 85*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Env = append(os.Environ(),
@@ -135,46 +138,53 @@ func runScaleCase(t *testing.T, binary, base string, docCount int) {
 	startTime := time.Now()
 	require.NoError(t, cmd.Start())
 
-	stopSample := make(chan struct{})
-	var sampleWG sync.WaitGroup
-	var peak scaleSample
-	var peakGo, peakPG int64
-	var samples int
-	sampleWG.Add(1)
-	go func() {
-		defer sampleWG.Done()
-		ticker := time.NewTicker(100 * time.Millisecond)
-		defer ticker.Stop()
-		var lastProcScan time.Time
-		var pgRootPID int
-		for {
-			scanProc := pgRootPID == 0 && time.Since(lastProcScan) >= 2*time.Second
-			if scanProc {
-				lastProcScan = time.Now()
+	startSampler := func() (stop func() (scaleSample, int64, int64, int)) {
+		stopCh := make(chan struct{})
+		var wg sync.WaitGroup
+		var peak scaleSample
+		var peakGo, peakPG int64
+		var samples int
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ticker := time.NewTicker(100 * time.Millisecond)
+			defer ticker.Stop()
+			var lastProcScan time.Time
+			var pgRoots []int
+			for {
+				scanProc := len(pgRoots) == 0 || time.Since(lastProcScan) >= time.Second
+				if scanProc {
+					lastProcScan = time.Now()
+				}
+				s, foundPGs := sampleTreePSS(cmd.Process.Pid, pgRoots, stateDir, scanProc)
+				pgRoots = foundPGs
+				if s.totalPSS > peak.totalPSS {
+					peak = s
+				}
+				if s.goPSS > peakGo {
+					peakGo = s.goPSS
+				}
+				if s.pgPSS > peakPG {
+					peakPG = s.pgPSS
+				}
+				if s.procCount > 0 {
+					samples++
+				}
+				select {
+				case <-stopCh:
+					return
+				case <-ticker.C:
+				}
 			}
-			s, foundPG := sampleTreePSS(cmd.Process.Pid, pgRootPID, stateDir, scanProc)
-			if foundPG != 0 {
-				pgRootPID = foundPG
-			}
-			if s.totalPSS > peak.totalPSS {
-				peak = s
-			}
-			if s.goPSS > peakGo {
-				peakGo = s.goPSS
-			}
-			if s.pgPSS > peakPG {
-				peakPG = s.pgPSS
-			}
-			if s.procCount > 0 {
-				samples++
-			}
-			select {
-			case <-stopSample:
-				return
-			case <-ticker.C:
-			}
+		}()
+		return func() (scaleSample, int64, int64, int) {
+			close(stopCh)
+			wg.Wait()
+			return peak, peakGo, peakPG, samples
 		}
-	}()
+	}
+
+	stopCold := startSampler()
 
 	reader := bufio.NewReader(stdout)
 	launchCh := make(chan struct {
@@ -195,16 +205,85 @@ func runScaleCase(t *testing.T, binary, base string, docCount int) {
 		require.NoError(t, res.err, "ddx stderr: %s", stderr.String())
 		launchLine = strings.TrimSpace(res.line)
 	case <-ctx.Done():
-		close(stopSample)
-		sampleWG.Wait()
+		stopCold()
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		t.Fatalf("timed out waiting for launch URL; stderr: %s", stderr.String())
 	}
 	firstStartElapsed := time.Since(startTime)
-	close(stopSample)
-	sampleWG.Wait()
+	coldPeak, coldPeakGo, coldPeakPG, coldSamples := stopCold()
 	require.Contains(t, launchLine, "http://127.0.0.1:")
+
+	// Extract launch URL, exchange for a session token, and grab the current
+	// cursor position before editing docs for the warm multi-batch HTTP refresh.
+	launchURL, err := url.Parse(launchLine)
+	require.NoError(t, err)
+	origin := launchURL.Scheme + "://" + launchURL.Host
+	launchToken, ok := strings.CutPrefix(launchURL.Fragment, "t=")
+	require.True(t, ok && launchToken != "", "unexpected launch URL %q", launchLine)
+
+	httpClient := &http.Client{Timeout: 0}
+	postJSON := func(path string, body []byte, bearer string) (int, []byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+path, bytes.NewReader(body))
+		if err != nil {
+			return 0, nil, err
+		}
+		req.Header.Set("Origin", origin)
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		return resp.StatusCode, data, err
+	}
+
+	status, body, err := postJSON("/session", nil, launchToken)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status, string(body))
+	var sess struct {
+		Token string `json:"token"`
+	}
+	require.NoError(t, json.Unmarshal(body, &sess))
+	require.NotEmpty(t, sess.Token)
+
+	// Edit >256 invented docs so the warm HTTP refresh forces a multi-batch swap to slot-b.
+	updateScaleDocs(t, configs, scaleWarmEditCount)
+
+	stopWarm := startSampler()
+	warmStart := time.Now()
+	refreshDone := make(chan struct {
+		status int
+		body   []byte
+		err    error
+	}, 1)
+	go func() {
+		st, b, e := postJSON("/api/refresh", nil, sess.Token)
+		refreshDone <- struct {
+			status int
+			body   []byte
+			err    error
+		}{st, b, e}
+	}()
+
+	// Probe the HTTP server while the warm multi-batch refresh is in flight;
+	// a concurrent refresh must return 409 busy promptly without blocking.
+	time.Sleep(2 * time.Second)
+	busyProbeStart := time.Now()
+	busyStatus, busyBody, busyErr := postJSON("/api/refresh", nil, sess.Token)
+	busyProbeElapsed := time.Since(busyProbeStart)
+
+	warmRes := <-refreshDone
+	warmElapsed := time.Since(warmStart)
+	warmPeak, warmPeakGo, warmPeakPG, warmSamples := stopWarm()
+	require.NoError(t, warmRes.err)
+	require.Equal(t, http.StatusNoContent, warmRes.status, string(warmRes.body))
+	require.NoError(t, busyErr)
+	require.Equal(t, http.StatusConflict, busyStatus, string(busyBody))
+	require.Contains(t, string(busyBody), `"busy"`)
 
 	// Stop cleanly so PostgreSQL flushes and exits before we verify stored records.
 	_ = stdin.Close()
@@ -229,8 +308,8 @@ func runScaleCase(t *testing.T, binary, base string, docCount int) {
 	activeBytes, err := os.ReadFile(filepath.Join(storeDir, "active"))
 	require.NoError(t, err)
 	activeSlot := strings.TrimSpace(string(activeBytes))
-	require.Equal(t, "slot-a", activeSlot)
-	require.NoDirExists(t, filepath.Join(storeDir, "slot-b"))
+	require.Equal(t, "slot-b", activeSlot)
+	require.NoDirExists(t, filepath.Join(storeDir, "slot-a"))
 
 	// Reopen the active slot with real Truss 0.2.0 and stream Graph.Changes
 	// to verify all nodes and links committed intact.
@@ -256,7 +335,7 @@ func runScaleCase(t *testing.T, binary, base string, docCount int) {
 				gotNodes++
 				if !sampleOK && len(ch.Node.Key) == 2 && ch.Node.Key[0].Text() == "scope-0" && ch.Node.Key[1].Text() == "DOC-000000" {
 					for _, f := range ch.Node.Fields {
-						if f.Name == "payload" && strings.Contains(f.Value.Text(), "Invented Spec 000000") {
+						if f.Name == "payload" && strings.Contains(f.Value.Text(), "Updated Revision") {
 							sampleOK = true
 						}
 					}
@@ -281,7 +360,7 @@ func runScaleCase(t *testing.T, binary, base string, docCount int) {
 	wantLinks := (docCount + scaleLinkEvery - 1) / scaleLinkEvery
 	require.Equal(t, docCount, gotNodes, "node count mismatch")
 	require.Equal(t, wantLinks, gotLinks, "link count mismatch")
-	require.True(t, sampleOK, "expected sample document payload to round-trip intact")
+	require.True(t, sampleOK, "expected updated sample document payload to round-trip intact")
 
 	loadAvg := "unknown"
 	if raw, err := os.ReadFile("/proc/loadavg"); err == nil {
@@ -291,7 +370,7 @@ func runScaleCase(t *testing.T, binary, base string, docCount int) {
 		}
 	}
 
-	t.Logf("docs=%d links=%d corpus=%.1fMB payload_bytes=%.1fMB wire_bytes=%.1fMB store_disk=%.1fMB gen=%v first_start=%v reopen=%v changes_stream=%v loadavg=%s",
+	t.Logf("docs=%d links=%d corpus=%.1fMB payload_bytes=%.1fMB wire_bytes=%.1fMB store_disk=%.1fMB gen=%v first_start=%v warm_multibatch_refresh=%v warm_busy_probe=%v reopen=%v changes_stream=%v loadavg=%s",
 		docCount, wantLinks,
 		float64(corpusBytes)/1e6,
 		float64(payloadBytes)/1e6,
@@ -299,22 +378,53 @@ func runScaleCase(t *testing.T, binary, base string, docCount int) {
 		float64(diskBytes)/1e6,
 		genElapsed.Round(time.Millisecond),
 		firstStartElapsed.Round(time.Millisecond),
+		warmElapsed.Round(time.Millisecond),
+		busyProbeElapsed.Round(time.Millisecond),
 		reopenElapsed.Round(time.Millisecond),
 		streamElapsed.Round(time.Millisecond),
 		loadAvg,
 	)
-	t.Logf("peak_simultaneous_pss=%.1fMB (go=%.1fMB pg=%.1fMB procs=%d) peak_individual_go=%.1fMB peak_individual_pg=%.1fMB peak_rss=%.1fMB samples=%d cap=1200.0MB",
-		float64(peak.totalPSS)/1e6,
-		float64(peak.goPSS)/1e6,
-		float64(peak.pgPSS)/1e6,
-		peak.procCount,
-		float64(peakGo)/1e6,
-		float64(peakPG)/1e6,
-		float64(peak.totalRSS)/1e6,
-		samples,
+	t.Logf("cold_peak_simultaneous_pss=%.1fMB (go=%.1fMB pg=%.1fMB procs=%d) cold_peak_individual_go=%.1fMB cold_peak_individual_pg=%.1fMB cold_peak_rss=%.1fMB cold_samples=%d cap=1200.0MB",
+		float64(coldPeak.totalPSS)/1e6,
+		float64(coldPeak.goPSS)/1e6,
+		float64(coldPeak.pgPSS)/1e6,
+		coldPeak.procCount,
+		float64(coldPeakGo)/1e6,
+		float64(coldPeakPG)/1e6,
+		float64(coldPeak.totalRSS)/1e6,
+		coldSamples,
 	)
-	require.LessOrEqualf(t, peak.totalPSS, int64(scaleMaxPeakPSSBytes),
-		"peak simultaneous PSS %.1f MB exceeded 1,200 MB cap", float64(peak.totalPSS)/1e6)
+	t.Logf("warm_peak_simultaneous_pss=%.1fMB (go=%.1fMB pg=%.1fMB procs=%d) warm_peak_individual_go=%.1fMB warm_peak_individual_pg=%.1fMB warm_peak_rss=%.1fMB warm_samples=%d cap=1200.0MB",
+		float64(warmPeak.totalPSS)/1e6,
+		float64(warmPeak.goPSS)/1e6,
+		float64(warmPeak.pgPSS)/1e6,
+		warmPeak.procCount,
+		float64(warmPeakGo)/1e6,
+		float64(warmPeakPG)/1e6,
+		float64(warmPeak.totalRSS)/1e6,
+		warmSamples,
+	)
+	require.LessOrEqualf(t, coldPeak.totalPSS, int64(scaleMaxPeakPSSBytes),
+		"cold peak simultaneous PSS %.1f MB exceeded 1,200 MB cap", float64(coldPeak.totalPSS)/1e6)
+	require.LessOrEqualf(t, warmPeak.totalPSS, int64(scaleMaxPeakPSSBytes),
+		"warm peak simultaneous PSS %.1f MB exceeded 1,200 MB cap", float64(warmPeak.totalPSS)/1e6)
+}
+
+func updateScaleDocs(t *testing.T, configs []struct{ Name, Path string }, count int) {
+	t.Helper()
+	for i := range count {
+		s := i % scaleScopes
+		id := fmt.Sprintf("DOC-%06d", i)
+		shard := fmt.Sprintf("%02d", (i/scaleScopes)%100)
+		path := filepath.Join(configs[s].Path, "docs", shard, id+".md")
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		oldHdr := fmt.Sprintf("# Invented Spec %06d — Module Architecture and Verification Notes", i)
+		newHdr := fmt.Sprintf("# Invented Spec %06d — Updated Revision", i)
+		updated := strings.Replace(string(data), oldHdr, newHdr, 1)
+		require.NotEqual(t, string(data), updated, "failed to update %s", path)
+		require.NoError(t, os.WriteFile(path, []byte(updated), 0o644))
+	}
 }
 
 func generateScaleCorpus(t *testing.T, root string, docCount int) ([]struct{ Name, Path string }, int64) {
@@ -393,7 +503,7 @@ func generateScaleCorpus(t *testing.T, root string, docCount int) ([]struct{ Nam
 	return configs, totalBytes
 }
 
-func sampleTreePSS(rootPID, knownPG int, stateDir string, scanProc bool) (scaleSample, int) {
+func sampleTreePSS(rootPID int, knownPGs []int, stateDir string, scanProc bool) (scaleSample, []int) {
 	seen := map[int]bool{}
 	var queue []int
 	add := func(pid int) {
@@ -403,10 +513,38 @@ func sampleTreePSS(rootPID, knownPG int, stateDir string, scanProc bool) (scaleS
 		}
 	}
 	add(rootPID)
-	add(knownPG)
+	pgSet := map[int]bool{}
+	for _, pid := range knownPGs {
+		if pid > 0 && pid != rootPID {
+			pgSet[pid] = true
+			add(pid)
+		}
+	}
 
-	foundPG := knownPG
-	// Walk /proc/<pid>/task/*/children from rootPID (and discovered postmaster).
+	// Scan /proc/*/cmdline periodically so dual-slot warm refreshes sum all
+	// active PostgreSQL processes matching stateDir simultaneously.
+	if scanProc {
+		pgSet = map[int]bool{}
+		if procs, err := os.ReadDir("/proc"); err == nil {
+			marker := []byte(stateDir)
+			for _, entry := range procs {
+				if !entry.IsDir() {
+					continue
+				}
+				pid, err := strconv.Atoi(entry.Name())
+				if err != nil || pid == rootPID {
+					continue
+				}
+				raw, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "cmdline"))
+				if err == nil && bytes.Contains(raw, marker) {
+					pgSet[pid] = true
+					add(pid)
+				}
+			}
+		}
+	}
+
+	// Walk /proc/<pid>/task/*/children from rootPID and every discovered PG process.
 	for i := 0; i < len(queue); i++ {
 		pid := queue[i]
 		tasks, err := os.ReadDir(fmt.Sprintf("/proc/%d/task", pid))
@@ -421,32 +559,6 @@ func sampleTreePSS(rootPID, knownPG int, stateDir string, scanProc bool) (scaleS
 			for _, field := range strings.Fields(string(raw)) {
 				if child, err := strconv.Atoi(field); err == nil {
 					add(child)
-					if foundPG == 0 && child != rootPID {
-						foundPG = child
-					}
-				}
-			}
-		}
-	}
-
-	// Fall back to scanning /proc/*/cmdline infrequently until PostgreSQL is located.
-	if scanProc {
-		if procs, err := os.ReadDir("/proc"); err == nil {
-			marker := []byte(stateDir)
-			for _, entry := range procs {
-				if !entry.IsDir() {
-					continue
-				}
-				pid, err := strconv.Atoi(entry.Name())
-				if err != nil || seen[pid] {
-					continue
-				}
-				raw, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "cmdline"))
-				if err == nil && bytes.Contains(raw, marker) {
-					add(pid)
-					if foundPG == 0 {
-						foundPG = pid
-					}
 				}
 			}
 		}
@@ -468,7 +580,11 @@ func sampleTreePSS(rootPID, knownPG int, stateDir string, scanProc bool) (scaleS
 			out.pgPSS += pss
 		}
 	}
-	return out, foundPG
+	foundPGs := make([]int, 0, len(pgSet))
+	for pid := range pgSet {
+		foundPGs = append(foundPGs, pid)
+	}
+	return out, foundPGs
 }
 
 func readProcPSS(pid int) (pssBytes, rssBytes int64, ok bool) {

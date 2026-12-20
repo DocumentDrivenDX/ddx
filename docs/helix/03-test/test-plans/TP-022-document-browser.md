@@ -28,8 +28,8 @@ end-to-end checks against the real listener, never a mock.
 | Layer | Tool | Cost |
 |---|---|---|
 | Scanner, sync, guard, git | Go `testing`, `httptest` | Seconds, in the default suite |
-| Store contract | Go `testing` against the Truss 0.2.0 dual-slot adapter (`Graph.ApplyBatch`), including empty library, >16 MiB payload, >2,048 ops, adaptive `too_large`/`work_limit` split and singleton refusal, late-failure atomicity, interrupted restart + abandoned slot cleanup, and single-batch in-place vs multi-batch slot swap | Seconds to ~2 min where Truss can start; skips with a stated reason elsewhere |
-| Real Truss / Scale | Go `testing`, opt-in via `DDX_TRUSS_TEST_*` (real corpora) and `DDX_TRUSS_SCALE=1` (25k/100k invented first-start PSS measurement) | Minutes; skipped unless opted in |
+| Store contract | Go `testing` against the Truss 0.2.0 dual-slot adapter (`Graph.ApplyBatch`), including empty library, >16 MiB payload, >2,048 ops, adaptive `too_large`/`work_limit` split and singleton refusal, late-failure atomicity, interrupted restart + abandoned-slot timeout preservation + overlapping-open `slots.lock`, `syncDir` error revert/retention, and single-batch in-place vs non-blocking multi-batch slot swap | Seconds to ~2 min where Truss can start; skips with a stated reason elsewhere |
+| Real Truss / Scale | Go `testing`, opt-in via `DDX_TRUSS_TEST_*` (real corpora) and `DDX_TRUSS_SCALE=1` (25k/100k invented cold + warm 300-doc multi-batch HTTP refresh PSS measurement) | Minutes; skipped unless opted in |
 | Sanitizer, page schema and queries | Vitest (`bun run test:unit`), PGlite in Node | Seconds |
 | UI | Playwright, real `ddx doc browse` against the fixture workspace | One spec |
 
@@ -116,7 +116,7 @@ export DDX_BROWSER_ORDINARY_BINARY="$PWD/cli/build/ddx"
 (cd cli/internal/docbrowser/web && env -u DDX_BROWSER_BINARY -u DDX_EXPECT_WEFT_SYNC bun run test:e2e --grep-invert '\(Truss\)')
 # store-backed tests run wherever Truss can start; the opt-in corpus check
 # additionally needs DDX_TRUSS_TEST_HELIX and DDX_TRUSS_TEST_STEMMA, and the
-# 25k/100k first-start PSS measurement needs DDX_TRUSS_SCALE=1:
+# 25k/100k cold + warm multi-batch HTTP refresh PSS measurement needs DDX_TRUSS_SCALE=1:
 cd cli && go test ./internal/docbrowser/... -run 'Sync|Store|Truss'
 cd cli && DDX_TRUSS_SCALE=1 go test -v -timeout 90m ./internal/docbrowser -run TestTrussScaleFirstStart
 ```

@@ -87,6 +87,9 @@ func (s *Server) Handler() http.Handler {
 
 // Serve stops accepting requests and shuts down the listener on cancellation.
 func (s *Server) Serve(ctx context.Context) error {
+	baseCtx, cancelBase := context.WithCancel(context.Background())
+	defer cancelBase()
+	s.http.BaseContext = func(net.Listener) context.Context { return baseCtx }
 	done := make(chan error, 1)
 	go func() { done <- s.http.Serve(s.listener) }()
 	select {
@@ -96,6 +99,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := s.http.Shutdown(shutdown); err != nil {
+			cancelBase()
 			closeErr := s.http.Close()
 			if !errors.Is(err, context.DeadlineExceeded) {
 				return errors.Join(err, closeErr)

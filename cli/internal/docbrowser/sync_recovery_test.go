@@ -367,3 +367,121 @@ func (s *blockingStore) CopyChanges(ctx context.Context, after graphstore.Positi
 	}
 	return s.ManagedStore.CopyChanges(ctx, after, each)
 }
+
+func TestSyncMultiBatchHTTPRefreshNonBlockingAndBudget(t *testing.T) {
+	skipUnlessTrussHost(t)
+	client := newSyncClient(t)
+	store := openStore(t)
+
+	gen1 := &scan.Set{Projects: []scan.Project{{
+		Name: "a",
+		Documents: []scan.Document{
+			{Key: `["a","A1"]`, Title: "A1 v1", Path: "a/A1.md", Body: "# A1 v1"},
+			{Key: `["a","A2"]`, Title: "A2 v1", Path: "a/A2.md", Body: "# A2 v1"},
+			{Key: `["a","A3"]`, Title: "A3 v1", Path: "a/A3.md", Body: "# A3 v1"},
+			{Key: `["a","A4"]`, Title: "A4 v1", Path: "a/A4.md", Body: "# A4 v1"},
+		},
+	}}}
+	gen2 := &scan.Set{Projects: []scan.Project{{
+		Name: "a",
+		Documents: []scan.Document{
+			{Key: `["a","A1"]`, Title: "A1 v2", Path: "a/A1.md", Body: "# A1 v2"},
+			{Key: `["a","A2"]`, Title: "A2 v2", Path: "a/A2.md", Body: "# A2 v2"},
+			{Key: `["a","A3"]`, Title: "A3 v2", Path: "a/A3.md", Body: "# A3 v2"},
+			{Key: `["a","A4"]`, Title: "A4 v2", Path: "a/A4.md", Body: "# A4 v2"},
+		},
+	}}}
+
+	current := gen1
+	attachStore(t, client, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+		return current, nil
+	})
+	require.Equal(t, http.StatusNoContent, client.post("/api/refresh", nil, true).Code)
+	published := client.full(t, "")
+
+	current = gen2
+	batch2Entered := make(chan struct{})
+	releaseBatch2 := make(chan struct{})
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			close(releaseBatch2)
+		}
+	}
+	t.Cleanup(release)
+
+	graphstore.SetTrussBatchControl(store, graphstore.TrussBatchControl{
+		MaxOps: 2,
+		OnBatch: func(call int, _ truss.Batch) error {
+			if call == 2 {
+				close(batch2Entered)
+				<-releaseBatch2
+			}
+			return nil
+		},
+	})
+
+	refreshDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		refreshDone <- client.post("/api/refresh", nil, true)
+	}()
+	select {
+	case <-batch2Entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("timed out waiting for batch 2 in slot-b staging")
+	}
+
+	// While multi-batch refresh stages in slot-b, /api/sync must still serve gen 1 promptly.
+	started := time.Now()
+	syncCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	req := httptest.NewRequest(http.MethodPost, "/api/sync", bytes.NewReader(jsonBytes(t, syncRequest{Format: copySyncFormat}))).WithContext(syncCtx)
+	req.Host = client.host
+	req.Header.Set("Origin", client.origin)
+	req.Header.Set("Authorization", "Bearer "+client.token)
+	rec := httptest.NewRecorder()
+	client.server.Handler().ServeHTTP(rec, req)
+	elapsed := time.Since(started)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Less(t, elapsed, 2*time.Second)
+	mid := parseCopy(t, rec)
+	require.Equal(t, published.Position, mid.Position)
+	require.Equal(t, "# A1 v1", mid.BodyFor("a", "A1"))
+
+	release()
+	require.Equal(t, http.StatusNoContent, await(t, refreshDone).Code)
+	after := client.full(t, "")
+	require.Equal(t, "# A1 v2", after.BodyFor("a", "A1"))
+
+	t.Run("refresh write budget scales with corpus size", func(t *testing.T) {
+		require.Equal(t, operationTimeout, refreshWriteBudget(0))
+		require.Equal(t, operationTimeout, refreshWriteBudget(1_800))
+		require.GreaterOrEqual(t, refreshWriteBudget(27_500), 10*time.Minute)
+		require.GreaterOrEqual(t, refreshWriteBudget(110_000), 35*time.Minute)
+	})
+
+	t.Run("shorter request deadline returns 504 promptly", func(t *testing.T) {
+		current = gen1
+		graphstore.SetTrussBatchControl(store, graphstore.TrussBatchControl{
+			MaxOps: 2,
+			OnBatch: func(call int, _ truss.Batch) error {
+				if call == 2 {
+					return context.DeadlineExceeded
+				}
+				return nil
+			},
+		})
+		shortCtx, cancelShort := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancelShort()
+		req := httptest.NewRequest(http.MethodPost, "/api/refresh", nil).WithContext(shortCtx)
+		req.Host = client.host
+		req.Header.Set("Origin", client.origin)
+		req.Header.Set("Authorization", "Bearer "+client.token)
+		rec := httptest.NewRecorder()
+		client.server.Handler().ServeHTTP(rec, req)
+		require.Equal(t, http.StatusGatewayTimeout, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), `"timeout"`)
+		require.Equal(t, "# A1 v2", client.full(t, "").BodyFor("a", "A1"))
+	})
+}

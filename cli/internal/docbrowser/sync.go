@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/DocumentDrivenDX/ddx/internal/docbrowser/graphstore"
@@ -36,11 +37,12 @@ type Sync struct {
 	load        func(context.Context, []scan.Config) (*scan.Set, error)
 	run         string
 
-	refreshMu  sync.Mutex
-	lastScan   *scan.Set
-	mu         rwLock
-	generation uint64
-	local      localRecords
+	refreshMu     sync.Mutex
+	lastScan      *scan.Set
+	mu            rwLock
+	generation    uint64
+	lastItemCount atomic.Int64
+	local         localRecords
 
 	// published fingerprints the last successfully published view. A refresh
 	// whose scan reproduces that exact view writes nothing and starts no new
@@ -56,6 +58,8 @@ func NewSync(server *Server, store graphstore.ManagedStore, projects []scan.Conf
 
 // Close releases the graph store when this is its last owner.
 func (s *Sync) Close() error {
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
 	_ = s.mu.Lock(context.Background())
 	defer s.mu.Unlock()
 	return s.store.Close()
@@ -68,14 +72,48 @@ func newSync(server *Server, store graphstore.ManagedStore, projects []scan.Conf
 	return s
 }
 
+// refreshWriteBudget scales the HTTP refresh write budget with corpus size so
+// multi-batch full-corpus slot rebuilds finish while small refreshes remain
+// bounded by operationTimeout.
+func refreshWriteBudget(itemCount int) time.Duration {
+	budget := time.Duration(itemCount) * 25 * time.Millisecond
+	if budget < operationTimeout {
+		return operationTimeout
+	}
+	return budget
+}
+
+func countProjectItems(projects []graphstore.Project) int {
+	total := 0
+	for _, p := range projects {
+		total += len(p.Nodes) + len(p.Links)
+	}
+	return total
+}
+
 // Refresh scans the entire project list before replacing the published view.
 func (s *Sync) Refresh(ctx context.Context) error {
+	return s.refresh(ctx, false)
+}
+
+func (s *Sync) refresh(ctx context.Context, httpBounded bool) error {
 	if !s.refreshMu.TryLock() {
 		return errRefreshBusy
 	}
 	defer s.refreshMu.Unlock()
-	set, err := s.load(ctx, s.projects)
+	prevItems := int(s.lastItemCount.Load())
+	loadCtx := ctx
+	cancelLoad := func() {}
+	if httpBounded {
+		loadCtx, cancelLoad = context.WithTimeout(ctx, refreshWriteBudget(prevItems))
+	}
+	set, err := s.load(loadCtx, s.projects)
+	loadErr := loadCtx.Err()
+	cancelLoad()
 	if err != nil {
+		if loadErr != nil {
+			return loadErr
+		}
 		return err
 	}
 	set.RetainFailedProjects(s.lastScan)
@@ -83,6 +121,7 @@ func (s *Sync) Refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	itemCount := countProjectItems(projects)
 	var defaultDocs []string
 	for _, project := range set.Projects {
 		if project.DefaultDocs {
@@ -103,7 +142,103 @@ func (s *Sync) Refresh(ctx context.Context) error {
 	}
 	fingerprint := publishFingerprint(projects, retain, local)
 
-	if err := s.mu.Lock(ctx); err != nil {
+	withLockTimeout := func() (context.Context, context.CancelFunc) {
+		if httpBounded {
+			return context.WithTimeout(ctx, operationTimeout)
+		}
+		return ctx, func() {}
+	}
+	withWriteTimeout := func(prevItems int) (context.Context, context.CancelFunc) {
+		if httpBounded {
+			return context.WithTimeout(ctx, refreshWriteBudget(max(itemCount, prevItems)))
+		}
+		return ctx, func() {}
+	}
+
+	publishMetadata := func() {
+		if s.generation == 0 && s.diagnostics != nil {
+			for _, name := range defaultDocs {
+				fmt.Fprintf(s.diagnostics, "Using the docs/ folder for %s because no document roots are configured.\n", name)
+			}
+		}
+		s.published = fingerprint
+		s.lastScan = set
+		s.local = local
+		s.lastItemCount.Store(int64(itemCount))
+		s.generation++
+	}
+
+	if staged, ok := s.store.(graphstore.StagedStore); ok {
+		readCtx, cancelRead := withLockTimeout()
+		if err := s.mu.RLock(readCtx); err != nil {
+			cancelRead()
+			return err
+		}
+		gen := s.generation
+		published := s.published
+		s.mu.RUnlock()
+		cancelRead()
+
+		if gen != 0 && fingerprint == published {
+			lockCtx, cancelLock := withLockTimeout()
+			if err := s.mu.Lock(lockCtx); err != nil {
+				cancelLock()
+				return err
+			}
+			s.lastScan = set
+			s.local = local
+			s.mu.Unlock()
+			cancelLock()
+			return nil
+		}
+
+		for attempt := 0; attempt < 2; attempt++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			writeCtx, cancelWrite := withWriteTimeout(prevItems)
+			prepared, err := staged.PrepareReplace(writeCtx, projects, retain, attempt > 0)
+			if err != nil {
+				writeErr := writeCtx.Err()
+				cancelWrite()
+				if writeErr != nil {
+					return writeErr
+				}
+				return err
+			}
+			lockCtx, cancelLock := withLockTimeout()
+			if err := s.mu.Lock(lockCtx); err != nil {
+				cancelLock()
+				cancelWrite()
+				prepared.Discard()
+				return err
+			}
+			commitErr := prepared.Commit(lockCtx)
+			if commitErr == nil {
+				publishMetadata()
+			}
+			s.mu.Unlock()
+			lockErr := lockCtx.Err()
+			cancelLock()
+			cancelWrite()
+			prepared.Discard()
+			if errors.Is(commitErr, graphstore.ErrRetryStaged) && attempt == 0 {
+				continue
+			}
+			if commitErr != nil && lockErr != nil {
+				return lockErr
+			}
+			if commitErr != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return commitErr
+		}
+		return graphstore.ErrRetryStaged
+	}
+
+	lockCtx, cancelLock := withLockTimeout()
+	defer cancelLock()
+	if err := s.mu.Lock(lockCtx); err != nil {
 		return err
 	}
 	defer s.mu.Unlock()
@@ -119,21 +254,15 @@ func (s *Sync) Refresh(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.store.Replace(ctx, projects, retain); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	writeCtx, cancelWrite := withWriteTimeout(prevItems)
+	defer cancelWrite()
+	if err := s.store.Replace(writeCtx, projects, retain); err != nil {
+		if writeCtx.Err() != nil {
+			return writeCtx.Err()
 		}
 		return err
 	}
-	if s.generation == 0 && s.diagnostics != nil {
-		for _, name := range defaultDocs {
-			fmt.Fprintf(s.diagnostics, "Using the docs/ folder for %s because no document roots are configured.\n", name)
-		}
-	}
-	s.published = fingerprint
-	s.lastScan = set
-	s.local = local
-	s.generation++
+	publishMetadata()
 	return nil
 }
 
@@ -184,11 +313,9 @@ func (s *Sync) handleSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Sync) handleRefresh(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), operationTimeout)
-	defer cancel()
-	err := s.Refresh(ctx)
+	err := s.refresh(r.Context(), true)
 	switch {
-	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(r.Context().Err(), context.DeadlineExceeded):
 		writeSyncError(w, http.StatusGatewayTimeout, syncError{Error: "timeout", Message: "ddx took too long to refresh the library. Try Refresh."})
 	case errors.Is(err, errRefreshBusy):
 		writeSyncError(w, http.StatusConflict, syncError{Error: "busy"})

@@ -138,13 +138,16 @@ inside a repository; a DDx build step that needs Rust.
 `Graph.Replace` on 2026-12-20, lifting the 16 MiB whole-library ceiling. Because
 `graph_apply_batch` permits only one batch per SQL transaction (`second_write`),
 the adapter uses two real Truss 0.2.0 `local.Store` slots (`slot-a`, `slot-b`)
-selected by an fsynced atomic `active` pointer, keeping single-batch warm
-updates in place without an epoch swap and atomically swapping slots (with
-abandoned/failed/superseded slot cleanup) for multi-batch refreshes. Cold
-first-start measurements on invented corpora stayed under the 1,200 MB
-simultaneous Go + PostgreSQL PSS cap at both 25,000 documents (414.5 MB dual-slot
-realistic titles; 464.3 MB pre-dual-slot with 19.8 MB node payloads) and 100,000
-documents (874.2 MB dual-slot, 37.1 MB serialized Truss wire JSON); see SD-026
-§Size and Speed. Truss 0.0.58's earlier Python host trial took 35–40 s on Stemma,
-and PGlite 0.6.3 under Node loaded HELIX and Stemma in 0.12 s. Full
+selected by an fsynced atomic `active` pointer (guarded by a cross-process
+`slots.lock` flock, directory-sync revert plus `removeSlotIfInactive`, and
+timeout-safe abandoned-slot cleanup), keeping single-batch warm updates (up to
+256 ops / 2 MiB) in place without an epoch swap and staging multi-batch
+refreshes outside reader locks with a corpus-scaled HTTP write budget
+(`max(45s, items * 25ms)`). Cold first-start and warm multi-batch HTTP refresh
+(300 edited docs) measurements on invented corpora stayed under the 1,200 MB
+simultaneous Go + PostgreSQL PSS cap at both 25,000 documents (397.5 MB cold,
+822.6 MB warm; 2m10s warm refresh) and 100,000 documents (875.5 MB cold,
+1,178.8 MB warm; 9m23s warm refresh, 37.1 MB serialized Truss wire JSON); see
+SD-026 §Size and Speed. Truss 0.0.58's earlier Python host trial took 35–40 s
+on Stemma, and PGlite 0.6.3 under Node loaded HELIX and Stemma in 0.12 s. Full
 browser-side PGlite copy at 25k–100k documents remains separate future work.

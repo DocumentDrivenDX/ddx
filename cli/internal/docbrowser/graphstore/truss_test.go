@@ -1,6 +1,7 @@
 package graphstore
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DocumentDrivenDX/truss/hosts/go"
 	"github.com/DocumentDrivenDX/truss/hosts/go/local"
@@ -734,4 +736,325 @@ func TestTrussSlotSemantics(t *testing.T) {
 	afterPos, afterItems := readAllChanges(t, store, "")
 	require.Equal(t, posB, afterPos)
 	require.ElementsMatch(t, itemsB, afterItems)
+}
+
+func TestTrussSyncDirErrorDoesNotLeaveActiveAtDeletedSlot(t *testing.T) {
+	skipUnlessTrussHost(t)
+
+	readSlotIfExists := func(t *testing.T, storeDir string) (string, bool) {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(storeDir, "active"))
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false
+		}
+		require.NoError(t, err)
+		return strings.TrimSpace(string(data)), true
+	}
+
+	t.Run("cold start syncDir failure", func(t *testing.T) {
+		root := t.TempDir()
+		storeDir := filepath.Join(root, "store")
+		cacheDir := filepath.Join(root, "cache")
+		store, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+
+		SetTrussBatchControl(store, TrussBatchControl{
+			SyncDir: func(string) error { return errors.New("injected cold syncDir error") },
+		})
+		gen1 := []Project{{
+			Name:  "a",
+			Nodes: []Node{testDocNode("a", "A1", "A1 v1")},
+		}}
+		require.Error(t, store.Replace(t.Context(), gen1, nil))
+		if slot, ok := readSlotIfExists(t, storeDir); ok {
+			require.DirExists(t, filepath.Join(storeDir, slot), "active pointer points to deleted slot %s", slot)
+		} else {
+			require.NoDirExists(t, filepath.Join(storeDir, "slot-a"))
+		}
+		_, err = store.CopyChanges(t.Context(), "", func(json.RawMessage) error { return nil })
+		require.ErrorIs(t, err, ErrNotReady)
+		require.NoError(t, store.Close())
+
+		reopened, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+		_, err = reopened.CopyChanges(t.Context(), "", func(json.RawMessage) error { return nil })
+		require.ErrorIs(t, err, ErrNotReady)
+	})
+
+	t.Run("warm multi-batch syncDir failure reverts active", func(t *testing.T) {
+		root := t.TempDir()
+		storeDir := filepath.Join(root, "store")
+		cacheDir := filepath.Join(root, "cache")
+		store, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+
+		gen1 := []Project{{
+			Name: "a",
+			Nodes: []Node{
+				testDocNode("a", "A1", "A1 v1"),
+				testDocNode("a", "A2", "A2 v1"),
+				testDocNode("a", "A3", "A3 v1"),
+				testDocNode("a", "A4", "A4 v1"),
+			},
+		}}
+		require.NoError(t, store.Replace(t.Context(), gen1, nil))
+		slot, ok := readSlotIfExists(t, storeDir)
+		require.True(t, ok)
+		require.Equal(t, "slot-a", slot)
+		pos1, items1 := readAllChanges(t, store, "")
+
+		gen2 := []Project{{
+			Name: "a",
+			Nodes: []Node{
+				testDocNode("a", "A1", "A1 v2"),
+				testDocNode("a", "A2", "A2 v2"),
+				testDocNode("a", "A3", "A3 v2"),
+				testDocNode("a", "A4", "A4 v2"),
+			},
+		}}
+		SetTrussBatchControl(store, TrussBatchControl{
+			MaxOps:  2,
+			SyncDir: func(string) error { return errors.New("injected warm syncDir error") },
+		})
+		require.Error(t, store.Replace(t.Context(), gen2, nil))
+		slot, ok = readSlotIfExists(t, storeDir)
+		require.True(t, ok)
+		require.DirExists(t, filepath.Join(storeDir, slot), "active pointer points to deleted slot %s", slot)
+		require.Equal(t, "slot-a", slot)
+		require.NoDirExists(t, filepath.Join(storeDir, "slot-b"))
+		afterPos, afterItems := readAllChanges(t, store, "")
+		require.Equal(t, pos1, afterPos)
+		require.ElementsMatch(t, items1, afterItems)
+		require.NoError(t, store.Close())
+
+		reopened, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+		require.NoError(t, reopened.Replace(t.Context(), nil, []string{"a"}))
+		_, reopenedItems := readAllChanges(t, reopened, "")
+		require.Contains(t, strings.Join(reopenedItems, "\n"), "A1 v1")
+		require.NotContains(t, strings.Join(reopenedItems, "\n"), "A1 v2")
+	})
+
+	t.Run("warm multi-batch syncDir and revert failure keeps active slot on disk", func(t *testing.T) {
+		root := t.TempDir()
+		storeDir := filepath.Join(root, "store")
+		cacheDir := filepath.Join(root, "cache")
+		store, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_ = os.Chmod(storeDir, 0o700)
+			_ = store.Close()
+		})
+
+		gen1 := []Project{{
+			Name: "a",
+			Nodes: []Node{
+				testDocNode("a", "A1", "A1 v1"),
+				testDocNode("a", "A2", "A2 v1"),
+				testDocNode("a", "A3", "A3 v1"),
+				testDocNode("a", "A4", "A4 v1"),
+			},
+		}}
+		require.NoError(t, store.Replace(t.Context(), gen1, nil))
+
+		gen2 := []Project{{
+			Name: "a",
+			Nodes: []Node{
+				testDocNode("a", "A1", "A1 v2"),
+				testDocNode("a", "A2", "A2 v2"),
+				testDocNode("a", "A3", "A3 v2"),
+				testDocNode("a", "A4", "A4 v2"),
+			},
+		}}
+		SetTrussBatchControl(store, TrussBatchControl{
+			MaxOps: 2,
+			SyncDir: func(dir string) error {
+				require.NoError(t, os.Chmod(dir, 0o500))
+				return errors.New("injected unrecoverable syncDir error")
+			},
+		})
+		err = store.Replace(t.Context(), gen2, nil)
+		require.NoError(t, os.Chmod(storeDir, 0o700))
+		require.Error(t, err)
+		slot, ok := readSlotIfExists(t, storeDir)
+		require.True(t, ok)
+		require.Equal(t, "slot-b", slot)
+		require.DirExists(t, filepath.Join(storeDir, "slot-b"), "active pointer points to deleted slot-b")
+		entries, readErr := os.ReadDir(filepath.Join(storeDir, "slot-b"))
+		require.NoError(t, readErr)
+		require.NotEmpty(t, entries, "active slot-b was emptied after failed syncDir/revert")
+		require.NoError(t, store.Close())
+
+		reopened, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+		require.NoError(t, reopened.Replace(t.Context(), nil, []string{"a"}))
+		_, reopenedItems := readAllChanges(t, reopened, "")
+		require.Contains(t, strings.Join(reopenedItems, "\n"), "A1 v2")
+	})
+}
+
+func TestTrussAbandonedCleanupTimeoutPreservesSlot(t *testing.T) {
+	skipUnlessTrussHost(t)
+
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "context deadline exceeded", err: context.DeadlineExceeded},
+		{name: "lifecycle timeout", err: local.ErrLifecycleTimeout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			storeDir := filepath.Join(root, "store")
+			cacheDir := filepath.Join(root, "cache")
+			slotPath := filepath.Join(storeDir, "slot-b")
+			catalog, err := truss.OpenCatalog(trussCatalog, truss.CatalogOptions{})
+			require.NoError(t, err)
+			db, err := local.Open(t.Context(), local.Options{Dir: slotPath, Cache: cacheDir, Catalog: catalog})
+			require.NoError(t, err)
+			require.NoError(t, db.Close())
+			require.DirExists(t, slotPath)
+
+			prev := testOpenLocalSlot
+			testOpenLocalSlot = func(context.Context, string, string, *truss.Catalog) (*local.Store, error) {
+				return nil, tc.err
+			}
+			t.Cleanup(func() { testOpenLocalSlot = prev })
+
+			cleanupAbandonedSlot(t.Context(), storeDir, "slot-b", cacheDir, catalog)
+			require.DirExists(t, slotPath)
+		})
+	}
+}
+
+func TestTrussOverlappingOpenDoesNotDeleteLiveSlot(t *testing.T) {
+	skipUnlessTrussHost(t)
+	root := t.TempDir()
+	storeDir := filepath.Join(root, "store")
+	cacheDir := filepath.Join(root, "cache")
+
+	store1, err := OpenTruss(t.Context(), storeDir, cacheDir)
+	require.NoError(t, err)
+
+	gen1 := []Project{
+		{
+			Name: "a",
+			Nodes: []Node{
+				testDocNode("a", "A1", "A1 v1"),
+				testDocNode("a", "A2", "A2 v1"),
+				testDocNode("a", "A3", "A3 v1"),
+				testDocNode("a", "A4", "A4 v1"),
+			},
+		},
+		{
+			Name:  "b",
+			Nodes: []Node{testDocNode("b", "B1", "B1 v1")},
+		},
+	}
+	require.NoError(t, store1.Replace(t.Context(), gen1, nil))
+
+	gen2 := []Project{
+		{
+			Name: "a",
+			Nodes: []Node{
+				testDocNode("a", "A1", "A1 v2"),
+				testDocNode("a", "A2", "A2 v2"),
+				testDocNode("a", "A3", "A3 v2"),
+				testDocNode("a", "A4", "A4 v2"),
+			},
+		},
+		{
+			Name:  "b",
+			Nodes: []Node{testDocNode("b", "B1", "B1 v2")},
+		},
+	}
+
+	batch2Entered := make(chan struct{})
+	releaseBatch2 := make(chan struct{})
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			close(releaseBatch2)
+		}
+	}
+	t.Cleanup(func() {
+		release()
+		_ = store1.Close()
+	})
+
+	SetTrussBatchControl(store1, TrussBatchControl{
+		MaxOps: 2,
+		OnBatch: func(call int, _ truss.Batch) error {
+			if call == 2 {
+				close(batch2Entered)
+				<-releaseBatch2
+			}
+			return nil
+		},
+	})
+	replaceDone := make(chan error, 1)
+	go func() {
+		replaceDone <- store1.Replace(t.Context(), gen2, nil)
+	}()
+	select {
+	case <-batch2Entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("timed out waiting for batch 2 in slot-b staging")
+	}
+	require.DirExists(t, filepath.Join(storeDir, "slot-b"))
+
+	// Bounded overlapping open must fail with DeadlineExceeded without touching live slot-b.
+	shortCtx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	overlap, overlapErr := OpenTruss(shortCtx, storeDir, cacheDir)
+	if overlap != nil {
+		_ = overlap.Close()
+	}
+	require.ErrorIs(t, overlapErr, context.DeadlineExceeded)
+	require.DirExists(t, filepath.Join(storeDir, "slot-b"))
+
+	// Blocking overlapping open must wait until Handle 1 finishes swapping and closes.
+	type openResult struct {
+		store ManagedStore
+		err   error
+	}
+	open2Done := make(chan openResult, 1)
+	go func() {
+		s, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		open2Done <- openResult{store: s, err: err}
+	}()
+	select {
+	case res := <-open2Done:
+		if res.store != nil {
+			_ = res.store.Close()
+		}
+		t.Fatalf("overlapping OpenTruss returned before Handle 1 closed: %v", res.err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	require.DirExists(t, filepath.Join(storeDir, "slot-b"))
+
+	release()
+	require.NoError(t, <-replaceDone)
+	require.NoError(t, store1.Close())
+
+	res := <-open2Done
+	require.NoError(t, res.err)
+	store2 := res.store
+	t.Cleanup(func() { require.NoError(t, store2.Close()) })
+
+	data, err := os.ReadFile(filepath.Join(storeDir, "active"))
+	require.NoError(t, err)
+	require.Equal(t, "slot-b", strings.TrimSpace(string(data)))
+	require.NoDirExists(t, filepath.Join(storeDir, "slot-a"))
+
+	// Retain b to confirm gen 2 committed intact on slot-b.
+	require.NoError(t, store2.Replace(t.Context(), gen2[:1], []string{"b"}))
+	_, items := readAllChanges(t, store2, "")
+	joined := strings.Join(items, "\n")
+	require.Contains(t, joined, "B1 v2")
+	require.NotContains(t, joined, "B1 v1")
 }
