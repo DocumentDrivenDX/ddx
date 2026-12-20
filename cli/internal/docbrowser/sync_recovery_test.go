@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -483,5 +484,144 @@ func TestSyncMultiBatchHTTPRefreshNonBlockingAndBudget(t *testing.T) {
 		require.Equal(t, http.StatusGatewayTimeout, rec.Code, rec.Body.String())
 		require.Contains(t, rec.Body.String(), `"timeout"`)
 		require.Equal(t, "# A1 v2", client.full(t, "").BodyFor("a", "A1"))
+	})
+}
+
+func TestSyncRestartRetainedScopeIncludedInWriteBudget(t *testing.T) {
+	skipUnlessTrussHost(t)
+
+	budget := func(items int) time.Duration {
+		if items < 50 {
+			return 2 * time.Second
+		}
+		return 30 * time.Second
+	}
+
+	makeDocs := func(prefix string, count, linkCount int, ver string) []scan.Document {
+		docs := make([]scan.Document, count)
+		for i := range count {
+			id := fmt.Sprintf("%s%02d", prefix, i+1)
+			doc := scan.Document{
+				ID:    id,
+				Key:   fmt.Sprintf(`[%q,%q]`, strings.ToLower(prefix), id),
+				Title: id + " " + ver,
+				Path:  strings.ToLower(prefix) + "/" + id + ".md",
+				Body:  "# " + id + " " + ver,
+			}
+			if i < linkCount {
+				nextID := fmt.Sprintf("%s%02d", prefix, ((i+1)%count)+1)
+				doc.Links = []scan.Link{{
+					Key:    fmt.Sprintf(`[%q,%q]`, strings.ToLower(prefix), nextID),
+					Origin: "links",
+					Kind:   "relates",
+					State:  "resolved",
+				}}
+			}
+			docs[i] = doc
+		}
+		return docs
+	}
+
+	t.Run("retained scope expands write budget after restart", func(t *testing.T) {
+		root := t.TempDir()
+		storeDir := filepath.Join(root, "store")
+		cacheDir := filepath.Join(root, "cache")
+
+		store, err := graphstore.OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+		seedClient := newSyncClient(t)
+		attachStore(t, seedClient, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return &scan.Set{Projects: []scan.Project{
+				{Name: "a", Documents: makeDocs("A", 2, 0, "v1")},
+				{Name: "b", Documents: makeDocs("B", 60, 10, "v1")},
+			}}, nil
+		})
+		require.Equal(t, http.StatusNoContent, seedClient.post("/api/refresh", nil, true).Code)
+		require.NoError(t, store.Close())
+
+		restartedStore, err := graphstore.OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, restartedStore.Close()) })
+		restartedClient := newSyncClient(t)
+		ver := "v2"
+		s := attachStore(t, restartedClient, restartedStore, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return &scan.Set{
+				Projects: []scan.Project{
+					{Name: "a", Documents: makeDocs("A", 3, 0, ver)},
+				},
+				Failures: []scan.ProjectFailure{{Name: "b", Err: errors.New("offline root")}},
+			}, nil
+		})
+		s.writeBudget = budget
+
+		graphstore.SetTrussBatchControl(restartedStore, graphstore.TrussBatchControl{
+			MaxOps: 2,
+			OnBatch: func(call int, _ truss.Batch) error {
+				if call == 2 {
+					time.Sleep(2500 * time.Millisecond)
+				}
+				return nil
+			},
+		})
+		resp := restartedClient.post("/api/refresh", nil, true)
+		require.Equal(t, http.StatusNoContent, resp.Code, resp.Body.String())
+		require.Equal(t, int64(73), s.lastItemCount.Load())
+
+		ver = "v3"
+		resp2 := restartedClient.post("/api/refresh", nil, true)
+		require.Equal(t, http.StatusNoContent, resp2.Code, resp2.Body.String())
+
+		count := 0
+		_, err = restartedStore.CopyChanges(t.Context(), "", func(json.RawMessage) error {
+			count++
+			return nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, 73, count)
+	})
+
+	t.Run("small corpus without large retained scope still times out", func(t *testing.T) {
+		root := t.TempDir()
+		storeDir := filepath.Join(root, "store")
+		cacheDir := filepath.Join(root, "cache")
+
+		store, err := graphstore.OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+		seedClient := newSyncClient(t)
+		attachStore(t, seedClient, store, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return &scan.Set{Projects: []scan.Project{
+				{Name: "a", Documents: makeDocs("A", 2, 0, "v1")},
+				{Name: "b", Documents: makeDocs("B", 2, 0, "v1")},
+			}}, nil
+		})
+		require.Equal(t, http.StatusNoContent, seedClient.post("/api/refresh", nil, true).Code)
+		require.NoError(t, store.Close())
+
+		restartedStore, err := graphstore.OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, restartedStore.Close()) })
+		restartedClient := newSyncClient(t)
+		s := attachStore(t, restartedClient, restartedStore, nil, func(context.Context, []scan.Config) (*scan.Set, error) {
+			return &scan.Set{
+				Projects: []scan.Project{
+					{Name: "a", Documents: makeDocs("A", 3, 0, "v2")},
+				},
+				Failures: []scan.ProjectFailure{{Name: "b", Err: errors.New("offline root")}},
+			}, nil
+		})
+		s.writeBudget = budget
+
+		graphstore.SetTrussBatchControl(restartedStore, graphstore.TrussBatchControl{
+			MaxOps: 2,
+			OnBatch: func(call int, _ truss.Batch) error {
+				if call == 2 {
+					time.Sleep(2500 * time.Millisecond)
+				}
+				return nil
+			},
+		})
+		resp := restartedClient.post("/api/refresh", nil, true)
+		require.Equal(t, http.StatusGatewayTimeout, resp.Code, resp.Body.String())
+		require.Contains(t, resp.Body.String(), `"timeout"`)
 	})
 }

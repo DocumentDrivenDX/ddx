@@ -366,12 +366,18 @@ the feed boundary to ready).
     outside reader locks, using four sequential `Graph.ApplyBatch` phases (put
     nodes, put links, delete links, delete nodes) in short `local.Store.Write`
     transactions. On `Commit`, it updates `active` atomically and fsyncs the
-    store directory: if directory sync fails, `writeActiveSlot` attempts to
-    revert `active` to the previous slot (or removes it on cold start) and
-    returns `published=true` if revert fails; callers never delete a slot when
-    `published` is true and always remove superseded/failed slots through
-    `removeSlotIfInactive` after `Close` succeeds. Superseded slots are closed
-    and removed outside `Sync.mu`.
+    store directory, re-reading `active` to verify it matches the target slot.
+    Whenever any forward rename, directory sync, rollback rename/remove, or
+    rollback confirmation sync/read fails, `writeActiveSlot` returns
+    `activeSwitchUncertain`, `Commit` sets `pointerUncertain`, `Discard` keeps
+    the staging slot untouched, and later refreshes fail closed in
+    `reconcileUncertainPointer` (without deleting or mutating either slot)
+    until the on-disk pointer is durably synced, restored if needed, and
+    re-read to match `activeSlot`. On `OpenTruss`, a directory sync failure
+    when `active` is set skips abandoned-slot cleanup and marks
+    `pointerUncertain`; when `active` is absent, it returns an error without
+    touching either slot. Superseded slots are deleted only via
+    `removeSlotIfInactive` after `Close` succeeds, outside `Sync.mu`.
   - **Cross-process ownership & abandoned-slot cleanup:** `OpenTruss` holds an
     advisory flock (`slots.lock`, opened with `O_NOFOLLOW`, verified regular
     file and `os.SameFile`) from before reading `active` and cleaning up
@@ -389,10 +395,13 @@ the feed boundary to ready).
   is unset so Go heap growth stays bounded alongside the private PostgreSQL
   subprocess during large cold starts. `Sync.Refresh` has no timeout for CLI
   startup; HTTP `POST /api/refresh` scales its scan and write budget with
-  corpus size (`max(45s, items * 25ms)`) so multi-batch full-corpus slot
-  rebuilds finish while honoring shorter request deadlines, keeps lock waits and
-  commit bounded to 45 seconds, and serves `POST /api/sync` readers from the
-  active slot throughout multi-batch staging via a writer-preferring `rwLock`.
+  corpus size (`max(45s, items * 25ms)`) via `PrepareOptions.WriteBudget` and
+  `PreparedReplace.ItemCount()` — dynamically expanding as `readLiveDiff` and
+  `readRetainedProjects` stream restart-retained scopes so retained projects
+  never force a full rebuild through the 45-second floor — while honoring
+  shorter request deadlines, keeping lock waits and commit bounded to 45
+  seconds, and serving `POST /api/sync` readers from the active slot
+  throughout multi-batch staging via a writer-preferring `rwLock`.
   `Server.Serve` cancels request base contexts before calling `http.Server.Close`
   if the 5-second shutdown grace period expires so `Sync.Close` does not hang
   behind an in-flight refresh.
@@ -571,12 +580,13 @@ concurrently (`409 busy` in 1 ms):
 Prior cold-only baselines on the same invented corpus shapes measured 414.5 MB
 (25k dual-slot, 3m14s), 464.3 MB (25k pre-dual-slot with 19.8 MB payloads,
 6m17s), and 874.2 MB (100k dual-slot, 19m38s, load 16.92). Both cold starts and
-both warm multi-batch HTTP refreshes stay under the 1,200 MB simultaneous peak
-PSS cap (100k warm sits 21.2 MB below the cap because the prior `lastScan`/local
-records, incoming scan/local records, and both PostgreSQL slot processes coexist
-during staging), and the 100,000-document library publishes 37.1 MB of
-serialized Truss wire JSON (over 2× the former 16 MiB `Replace` ceiling) well
-inside the 45m50s scaled HTTP write budget. Throughput on Truss 0.2.0's current
+both warm multi-batch HTTP refreshes stay under the unchanged 1,200 MB
+simultaneous peak PSS cap. The 100k warm dual-slot refresh peaks at 1,178.8 MB (a **21.2 MB margin** below the 1,200 MB cap, measured with
+no concurrent full `/api/sync`) because the prior `lastScan`/local records,
+incoming scan/local records, and both PostgreSQL slot processes coexist during
+staging; the 100,000-document library publishes 37.1 MB of serialized Truss
+wire JSON (over 2× the former 16 MiB `Replace` ceiling) well inside the 45m50s
+scaled HTTP write budget. Throughput on Truss 0.2.0's current
 `graph_apply_batch` SQL is bounded by per-batch PL/pgSQL `jsonb[]` loop costs
 (micro-benchmark on 1,000 nodes + 2,000 links at host load 23–35: 64 ops/batch
 took 210.6 s, 128 took 101.3 s, 200 took 117.1 s, 350 took 215.5 s, and 500

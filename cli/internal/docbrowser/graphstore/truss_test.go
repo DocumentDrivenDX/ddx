@@ -738,7 +738,11 @@ func TestTrussSlotSemantics(t *testing.T) {
 	require.ElementsMatch(t, itemsB, afterItems)
 }
 
-func TestTrussSyncDirErrorDoesNotLeaveActiveAtDeletedSlot(t *testing.T) {
+// TestTrussSwitchErrorPaths walks every error path of the cold and warm
+// active-pointer switch and verifies fail-closed durability: uncertain pointer
+// states preserve both slots without deleting or mutating either until the
+// pointer is durably confirmed and reconciled.
+func TestTrussSwitchErrorPaths(t *testing.T) {
 	skipUnlessTrussHost(t)
 
 	readSlotIfExists := func(t *testing.T, storeDir string) (string, bool) {
@@ -751,7 +755,166 @@ func TestTrussSyncDirErrorDoesNotLeaveActiveAtDeletedSlot(t *testing.T) {
 		return strings.TrimSpace(string(data)), true
 	}
 
-	t.Run("cold start syncDir failure", func(t *testing.T) {
+	requireSlotNonEmpty := func(t *testing.T, storeDir, slot string) {
+		t.Helper()
+		path := filepath.Join(storeDir, slot)
+		require.DirExists(t, path, "slot %s was deleted", slot)
+		entries, err := os.ReadDir(path)
+		require.NoError(t, err)
+		require.NotEmpty(t, entries, "slot %s was emptied", slot)
+	}
+
+	makeGen := func(ver string) []Project {
+		return []Project{{
+			Name: "a",
+			Nodes: []Node{
+				testDocNode("a", "A1", "A1 "+ver),
+				testDocNode("a", "A2", "A2 "+ver),
+				testDocNode("a", "A3", "A3 "+ver),
+				testDocNode("a", "A4", "A4 "+ver),
+			},
+		}}
+	}
+
+	t.Run("cold/forward_rename_and_confirm_failures", func(t *testing.T) {
+		root := t.TempDir()
+		storeDir := filepath.Join(root, "store")
+		cacheDir := filepath.Join(root, "cache")
+		store, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+
+		// Forward rename fails, confirmation sync succeeds -> clean rollback removes slot-a.
+		SetTrussBatchControl(store, TrussBatchControl{
+			RenameActive: func(string, string) error { return errors.New("injected forward rename error") },
+		})
+		require.Error(t, store.Replace(t.Context(), makeGen("v1"), nil))
+		_, exists := readSlotIfExists(t, storeDir)
+		require.False(t, exists)
+		require.NoDirExists(t, filepath.Join(storeDir, "slot-a"))
+		_, err = store.CopyChanges(t.Context(), "", func(json.RawMessage) error { return nil })
+		require.ErrorIs(t, err, ErrNotReady)
+
+		// Forward rename fails, confirmation sync also fails -> fail closed, keep slot-a.
+		SetTrussBatchControl(store, TrussBatchControl{
+			RenameActive: func(string, string) error { return errors.New("injected forward rename error") },
+			SyncDir:      func(string) error { return errors.New("injected confirm sync error") },
+		})
+		require.Error(t, store.Replace(t.Context(), makeGen("v2"), nil))
+		requireSlotNonEmpty(t, storeDir, "slot-a")
+
+		// Retry while confirmation sync still fails -> fail closed without mutating or deleting slot-a.
+		batchCalled := false
+		SetTrussBatchControl(store, TrussBatchControl{
+			SyncDir: func(string) error { return errors.New("injected confirm sync error") },
+			OnBatch: func(int, truss.Batch) error {
+				batchCalled = true
+				return nil
+			},
+		})
+		require.Error(t, store.Replace(t.Context(), makeGen("v3"), nil))
+		require.False(t, batchCalled, "retry mutated slot-a while pointer state was uncertain")
+		requireSlotNonEmpty(t, storeDir, "slot-a")
+
+		// Clear faults -> confirms active absent and publishes cleanly.
+		SetTrussBatchControl(store, TrussBatchControl{})
+		require.NoError(t, store.Replace(t.Context(), makeGen("v3"), nil))
+		slot, ok := readSlotIfExists(t, storeDir)
+		require.True(t, ok)
+		require.Equal(t, "slot-a", slot)
+		_, items := readAllChanges(t, store, "")
+		require.Contains(t, strings.Join(items, "\n"), "A1 v3")
+	})
+
+	t.Run("cold/forward_sync_rollback_paths", func(t *testing.T) {
+		root := t.TempDir()
+		storeDir := filepath.Join(root, "store")
+		cacheDir := filepath.Join(root, "cache")
+		store, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+
+		// Forward sync fails, rollback remove succeeds, rollback sync succeeds -> clean delete.
+		syncCalls := 0
+		SetTrussBatchControl(store, TrussBatchControl{
+			SyncDir: func(string) error {
+				syncCalls++
+				if syncCalls == 1 {
+					return errors.New("injected forward sync error")
+				}
+				return nil
+			},
+		})
+		require.Error(t, store.Replace(t.Context(), makeGen("v1"), nil))
+		_, exists := readSlotIfExists(t, storeDir)
+		require.False(t, exists)
+		require.NoDirExists(t, filepath.Join(storeDir, "slot-a"))
+		_, err = store.CopyChanges(t.Context(), "", func(json.RawMessage) error { return nil })
+		require.ErrorIs(t, err, ErrNotReady)
+
+		// Forward sync fails, rollback remove succeeds, rollback sync fails -> fail closed, keep slot-a!
+		SetTrussBatchControl(store, TrussBatchControl{
+			SyncDir: func(string) error { return errors.New("injected sync error") },
+		})
+		require.Error(t, store.Replace(t.Context(), makeGen("v2"), nil))
+		requireSlotNonEmpty(t, storeDir, "slot-a")
+
+		// Retry while syncDir still fails -> fail closed without mutating or deleting slot-a.
+		batchCalled := false
+		SetTrussBatchControl(store, TrussBatchControl{
+			SyncDir: func(string) error { return errors.New("injected sync error") },
+			OnBatch: func(int, truss.Batch) error {
+				batchCalled = true
+				return nil
+			},
+		})
+		require.Error(t, store.Replace(t.Context(), makeGen("v3"), nil))
+		require.False(t, batchCalled, "retry mutated slot-a while rollback sync was unconfirmed")
+		requireSlotNonEmpty(t, storeDir, "slot-a")
+
+		// Clear syncDir, then trigger forward sync failure + rollback remove failure -> fail closed, active=slot-a.
+		SetTrussBatchControl(store, TrussBatchControl{})
+		syncCalls = 0
+		SetTrussBatchControl(store, TrussBatchControl{
+			SyncDir: func(string) error {
+				syncCalls++
+				if syncCalls == 2 {
+					return errors.New("injected forward sync error after reconcile")
+				}
+				return nil
+			},
+			RemoveActive: func(string) error { return errors.New("injected rollback remove error") },
+		})
+		require.Error(t, store.Replace(t.Context(), makeGen("v4"), nil))
+		slot, ok := readSlotIfExists(t, storeDir)
+		require.True(t, ok)
+		require.Equal(t, "slot-a", slot)
+		requireSlotNonEmpty(t, storeDir, "slot-a")
+
+		// Retry while remove still fails -> fail closed without mutating slot-a.
+		batchCalled = false
+		SetTrussBatchControl(store, TrussBatchControl{
+			RemoveActive: func(string) error { return errors.New("injected rollback remove error") },
+			OnBatch: func(int, truss.Batch) error {
+				batchCalled = true
+				return nil
+			},
+		})
+		require.Error(t, store.Replace(t.Context(), makeGen("v5"), nil))
+		require.False(t, batchCalled, "retry mutated slot-a while active still named slot-a")
+		requireSlotNonEmpty(t, storeDir, "slot-a")
+		require.NoError(t, store.Close())
+
+		// Reopen sees intact slot-a with v4.
+		reopened, err := OpenTruss(t.Context(), storeDir, cacheDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+		require.NoError(t, reopened.Replace(t.Context(), nil, []string{"a"}))
+		_, reopenedItems := readAllChanges(t, reopened, "")
+		require.Contains(t, strings.Join(reopenedItems, "\n"), "A1 v4")
+		require.NotContains(t, strings.Join(reopenedItems, "\n"), "A1 v5")
+	})
+
+	t.Run("cold/rollback_remove_recovers_before_midbatch_failure", func(t *testing.T) {
 		root := t.TempDir()
 		storeDir := filepath.Join(root, "store")
 		cacheDir := filepath.Join(root, "cache")
@@ -759,20 +922,30 @@ func TestTrussSyncDirErrorDoesNotLeaveActiveAtDeletedSlot(t *testing.T) {
 		require.NoError(t, err)
 
 		SetTrussBatchControl(store, TrussBatchControl{
-			SyncDir: func(string) error { return errors.New("injected cold syncDir error") },
+			SyncDir:      func(string) error { return errors.New("injected forward sync error") },
+			RemoveActive: func(string) error { return errors.New("injected rollback remove error") },
 		})
-		gen1 := []Project{{
-			Name:  "a",
-			Nodes: []Node{testDocNode("a", "A1", "A1 v1")},
-		}}
-		require.Error(t, store.Replace(t.Context(), gen1, nil))
-		if slot, ok := readSlotIfExists(t, storeDir); ok {
-			require.DirExists(t, filepath.Join(storeDir, slot), "active pointer points to deleted slot %s", slot)
-		} else {
-			require.NoDirExists(t, filepath.Join(storeDir, "slot-a"))
-		}
-		_, err = store.CopyChanges(t.Context(), "", func(json.RawMessage) error { return nil })
-		require.ErrorIs(t, err, ErrNotReady)
+		require.Error(t, store.Replace(t.Context(), makeGen("v1"), nil))
+		slot, ok := readSlotIfExists(t, storeDir)
+		require.True(t, ok)
+		require.Equal(t, "slot-a", slot)
+		requireSlotNonEmpty(t, storeDir, "slot-a")
+
+		// Clear pointer faults; fail retry mid-batch on batch 2.
+		// Reconcile must durably remove active before mutating slot-a.
+		SetTrussBatchControl(store, TrussBatchControl{
+			MaxOps: 2,
+			OnBatch: func(call int, _ truss.Batch) error {
+				if call == 2 {
+					return errors.New("injected mid-batch error")
+				}
+				return nil
+			},
+		})
+		require.Error(t, store.Replace(t.Context(), makeGen("v2"), nil))
+		_, exists := readSlotIfExists(t, storeDir)
+		require.False(t, exists, "active still pointed to slot-a after mid-batch retry failure")
+		require.NoDirExists(t, filepath.Join(storeDir, "slot-a"))
 		require.NoError(t, store.Close())
 
 		reopened, err := OpenTruss(t.Context(), storeDir, cacheDir)
@@ -782,117 +955,297 @@ func TestTrussSyncDirErrorDoesNotLeaveActiveAtDeletedSlot(t *testing.T) {
 		require.ErrorIs(t, err, ErrNotReady)
 	})
 
-	t.Run("warm multi-batch syncDir failure reverts active", func(t *testing.T) {
+	t.Run("warm/commit_cancel_and_forward_rename_failures", func(t *testing.T) {
 		root := t.TempDir()
 		storeDir := filepath.Join(root, "store")
 		cacheDir := filepath.Join(root, "cache")
 		store, err := OpenTruss(t.Context(), storeDir, cacheDir)
 		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
 
-		gen1 := []Project{{
-			Name: "a",
-			Nodes: []Node{
-				testDocNode("a", "A1", "A1 v1"),
-				testDocNode("a", "A2", "A2 v1"),
-				testDocNode("a", "A3", "A3 v1"),
-				testDocNode("a", "A4", "A4 v1"),
-			},
-		}}
-		require.NoError(t, store.Replace(t.Context(), gen1, nil))
-		slot, ok := readSlotIfExists(t, storeDir)
-		require.True(t, ok)
-		require.Equal(t, "slot-a", slot)
+		require.NoError(t, store.Replace(t.Context(), makeGen("v1"), nil))
 		pos1, items1 := readAllChanges(t, store, "")
 
-		gen2 := []Project{{
-			Name: "a",
-			Nodes: []Node{
-				testDocNode("a", "A1", "A1 v2"),
-				testDocNode("a", "A2", "A2 v2"),
-				testDocNode("a", "A3", "A3 v2"),
-				testDocNode("a", "A4", "A4 v2"),
-			},
-		}}
-		SetTrussBatchControl(store, TrussBatchControl{
-			MaxOps:  2,
-			SyncDir: func(string) error { return errors.New("injected warm syncDir error") },
-		})
-		require.Error(t, store.Replace(t.Context(), gen2, nil))
-		slot, ok = readSlotIfExists(t, storeDir)
+		// Commit canceled before pointer rename -> slot-b cleaned up, slot-a intact.
+		ts := store.(*trussStore)
+		prepared, err := ts.PrepareReplace(t.Context(), makeGen("v2"), nil, PrepareOptions{ForceStage: true})
+		require.NoError(t, err)
+		canceledCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+		require.ErrorIs(t, prepared.Commit(canceledCtx), context.Canceled)
+		prepared.Discard()
+		slot, ok := readSlotIfExists(t, storeDir)
 		require.True(t, ok)
-		require.DirExists(t, filepath.Join(storeDir, slot), "active pointer points to deleted slot %s", slot)
 		require.Equal(t, "slot-a", slot)
 		require.NoDirExists(t, filepath.Join(storeDir, "slot-b"))
 		afterPos, afterItems := readAllChanges(t, store, "")
 		require.Equal(t, pos1, afterPos)
 		require.ElementsMatch(t, items1, afterItems)
-		require.NoError(t, store.Close())
 
-		reopened, err := OpenTruss(t.Context(), storeDir, cacheDir)
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-		require.NoError(t, reopened.Replace(t.Context(), nil, []string{"a"}))
-		_, reopenedItems := readAllChanges(t, reopened, "")
-		require.Contains(t, strings.Join(reopenedItems, "\n"), "A1 v1")
-		require.NotContains(t, strings.Join(reopenedItems, "\n"), "A1 v2")
+		// Forward rename fails, confirmation sync succeeds -> slot-b deleted, slot-a intact.
+		SetTrussBatchControl(store, TrussBatchControl{
+			MaxOps:       2,
+			RenameActive: func(string, string) error { return errors.New("injected forward rename error") },
+		})
+		require.Error(t, store.Replace(t.Context(), makeGen("v2"), nil))
+		slot, ok = readSlotIfExists(t, storeDir)
+		require.True(t, ok)
+		require.Equal(t, "slot-a", slot)
+		require.NoDirExists(t, filepath.Join(storeDir, "slot-b"))
+
+		// Forward rename fails, confirmation sync also fails -> fail closed, keep slot-b.
+		SetTrussBatchControl(store, TrussBatchControl{
+			MaxOps:       2,
+			RenameActive: func(string, string) error { return errors.New("injected forward rename error") },
+			SyncDir:      func(string) error { return errors.New("injected confirm sync error") },
+		})
+		require.Error(t, store.Replace(t.Context(), makeGen("v2"), nil))
+		requireSlotNonEmpty(t, storeDir, "slot-b")
+
+		// Both single-batch and multi-batch retries fail closed while syncDir fails.
+		batchCalled := false
+		SetTrussBatchControl(store, TrussBatchControl{
+			SyncDir: func(string) error { return errors.New("injected confirm sync error") },
+			OnBatch: func(int, truss.Batch) error {
+				batchCalled = true
+				return nil
+			},
+		})
+		singleEdit := makeGen("v1")
+		singleEdit[0].Nodes[0] = testDocNode("a", "A1", "A1 single")
+		require.Error(t, store.Replace(t.Context(), singleEdit, nil))
+		require.False(t, batchCalled, "single-batch retry mutated slot-a while pointer was uncertain")
+		SetTrussBatchControl(store, TrussBatchControl{
+			MaxOps:  2,
+			SyncDir: func(string) error { return errors.New("injected confirm sync error") },
+			OnBatch: func(int, truss.Batch) error {
+				batchCalled = true
+				return nil
+			},
+		})
+		require.Error(t, store.Replace(t.Context(), makeGen("v3"), nil))
+		require.False(t, batchCalled, "multi-batch retry mutated slot-b while pointer was uncertain")
+		requireSlotNonEmpty(t, storeDir, "slot-b")
+
+		// Clear faults -> confirms active=slot-a and succeeds cleanly on slot-b.
+		SetTrussBatchControl(store, TrussBatchControl{MaxOps: 2})
+		require.NoError(t, store.Replace(t.Context(), makeGen("v3"), nil))
+		slot, ok = readSlotIfExists(t, storeDir)
+		require.True(t, ok)
+		require.Equal(t, "slot-b", slot)
+		require.NoDirExists(t, filepath.Join(storeDir, "slot-a"))
+		_, items3 := readAllChanges(t, store, "")
+		require.Contains(t, strings.Join(items3, "\n"), "A1 v3")
 	})
 
-	t.Run("warm multi-batch syncDir and revert failure keeps active slot on disk", func(t *testing.T) {
+	t.Run("warm/rollback_sync_succeeds_vs_fails", func(t *testing.T) {
 		root := t.TempDir()
 		storeDir := filepath.Join(root, "store")
 		cacheDir := filepath.Join(root, "cache")
 		store, err := OpenTruss(t.Context(), storeDir, cacheDir)
 		require.NoError(t, err)
-		t.Cleanup(func() {
-			_ = os.Chmod(storeDir, 0o700)
-			_ = store.Close()
-		})
+		t.Cleanup(func() { _ = store.Close() })
 
-		gen1 := []Project{{
-			Name: "a",
-			Nodes: []Node{
-				testDocNode("a", "A1", "A1 v1"),
-				testDocNode("a", "A2", "A2 v1"),
-				testDocNode("a", "A3", "A3 v1"),
-				testDocNode("a", "A4", "A4 v1"),
-			},
-		}}
-		require.NoError(t, store.Replace(t.Context(), gen1, nil))
+		require.NoError(t, store.Replace(t.Context(), makeGen("v1"), nil))
+		pos1, items1 := readAllChanges(t, store, "")
 
-		gen2 := []Project{{
-			Name: "a",
-			Nodes: []Node{
-				testDocNode("a", "A1", "A1 v2"),
-				testDocNode("a", "A2", "A2 v2"),
-				testDocNode("a", "A3", "A3 v2"),
-				testDocNode("a", "A4", "A4 v2"),
-			},
-		}}
+		// Forward sync fails, rollback rename succeeds, rollback sync succeeds -> clean rollback.
+		syncCalls := 0
 		SetTrussBatchControl(store, TrussBatchControl{
 			MaxOps: 2,
-			SyncDir: func(dir string) error {
-				require.NoError(t, os.Chmod(dir, 0o500))
-				return errors.New("injected unrecoverable syncDir error")
+			SyncDir: func(string) error {
+				syncCalls++
+				if syncCalls == 1 {
+					return errors.New("injected forward sync error")
+				}
+				return nil
 			},
 		})
-		err = store.Replace(t.Context(), gen2, nil)
-		require.NoError(t, os.Chmod(storeDir, 0o700))
-		require.Error(t, err)
+		require.Error(t, store.Replace(t.Context(), makeGen("v2"), nil))
 		slot, ok := readSlotIfExists(t, storeDir)
 		require.True(t, ok)
-		require.Equal(t, "slot-b", slot)
-		require.DirExists(t, filepath.Join(storeDir, "slot-b"), "active pointer points to deleted slot-b")
-		entries, readErr := os.ReadDir(filepath.Join(storeDir, "slot-b"))
-		require.NoError(t, readErr)
-		require.NotEmpty(t, entries, "active slot-b was emptied after failed syncDir/revert")
-		require.NoError(t, store.Close())
+		require.Equal(t, "slot-a", slot)
+		require.NoDirExists(t, filepath.Join(storeDir, "slot-b"))
+		afterPos, afterItems := readAllChanges(t, store, "")
+		require.Equal(t, pos1, afterPos)
+		require.ElementsMatch(t, items1, afterItems)
 
-		reopened, err := OpenTruss(t.Context(), storeDir, cacheDir)
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-		require.NoError(t, reopened.Replace(t.Context(), nil, []string{"a"}))
-		_, reopenedItems := readAllChanges(t, reopened, "")
-		require.Contains(t, strings.Join(reopenedItems, "\n"), "A1 v2")
+		// Forward sync fails, rollback rename succeeds, rollback sync fails -> fail closed, keep slot-b!
+		SetTrussBatchControl(store, TrussBatchControl{
+			MaxOps:  2,
+			SyncDir: func(string) error { return errors.New("injected sync error") },
+		})
+		require.Error(t, store.Replace(t.Context(), makeGen("v2"), nil))
+		requireSlotNonEmpty(t, storeDir, "slot-b")
+
+		// Single-batch and multi-batch retries fail closed while syncDir fails.
+		batchCalled := false
+		SetTrussBatchControl(store, TrussBatchControl{
+			SyncDir: func(string) error { return errors.New("injected sync error") },
+			OnBatch: func(int, truss.Batch) error {
+				batchCalled = true
+				return nil
+			},
+		})
+		singleEdit := makeGen("v1")
+		singleEdit[0].Nodes[0] = testDocNode("a", "A1", "A1 single")
+		require.Error(t, store.Replace(t.Context(), singleEdit, nil))
+		require.False(t, batchCalled, "single-batch retry ran while rollback sync was unconfirmed")
+
+		SetTrussBatchControl(store, TrussBatchControl{
+			MaxOps:  2,
+			SyncDir: func(string) error { return errors.New("injected sync error") },
+			OnBatch: func(int, truss.Batch) error {
+				batchCalled = true
+				return nil
+			},
+		})
+		require.Error(t, store.Replace(t.Context(), makeGen("v3"), nil))
+		require.False(t, batchCalled, "multi-batch retry mutated slot-b while rollback sync was unconfirmed")
+		requireSlotNonEmpty(t, storeDir, "slot-b")
+		afterPos, afterItems = readAllChanges(t, store, "")
+		require.Equal(t, pos1, afterPos)
+		require.ElementsMatch(t, items1, afterItems)
+
+		// Clear syncDir -> confirms active=slot-a durably and swaps cleanly to slot-b with v3.
+		SetTrussBatchControl(store, TrussBatchControl{MaxOps: 2})
+		require.NoError(t, store.Replace(t.Context(), makeGen("v3"), nil))
+		slot, ok = readSlotIfExists(t, storeDir)
+		require.True(t, ok)
+		require.Equal(t, "slot-b", slot)
+		require.NoDirExists(t, filepath.Join(storeDir, "slot-a"))
+		_, items3 := readAllChanges(t, store, "")
+		require.Contains(t, strings.Join(items3, "\n"), "A1 v3")
+	})
+
+	t.Run("warm/rollback_rename_fails_fail_closed_and_recovery", func(t *testing.T) {
+		t.Run("fail closed and reopen intact slot-b", func(t *testing.T) {
+			root := t.TempDir()
+			storeDir := filepath.Join(root, "store")
+			cacheDir := filepath.Join(root, "cache")
+			store, err := OpenTruss(t.Context(), storeDir, cacheDir)
+			require.NoError(t, err)
+
+			require.NoError(t, store.Replace(t.Context(), makeGen("v1"), nil))
+			pos1, items1 := readAllChanges(t, store, "")
+
+			renameCalls := 0
+			SetTrussBatchControl(store, TrussBatchControl{
+				MaxOps:  2,
+				SyncDir: func(string) error { return errors.New("injected forward sync error") },
+				RenameActive: func(oldPath, newPath string) error {
+					renameCalls++
+					if renameCalls == 2 {
+						return errors.New("injected rollback rename error")
+					}
+					return os.Rename(oldPath, newPath)
+				},
+			})
+			require.Error(t, store.Replace(t.Context(), makeGen("v2"), nil))
+			slot, ok := readSlotIfExists(t, storeDir)
+			require.True(t, ok)
+			require.Equal(t, "slot-b", slot)
+			requireSlotNonEmpty(t, storeDir, "slot-b")
+
+			// Both single-batch and multi-batch retries fail closed while rollback rename fails.
+			batchCalled := false
+			SetTrussBatchControl(store, TrussBatchControl{
+				RenameActive: func(string, string) error { return errors.New("injected rollback rename error") },
+				OnBatch: func(int, truss.Batch) error {
+					batchCalled = true
+					return nil
+				},
+			})
+			singleEdit := makeGen("v1")
+			singleEdit[0].Nodes[0] = testDocNode("a", "A1", "A1 v3")
+			require.Error(t, store.Replace(t.Context(), singleEdit, nil))
+			require.False(t, batchCalled, "single-batch retry ran while on-disk pointer named slot-b")
+
+			SetTrussBatchControl(store, TrussBatchControl{
+				MaxOps:       2,
+				RenameActive: func(string, string) error { return errors.New("injected rollback rename error") },
+				OnBatch: func(int, truss.Batch) error {
+					batchCalled = true
+					return nil
+				},
+			})
+			require.Error(t, store.Replace(t.Context(), makeGen("v3"), nil))
+			require.False(t, batchCalled, "multi-batch retry mutated slot-b while on-disk pointer named slot-b")
+			requireSlotNonEmpty(t, storeDir, "slot-b")
+			afterPos, afterItems := readAllChanges(t, store, "")
+			require.Equal(t, pos1, afterPos)
+			require.ElementsMatch(t, items1, afterItems)
+			require.NoError(t, store.Close())
+
+			// Reopen reads active=slot-b and retains intact gen 2 (no v3 mutation).
+			reopened, err := OpenTruss(t.Context(), storeDir, cacheDir)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+			require.NoError(t, reopened.Replace(t.Context(), nil, []string{"a"}))
+			_, reopenedItems := readAllChanges(t, reopened, "")
+			joined := strings.Join(reopenedItems, "\n")
+			require.Contains(t, joined, "A1 v2")
+			require.NotContains(t, joined, "A1 v3")
+		})
+
+		t.Run("recovers active to slot-a before mid-batch retry failure", func(t *testing.T) {
+			root := t.TempDir()
+			storeDir := filepath.Join(root, "store")
+			cacheDir := filepath.Join(root, "cache")
+			store, err := OpenTruss(t.Context(), storeDir, cacheDir)
+			require.NoError(t, err)
+
+			require.NoError(t, store.Replace(t.Context(), makeGen("v1"), nil))
+			pos1, items1 := readAllChanges(t, store, "")
+
+			renameCalls := 0
+			SetTrussBatchControl(store, TrussBatchControl{
+				MaxOps:  2,
+				SyncDir: func(string) error { return errors.New("injected forward sync error") },
+				RenameActive: func(oldPath, newPath string) error {
+					renameCalls++
+					if renameCalls == 2 {
+						return errors.New("injected rollback rename error")
+					}
+					return os.Rename(oldPath, newPath)
+				},
+			})
+			require.Error(t, store.Replace(t.Context(), makeGen("v2"), nil))
+			slot, ok := readSlotIfExists(t, storeDir)
+			require.True(t, ok)
+			require.Equal(t, "slot-b", slot)
+
+			// Clear pointer faults; fail retry mid-batch on batch 2.
+			// Reconcile must durably restore active=slot-a before touching slot-b.
+			SetTrussBatchControl(store, TrussBatchControl{
+				MaxOps: 2,
+				OnBatch: func(call int, _ truss.Batch) error {
+					if call == 2 {
+						return errors.New("injected mid-batch error")
+					}
+					return nil
+				},
+			})
+			require.Error(t, store.Replace(t.Context(), makeGen("v3"), nil))
+			slot, ok = readSlotIfExists(t, storeDir)
+			require.True(t, ok)
+			require.Equal(t, "slot-a", slot)
+			require.NoDirExists(t, filepath.Join(storeDir, "slot-b"))
+			afterPos, afterItems := readAllChanges(t, store, "")
+			require.Equal(t, pos1, afterPos)
+			require.ElementsMatch(t, items1, afterItems)
+			require.NoError(t, store.Close())
+
+			reopened, err := OpenTruss(t.Context(), storeDir, cacheDir)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+			require.NoError(t, reopened.Replace(t.Context(), nil, []string{"a"}))
+			_, reopenedItems := readAllChanges(t, reopened, "")
+			joined := strings.Join(reopenedItems, "\n")
+			require.Contains(t, joined, "A1 v1")
+			require.NotContains(t, joined, "A1 v2")
+			require.NotContains(t, joined, "A1 v3")
+		})
 	})
 }
 

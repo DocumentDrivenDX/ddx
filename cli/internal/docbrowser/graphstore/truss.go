@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -70,9 +71,11 @@ var (
 // TrussBatchControl configures per-batch limits and fault-injection hooks
 // on a real Truss store for deterministic tests.
 type TrussBatchControl struct {
-	MaxOps  int
-	OnBatch func(call int, batch truss.Batch) error
-	SyncDir func(dir string) error
+	MaxOps       int
+	OnBatch      func(call int, batch truss.Batch) error
+	SyncDir      func(dir string) error
+	RenameActive func(oldPath, newPath string) error
+	RemoveActive func(path string) error
 }
 
 // SetTrussBatchControl attaches test batch controls to a Truss ManagedStore.
@@ -87,28 +90,60 @@ func SetTrussBatchControl(store ManagedStore, ctrl TrussBatchControl) {
 	ts.customBatchOps = ctrl.MaxOps > 0
 	ts.onBatch = ctrl.OnBatch
 	ts.syncDirFn = ctrl.SyncDir
+	ts.renameActiveFn = ctrl.RenameActive
+	ts.removeActiveFn = ctrl.RemoveActive
 }
 
 type trussStore struct {
-	dir            string
-	cache          string
-	catalog        *truss.Catalog
-	run            string
-	lock           *slotLock
-	writeMu        rwLock
-	mu             rwLock
-	active         *local.Store
-	activeSlot     string
-	staging        *local.Store
-	stagingSlot    string
-	closed         bool
-	generation     uint64
-	batchMaxBytes  int
-	batchMaxOps    int
-	customBatchOps bool
-	onBatch        func(call int, batch truss.Batch) error
-	syncDirFn      func(string) error
+	dir              string
+	cache            string
+	catalog          *truss.Catalog
+	run              string
+	lock             *slotLock
+	writeMu          rwLock
+	mu               rwLock
+	active           *local.Store
+	activeSlot       string
+	staging          *local.Store
+	stagingSlot      string
+	pointerUncertain bool
+	closed           bool
+	generation       uint64
+	batchMaxBytes    int
+	batchMaxOps      int
+	customBatchOps   bool
+	onBatch          func(call int, batch truss.Batch) error
+	syncDirFn        func(string) error
+	renameActiveFn   func(oldPath, newPath string) error
+	removeActiveFn   func(path string) error
 }
+
+type pointerOps struct {
+	sync   func(dir string) error
+	rename func(oldPath, newPath string) error
+	remove func(path string) error
+}
+
+func (p pointerOps) normalized() pointerOps {
+	if p.sync == nil {
+		p.sync = syncDir
+	}
+	if p.rename == nil {
+		p.rename = os.Rename
+	}
+	if p.remove == nil {
+		p.remove = os.Remove
+	}
+	return p
+}
+
+type activeSwitchState uint8
+
+const (
+	activeSwitchUnchanged activeSwitchState = iota
+	activeSwitchCommitted
+	activeSwitchUncertain
+)
 
 func otherSlot(slot string) string {
 	if slot == slotA {
@@ -161,10 +196,14 @@ func removeSlotIfInactive(dir, slot string) {
 	_ = os.RemoveAll(filepath.Join(dir, slot))
 }
 
-func renameActivePointer(dir, slot string) error {
+// renameActivePointer writes slot to a synced temp file and renames it onto
+// active. It returns renameAttempted=true once ops.rename has been invoked so
+// callers know whether the directory entry might already have changed.
+func renameActivePointer(dir, slot string, ops pointerOps) (bool, error) {
+	ops = ops.normalized()
 	tmp, err := os.CreateTemp(dir, ".active-*.tmp")
 	if err != nil {
-		return err
+		return false, err
 	}
 	tmpName := tmp.Name()
 	cleanup := true
@@ -175,57 +214,129 @@ func renameActivePointer(dir, slot string) error {
 	}()
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
-		return err
+		return false, err
 	}
 	if _, err := tmp.WriteString(slot + "\n"); err != nil {
 		_ = tmp.Close()
-		return err
+		return false, err
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return err
+		return false, err
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return false, err
 	}
-	if err := os.Rename(tmpName, filepath.Join(dir, activeSlotFile)); err != nil {
-		return err
+	if err := ops.rename(tmpName, filepath.Join(dir, activeSlotFile)); err != nil {
+		return true, err
 	}
 	cleanup = false
+	return true, nil
+}
+
+func confirmActivePointer(dir, wantSlot string, ops pointerOps) error {
+	ops = ops.normalized()
+	if err := ops.sync(dir); err != nil {
+		return err
+	}
+	cur, err := readActiveSlot(dir)
+	if err != nil {
+		return err
+	}
+	if cur != wantSlot {
+		return fmt.Errorf("active slot pointer %q does not match expected %q", cur, wantSlot)
+	}
 	return nil
 }
 
 // writeActiveSlot atomically updates the active slot pointer and fsyncs dir.
-// It returns published=true whenever active on disk points (or may still point)
-// to slot; callers must never remove slot when published is true.
-func writeActiveSlot(dir, slot, prevSlot string, syncFn func(string) error) (bool, error) {
-	if slot != slotA && slot != slotB {
-		return false, fmt.Errorf("invalid Truss slot %q", slot)
+// Whenever the on-disk pointer cannot be durably confirmed at either targetSlot
+// or prevSlot, it returns activeSwitchUncertain so callers fail closed without
+// deleting or mutating either slot.
+func writeActiveSlot(dir, targetSlot, prevSlot string, ops pointerOps) (activeSwitchState, error) {
+	ops = ops.normalized()
+	if targetSlot != slotA && targetSlot != slotB {
+		return activeSwitchUnchanged, fmt.Errorf("invalid Truss slot %q", targetSlot)
 	}
-	if err := renameActivePointer(dir, slot); err != nil {
-		return false, err
+	attempted, err := renameActivePointer(dir, targetSlot, ops)
+	if err != nil {
+		if !attempted {
+			return activeSwitchUnchanged, err
+		}
+		if confirmErr := confirmActivePointer(dir, prevSlot, ops); confirmErr != nil {
+			return activeSwitchUncertain, errors.Join(err, confirmErr)
+		}
+		return activeSwitchUnchanged, err
 	}
-	if syncFn == nil {
-		syncFn = syncDir
-	}
-	syncErr := syncFn(dir)
+	syncErr := ops.sync(dir)
 	if syncErr == nil {
-		return true, nil
+		cur, readErr := readActiveSlot(dir)
+		if readErr != nil {
+			return activeSwitchUncertain, readErr
+		}
+		if cur != targetSlot {
+			return activeSwitchUncertain, fmt.Errorf("active slot pointer %q does not match committed %q", cur, targetSlot)
+		}
+		return activeSwitchCommitted, nil
 	}
 	var revertErr error
 	if prevSlot == "" {
-		err := os.Remove(filepath.Join(dir, activeSlotFile))
+		err := ops.remove(filepath.Join(dir, activeSlotFile))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			revertErr = err
 		}
 	} else {
-		revertErr = renameActivePointer(dir, prevSlot)
+		_, revertErr = renameActivePointer(dir, prevSlot, ops)
 	}
 	if revertErr != nil {
-		return true, errors.Join(syncErr, revertErr)
+		return activeSwitchUncertain, errors.Join(syncErr, revertErr)
 	}
-	_ = syncFn(dir)
-	return false, syncErr
+	if confirmErr := confirmActivePointer(dir, prevSlot, ops); confirmErr != nil {
+		return activeSwitchUncertain, errors.Join(syncErr, confirmErr)
+	}
+	return activeSwitchUnchanged, syncErr
+}
+
+// reconcileUncertainPointer durably confirms or restores the on-disk active
+// pointer to activeSlot before any slot may be deleted or mutated. Callers
+// must hold s.writeMu.
+func (s *trussStore) reconcileUncertainPointer(ctx context.Context, activeSlot string, ops pointerOps) error {
+	ops = ops.normalized()
+	if err := ops.sync(s.dir); err != nil {
+		return fmt.Errorf("confirm Truss active pointer: %w", err)
+	}
+	diskSlot, err := readActiveSlot(s.dir)
+	if err != nil {
+		return fmt.Errorf("read Truss active pointer: %w", err)
+	}
+	if diskSlot != activeSlot {
+		if activeSlot == "" {
+			if err := ops.remove(filepath.Join(s.dir, activeSlotFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("remove uncertain Truss active pointer: %w", err)
+			}
+		} else {
+			st, err := os.Stat(filepath.Join(s.dir, activeSlot))
+			if err != nil || !st.IsDir() {
+				return fmt.Errorf("restore Truss active pointer to missing slot %s", activeSlot)
+			}
+			if _, err := renameActivePointer(s.dir, activeSlot, ops); err != nil {
+				return fmt.Errorf("restore Truss active pointer to %s: %w", activeSlot, err)
+			}
+		}
+		if err := confirmActivePointer(s.dir, activeSlot, ops); err != nil {
+			return fmt.Errorf("confirm restored Truss active pointer: %w", err)
+		}
+	}
+	if err := s.mu.Lock(ctx); err != nil {
+		return err
+	}
+	if s.closed {
+		s.mu.Unlock()
+		return errors.New("truss store closed")
+	}
+	s.pointerUncertain = false
+	s.mu.Unlock()
+	return nil
 }
 
 func cleanupTempActiveFiles(dir string) {
@@ -311,24 +422,31 @@ func OpenTruss(ctx context.Context, dir, cache string) (ManagedStore, error) {
 		return nil, err
 	}
 	cleanupTempActiveFiles(dir)
+	syncErr := syncDir(dir)
 	if activeSlot != "" {
 		activeDB, err := openLocalSlot(ctx, filepath.Join(dir, activeSlot), cache, catalog)
 		if err != nil {
 			return nil, err
 		}
-		cleanupAbandonedSlot(ctx, dir, otherSlot(activeSlot), cache, catalog)
+		if syncErr == nil {
+			cleanupAbandonedSlot(ctx, dir, otherSlot(activeSlot), cache, catalog)
+		}
 		releaseLock = false
 		return &trussStore{
-			dir:           dir,
-			cache:         cache,
-			catalog:       catalog,
-			run:           rand.Text(),
-			lock:          lock,
-			active:        activeDB,
-			activeSlot:    activeSlot,
-			batchMaxBytes: truss.BatchDefaultBytes,
-			batchMaxOps:   defaultBatchOps,
+			dir:              dir,
+			cache:            cache,
+			catalog:          catalog,
+			run:              rand.Text(),
+			lock:             lock,
+			active:           activeDB,
+			activeSlot:       activeSlot,
+			pointerUncertain: syncErr != nil,
+			batchMaxBytes:    truss.BatchDefaultBytes,
+			batchMaxOps:      defaultBatchOps,
 		}, nil
+	}
+	if syncErr != nil {
+		return nil, fmt.Errorf("confirm Truss store directory: %w", syncErr)
 	}
 	cleanupAbandonedSlot(ctx, dir, slotA, cache, catalog)
 	cleanupAbandonedSlot(ctx, dir, slotB, cache, catalog)
@@ -389,11 +507,108 @@ type retainedLink struct {
 }
 
 type liveDiff struct {
-	ready       bool
-	nodeDigests map[[2]string]payloadDigest
-	linkDigests map[string]linkDigest
-	deleteNodes [][2]string
-	deleteLinks []string
+	ready         bool
+	liveItems     int
+	retainedItems int
+	nodeDigests   map[[2]string]payloadDigest
+	linkDigests   map[string]linkDigest
+	deleteNodes   [][2]string
+	deleteLinks   []string
+}
+
+type writeBudget struct {
+	ctx      context.Context
+	cancel   context.CancelCauseFunc
+	budgetFn func(itemCount int) time.Duration
+	start    time.Time
+	mu       sync.Mutex
+	maxItems int
+	timer    *time.Timer
+	stopped  bool
+}
+
+func newWriteBudget(parent context.Context, initialItems int, budgetFn func(itemCount int) time.Duration) *writeBudget {
+	if budgetFn == nil {
+		return &writeBudget{ctx: parent}
+	}
+	ctx, cancel := context.WithCancelCause(parent)
+	b := &writeBudget{
+		ctx:      ctx,
+		cancel:   cancel,
+		budgetFn: budgetFn,
+		start:    time.Now(),
+		maxItems: initialItems,
+	}
+	b.mu.Lock()
+	b.timer = time.AfterFunc(budgetFn(initialItems), func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.stopped {
+			return
+		}
+		if elapsed := time.Since(b.start); elapsed < b.budgetFn(b.maxItems) {
+			b.timer.Reset(b.budgetFn(b.maxItems) - elapsed)
+			return
+		}
+		b.cancel(context.DeadlineExceeded)
+	})
+	b.mu.Unlock()
+	return b
+}
+
+func (b *writeBudget) Ctx() context.Context { return b.ctx }
+
+func (b *writeBudget) NoteItems(items int) {
+	if b.budgetFn == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.stopped || items <= b.maxItems {
+		return
+	}
+	oldBudget := b.budgetFn(b.maxItems)
+	newBudget := b.budgetFn(items)
+	b.maxItems = items
+	if newBudget <= oldBudget {
+		return
+	}
+	rem := newBudget - time.Since(b.start)
+	if rem <= 0 {
+		b.timer.Stop()
+		b.cancel(context.DeadlineExceeded)
+		return
+	}
+	b.timer.Reset(rem)
+}
+
+func (b *writeBudget) Close() {
+	if b.budgetFn == nil {
+		return
+	}
+	b.mu.Lock()
+	b.stopped = true
+	b.timer.Stop()
+	b.cancel(nil)
+	b.mu.Unlock()
+}
+
+func (b *writeBudget) Err(err error) error {
+	if err == nil || b.budgetFn == nil {
+		return err
+	}
+	if b.ctx.Err() != nil {
+		return context.Cause(b.ctx)
+	}
+	return err
+}
+
+func countProjectItems(projects []Project) int {
+	total := 0
+	for _, p := range projects {
+		total += len(p.Nodes) + len(p.Links)
+	}
+	return total
 }
 
 func digestBytes(b []byte) payloadDigest {
@@ -420,16 +635,19 @@ type trussPreparedReplace struct {
 	store     *trussStore
 	done      bool
 	kind      string // "noop", "single", "cold", "warm"
+	itemCount int
 	single    truss.Batch
 	singleOps int
 	stageDB   *local.Store
 	stageSlot string
 	execBatch func(context.Context, *local.Store, truss.Batch) error
-	syncDirFn func(string) error
+	ptrOps    pointerOps
 	oldActive *local.Store
 	oldSlot   string
 	keepStage bool
 }
+
+func (p *trussPreparedReplace) ItemCount() int { return p.itemCount }
 
 func (p *trussPreparedReplace) Commit(ctx context.Context) error {
 	s := p.store
@@ -478,22 +696,27 @@ func (p *trussPreparedReplace) Commit(ctx context.Context) error {
 			s.mu.Unlock()
 			return errors.New("truss store closed")
 		}
-		published, err := writeActiveSlot(s.dir, p.stageSlot, "", p.syncDirFn)
-		if published {
+		state, err := writeActiveSlot(s.dir, p.stageSlot, "", p.ptrOps)
+		switch state {
+		case activeSwitchCommitted:
+			s.active = s.staging
+			s.activeSlot = s.stagingSlot
+			s.staging = nil
+			s.stagingSlot = ""
+			s.generation++
+			p.stageDB = nil
+			s.mu.Unlock()
+			return nil
+		case activeSwitchUncertain:
 			p.keepStage = true
-		}
-		if err != nil {
+			s.pointerUncertain = true
+			s.mu.Unlock()
+			return err
+		default:
+			p.keepStage = false
 			s.mu.Unlock()
 			return err
 		}
-		s.active = s.staging
-		s.activeSlot = s.stagingSlot
-		s.staging = nil
-		s.stagingSlot = ""
-		s.generation++
-		p.stageDB = nil
-		s.mu.Unlock()
-		return nil
 
 	case "warm":
 		if err := s.mu.Lock(ctx); err != nil {
@@ -503,21 +726,26 @@ func (p *trussPreparedReplace) Commit(ctx context.Context) error {
 			s.mu.Unlock()
 			return errors.New("truss store closed")
 		}
-		published, err := writeActiveSlot(s.dir, p.stageSlot, s.activeSlot, p.syncDirFn)
-		if published {
+		state, err := writeActiveSlot(s.dir, p.stageSlot, s.activeSlot, p.ptrOps)
+		switch state {
+		case activeSwitchCommitted:
+			p.oldActive, p.oldSlot = s.active, s.activeSlot
+			s.active = p.stageDB
+			s.activeSlot = p.stageSlot
+			s.generation++
+			p.stageDB = nil
+			s.mu.Unlock()
+			return nil
+		case activeSwitchUncertain:
 			p.keepStage = true
-		}
-		if err != nil {
+			s.pointerUncertain = true
+			s.mu.Unlock()
+			return err
+		default:
+			p.keepStage = false
 			s.mu.Unlock()
 			return err
 		}
-		p.oldActive, p.oldSlot = s.active, s.activeSlot
-		s.active = p.stageDB
-		s.activeSlot = p.stageSlot
-		s.generation++
-		p.stageDB = nil
-		s.mu.Unlock()
-		return nil
 
 	default:
 		return fmt.Errorf("unknown prepared replace kind %q", p.kind)
@@ -553,7 +781,7 @@ func (p *trussPreparedReplace) Discard() {
 
 func (s *trussStore) Replace(ctx context.Context, projects []Project, retain []string) error {
 	for attempt := 0; attempt < 2; attempt++ {
-		prepared, err := s.PrepareReplace(ctx, projects, retain, attempt > 0)
+		prepared, err := s.PrepareReplace(ctx, projects, retain, PrepareOptions{ForceStage: attempt > 0})
 		if err != nil {
 			return err
 		}
@@ -567,15 +795,20 @@ func (s *trussStore) Replace(ctx context.Context, projects []Project, retain []s
 	return ErrRetryStaged
 }
 
-func (s *trussStore) PrepareReplace(ctx context.Context, projects []Project, retain []string, forceStage bool) (PreparedReplace, error) {
+func (s *trussStore) PrepareReplace(ctx context.Context, projects []Project, retain []string, opts PrepareOptions) (PreparedReplace, error) {
 	if err := validateProjects(ctx, projects); err != nil {
 		return nil, err
 	}
 	if err := validateTrussProjects(ctx, projects); err != nil {
 		return nil, err
 	}
-	if err := s.writeMu.Lock(ctx); err != nil {
-		return nil, err
+	desiredItems := countProjectItems(projects)
+	budget := newWriteBudget(ctx, max(desiredItems, opts.MinItems), opts.WriteBudget)
+	defer budget.Close()
+	wctx := budget.Ctx()
+
+	if err := s.writeMu.Lock(wctx); err != nil {
+		return nil, budget.Err(err)
 	}
 	unlockWrite := true
 	defer func() {
@@ -584,15 +817,29 @@ func (s *trussStore) PrepareReplace(ctx context.Context, projects []Project, ret
 		}
 	}()
 
-	if err := s.mu.RLock(ctx); err != nil {
-		return nil, err
+	if err := s.mu.RLock(wctx); err != nil {
+		return nil, budget.Err(err)
 	}
 	closed := s.closed
 	active := s.active
 	activeSlot := s.activeSlot
+	pointerUncertain := s.pointerUncertain
 	s.mu.RUnlock()
 	if closed {
 		return nil, errors.New("truss store closed")
+	}
+
+	ptrOps := pointerOps{
+		sync:   s.syncDirFn,
+		rename: s.renameActiveFn,
+		remove: s.removeActiveFn,
+	}
+	// Fail closed before deleting or mutating either slot whenever a prior
+	// switch or open left the on-disk active pointer unconfirmed.
+	if pointerUncertain {
+		if err := s.reconcileUncertainPointer(wctx, activeSlot, ptrOps); err != nil {
+			return nil, budget.Err(err)
+		}
 	}
 
 	maxBytes := s.batchMaxBytes
@@ -610,7 +857,6 @@ func (s *trussStore) PrepareReplace(ctx context.Context, projects []Project, ret
 		singleMaxOps = singleBatchMaxOps
 	}
 	onBatch := s.onBatch
-	syncDirFn := s.syncDirFn
 	batchCall := 0
 	execBatch := func(execCtx context.Context, db *local.Store, batch truss.Batch) error {
 		batchCall++
@@ -631,10 +877,10 @@ func (s *trussStore) PrepareReplace(ctx context.Context, projects []Project, ret
 	// process and publish active only after every batch succeeds.
 	if active == nil {
 		if s.staging == nil {
-			cleanupAbandonedSlot(ctx, s.dir, slotA, s.cache, s.catalog)
-			stagingDB, err := openLocalSlot(ctx, filepath.Join(s.dir, slotA), s.cache, s.catalog)
+			cleanupAbandonedSlot(wctx, s.dir, slotA, s.cache, s.catalog)
+			stagingDB, err := openLocalSlot(wctx, filepath.Join(s.dir, slotA), s.cache, s.catalog)
 			if err != nil {
-				return nil, err
+				return nil, budget.Err(err)
 			}
 			s.staging = stagingDB
 			s.stagingSlot = slotA
@@ -651,41 +897,50 @@ func (s *trussStore) PrepareReplace(ctx context.Context, projects []Project, ret
 				removeSlotIfInactive(s.dir, slot)
 			}
 		}
-		diff, err := s.readLiveDiff(ctx, s.staging, projects, nil)
+		diff, err := s.readLiveDiff(wctx, s.staging, projects, nil, nil)
 		if err != nil {
 			dropStaging()
-			return nil, err
+			return nil, budget.Err(err)
 		}
-		if _, err := s.applyFullDiff(ctx, s.staging, projects, diff, maxBytes, maxOps, execBatch); err != nil {
+		if _, err := s.applyFullDiff(wctx, s.staging, projects, diff, maxBytes, maxOps, execBatch); err != nil {
 			dropStaging()
-			return nil, err
+			return nil, budget.Err(err)
 		}
 		unlockWrite = false
 		return &trussPreparedReplace{
 			store:     s,
 			kind:      "cold",
+			itemCount: desiredItems,
 			stageDB:   s.staging,
 			stageSlot: s.stagingSlot,
-			syncDirFn: syncDirFn,
+			ptrOps:    ptrOps,
 		}, nil
 	}
 
 	// Warm update: try an atomic in-place single ApplyBatch on the active slot
 	// first so small edits never swap slots or Truss epochs.
-	if !forceStage {
-		diff, err := s.readLiveDiff(ctx, active, projects, retain)
+	if !opts.ForceStage {
+		diff, err := s.readLiveDiff(wctx, active, projects, retain, func(seen int) {
+			budget.NoteItems(max(desiredItems, seen))
+		})
 		if err != nil {
-			return nil, err
+			return nil, budget.Err(err)
 		}
+		budget.NoteItems(max(desiredItems+diff.retainedItems, diff.liveItems))
 		single, totalOps, fits := buildSingleBatch(projects, diff, singleMaxBytes, singleMaxOps)
 		if fits {
 			unlockWrite = false
 			if totalOps == 0 {
-				return &trussPreparedReplace{store: s, kind: "noop"}, nil
+				return &trussPreparedReplace{
+					store:     s,
+					kind:      "noop",
+					itemCount: desiredItems + diff.retainedItems,
+				}, nil
 			}
 			return &trussPreparedReplace{
 				store:     s,
 				kind:      "single",
+				itemCount: desiredItems + diff.retainedItems,
 				single:    single,
 				singleOps: totalOps,
 				execBatch: execBatch,
@@ -700,23 +955,27 @@ func (s *trussStore) PrepareReplace(ctx context.Context, projects []Project, ret
 	// Multi-batch warm refresh: stage the complete desired set (including
 	// retained failed scopes minus dangling links) in the inactive slot so
 	// readers keep serving active until Commit swaps pointers atomically.
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if err := wctx.Err(); err != nil {
+		return nil, budget.Err(err)
 	}
-	retained, err := s.readRetainedProjects(ctx, active, projects, retain)
+	retained, err := s.readRetainedProjects(wctx, active, projects, retain, func(seen int) {
+		budget.NoteItems(desiredItems + seen)
+	})
 	if err != nil {
-		return nil, err
+		return nil, budget.Err(err)
 	}
 	stageProjects := make([]Project, 0, len(projects)+len(retained))
 	stageProjects = append(stageProjects, projects...)
 	stageProjects = append(stageProjects, retained...)
+	stageItems := countProjectItems(stageProjects)
+	budget.NoteItems(stageItems)
 
 	nextSlot := otherSlot(activeSlot)
 	nextPath := filepath.Join(s.dir, nextSlot)
-	cleanupAbandonedSlot(ctx, s.dir, nextSlot, s.cache, s.catalog)
-	stageDB, err := openLocalSlot(ctx, nextPath, s.cache, s.catalog)
+	cleanupAbandonedSlot(wctx, s.dir, nextSlot, s.cache, s.catalog)
+	stageDB, err := openLocalSlot(wctx, nextPath, s.cache, s.catalog)
 	if err != nil {
-		return nil, err
+		return nil, budget.Err(err)
 	}
 	keepStageDB := false
 	defer func() {
@@ -727,12 +986,12 @@ func (s *trussStore) PrepareReplace(ctx context.Context, projects []Project, ret
 		}
 	}()
 
-	diffStage, err := s.readLiveDiff(ctx, stageDB, stageProjects, nil)
+	diffStage, err := s.readLiveDiff(wctx, stageDB, stageProjects, nil, nil)
 	if err != nil {
-		return nil, err
+		return nil, budget.Err(err)
 	}
-	if _, err := s.applyFullDiff(ctx, stageDB, stageProjects, diffStage, maxBytes, maxOps, execBatch); err != nil {
-		return nil, err
+	if _, err := s.applyFullDiff(wctx, stageDB, stageProjects, diffStage, maxBytes, maxOps, execBatch); err != nil {
+		return nil, budget.Err(err)
 	}
 	diffStage = liveDiff{}
 	stageProjects = nil
@@ -743,9 +1002,10 @@ func (s *trussStore) PrepareReplace(ctx context.Context, projects []Project, ret
 	return &trussPreparedReplace{
 		store:     s,
 		kind:      "warm",
+		itemCount: stageItems,
 		stageDB:   stageDB,
 		stageSlot: nextSlot,
-		syncDirFn: syncDirFn,
+		ptrOps:    ptrOps,
 	}, nil
 }
 
@@ -1020,7 +1280,7 @@ func rawTrussPayload(fields []truss.Field) json.RawMessage {
 	return nil
 }
 
-func (s *trussStore) readRetainedProjects(ctx context.Context, db *local.Store, projects []Project, retain []string) ([]Project, error) {
+func (s *trussStore) readRetainedProjects(ctx context.Context, db *local.Store, projects []Project, retain []string, onProgress func(seen int)) ([]Project, error) {
 	if len(retain) == 0 {
 		return nil, nil
 	}
@@ -1050,6 +1310,7 @@ func (s *trussStore) readRetainedProjects(ctx context.Context, db *local.Store, 
 	retainedNodes := make(map[[2]string]struct{})
 	nodesByProject := make(map[string][]Node, len(retainedSet))
 	linksByProject := make(map[string][]Link, len(retainedSet))
+	seen := 0
 
 	err := db.Read(ctx, func(tx pgx.Tx) error {
 		_, err := db.Graph().Changes(ctx, tx, "", func(change truss.Change) error {
@@ -1064,6 +1325,10 @@ func (s *trussStore) readRetainedProjects(ctx context.Context, db *local.Store, 
 					Ref:    Ref{Type: "document", Key: key},
 					Fields: rawTrussPayload(change.Node.Fields),
 				})
+				seen++
+				if onProgress != nil && seen%64 == 0 {
+					onProgress(seen)
+				}
 			case change.Link != nil:
 				lk := change.Link.Key.Text()
 				proj, id, ok := strings.Cut(lk, "/")
@@ -1081,11 +1346,18 @@ func (s *trussStore) readRetainedProjects(ctx context.Context, db *local.Store, 
 					Target: Ref{Type: "document", Key: dst},
 					Fields: rawTrussPayload(change.Link.Fields),
 				})
+				seen++
+				if onProgress != nil && seen%64 == 0 {
+					onProgress(seen)
+				}
 			}
 			return nil
 		})
 		return err
 	})
+	if onProgress != nil {
+		onProgress(seen)
+	}
 	if errors.Is(err, truss.ErrNotReady) {
 		return nil, nil
 	}
@@ -1127,7 +1399,7 @@ func (s *trussStore) readRetainedProjects(ctx context.Context, db *local.Store, 
 	return out, nil
 }
 
-func (s *trussStore) readLiveDiff(ctx context.Context, db *local.Store, projects []Project, retain []string) (liveDiff, error) {
+func (s *trussStore) readLiveDiff(ctx context.Context, db *local.Store, projects []Project, retain []string, onProgress func(seen int)) (liveDiff, error) {
 	var diff liveDiff
 	var listedProjects map[string]bool
 	var retainedProjects map[string]bool
@@ -1135,6 +1407,7 @@ func (s *trussStore) readLiveDiff(ctx context.Context, db *local.Store, projects
 	var retainedNodes map[[2]string]struct{}
 	var retainedLinks []retainedLink
 	initialized := false
+	seen := 0
 
 	initMaps := func() {
 		if initialized {
@@ -1178,6 +1451,10 @@ func (s *trussStore) readLiveDiff(ctx context.Context, db *local.Store, projects
 			initMaps()
 			switch {
 			case change.Node != nil:
+				seen++
+				if onProgress != nil && seen%64 == 0 {
+					onProgress(seen)
+				}
 				key, ok := keyPair(change.Node.Key)
 				if !ok {
 					return nil
@@ -1193,6 +1470,10 @@ func (s *trussStore) readLiveDiff(ctx context.Context, db *local.Store, projects
 					diff.nodeDigests[key] = digestTrussPayload(change.Node.Fields)
 				}
 			case change.Link != nil:
+				seen++
+				if onProgress != nil && seen%64 == 0 {
+					onProgress(seen)
+				}
 				lk := change.Link.Key.Text()
 				proj, _, ok := strings.Cut(lk, "/")
 				if !ok {
@@ -1219,6 +1500,9 @@ func (s *trussStore) readLiveDiff(ctx context.Context, db *local.Store, projects
 		})
 		return err
 	})
+	if onProgress != nil {
+		onProgress(seen)
+	}
 	if errors.Is(err, truss.ErrNotReady) {
 		return liveDiff{}, nil
 	}
@@ -1226,7 +1510,9 @@ func (s *trussStore) readLiveDiff(ctx context.Context, db *local.Store, projects
 		return liveDiff{}, err
 	}
 	diff.ready = true
+	diff.liveItems = seen
 
+	keptRetainedLinks := 0
 	if len(retainedLinks) > 0 {
 		hasNode := func(key [2]string) bool {
 			if _, ok := wantNodes[key]; ok {
@@ -1238,9 +1524,12 @@ func (s *trussStore) readLiveDiff(ctx context.Context, db *local.Store, projects
 		for _, rl := range retainedLinks {
 			if !hasNode(rl.source) || !hasNode(rl.target) {
 				diff.deleteLinks = append(diff.deleteLinks, rl.key)
+			} else {
+				keptRetainedLinks++
 			}
 		}
 	}
+	diff.retainedItems = len(retainedNodes) + keptRetainedLinks
 	return diff, nil
 }
 

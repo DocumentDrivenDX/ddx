@@ -35,6 +35,7 @@ type Sync struct {
 	diagnostics io.Writer
 	projects    []scan.Config
 	load        func(context.Context, []scan.Config) (*scan.Set, error)
+	writeBudget func(itemCount int) time.Duration
 	run         string
 
 	refreshMu     sync.Mutex
@@ -66,10 +67,17 @@ func (s *Sync) Close() error {
 }
 
 func newSync(server *Server, store graphstore.ManagedStore, projects []scan.Config, load func(context.Context, []scan.Config) (*scan.Set, error), diagnostics io.Writer) *Sync {
-	s := &Sync{store: store, projects: slices.Clone(projects), load: load, run: rand.Text(), diagnostics: diagnostics}
+	s := &Sync{store: store, projects: slices.Clone(projects), load: load, writeBudget: refreshWriteBudget, run: rand.Text(), diagnostics: diagnostics}
 	server.HandleAPI("POST /api/sync", http.HandlerFunc(s.handleSync))
 	server.HandleAPI("POST /api/refresh", http.HandlerFunc(s.handleRefresh))
 	return s
+}
+
+func (s *Sync) budgetFor(itemCount int) time.Duration {
+	if s.writeBudget != nil {
+		return s.writeBudget(itemCount)
+	}
+	return refreshWriteBudget(itemCount)
 }
 
 // refreshWriteBudget scales the HTTP refresh write budget with corpus size so
@@ -105,7 +113,7 @@ func (s *Sync) refresh(ctx context.Context, httpBounded bool) error {
 	loadCtx := ctx
 	cancelLoad := func() {}
 	if httpBounded {
-		loadCtx, cancelLoad = context.WithTimeout(ctx, refreshWriteBudget(prevItems))
+		loadCtx, cancelLoad = context.WithTimeout(ctx, s.budgetFor(prevItems))
 	}
 	set, err := s.load(loadCtx, s.projects)
 	loadErr := loadCtx.Err()
@@ -150,12 +158,12 @@ func (s *Sync) refresh(ctx context.Context, httpBounded bool) error {
 	}
 	withWriteTimeout := func(prevItems int) (context.Context, context.CancelFunc) {
 		if httpBounded {
-			return context.WithTimeout(ctx, refreshWriteBudget(max(itemCount, prevItems)))
+			return context.WithTimeout(ctx, s.budgetFor(max(itemCount, prevItems)))
 		}
 		return ctx, func() {}
 	}
 
-	publishMetadata := func() {
+	publishMetadata := func(storedItems int) {
 		if s.generation == 0 && s.diagnostics != nil {
 			for _, name := range defaultDocs {
 				fmt.Fprintf(s.diagnostics, "Using the docs/ folder for %s because no document roots are configured.\n", name)
@@ -164,7 +172,7 @@ func (s *Sync) refresh(ctx context.Context, httpBounded bool) error {
 		s.published = fingerprint
 		s.lastScan = set
 		s.local = local
-		s.lastItemCount.Store(int64(itemCount))
+		s.lastItemCount.Store(int64(storedItems))
 		s.generation++
 	}
 
@@ -192,35 +200,35 @@ func (s *Sync) refresh(ctx context.Context, httpBounded bool) error {
 			return nil
 		}
 
+		var budgetFn func(int) time.Duration
+		if httpBounded {
+			budgetFn = s.budgetFor
+		}
 		for attempt := 0; attempt < 2; attempt++ {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			writeCtx, cancelWrite := withWriteTimeout(prevItems)
-			prepared, err := staged.PrepareReplace(writeCtx, projects, retain, attempt > 0)
+			prepared, err := staged.PrepareReplace(ctx, projects, retain, graphstore.PrepareOptions{
+				ForceStage:  attempt > 0,
+				MinItems:    prevItems,
+				WriteBudget: budgetFn,
+			})
 			if err != nil {
-				writeErr := writeCtx.Err()
-				cancelWrite()
-				if writeErr != nil {
-					return writeErr
-				}
 				return err
 			}
 			lockCtx, cancelLock := withLockTimeout()
 			if err := s.mu.Lock(lockCtx); err != nil {
 				cancelLock()
-				cancelWrite()
 				prepared.Discard()
 				return err
 			}
 			commitErr := prepared.Commit(lockCtx)
 			if commitErr == nil {
-				publishMetadata()
+				publishMetadata(prepared.ItemCount())
 			}
 			s.mu.Unlock()
 			lockErr := lockCtx.Err()
 			cancelLock()
-			cancelWrite()
 			prepared.Discard()
 			if errors.Is(commitErr, graphstore.ErrRetryStaged) && attempt == 0 {
 				continue
@@ -262,7 +270,7 @@ func (s *Sync) refresh(ctx context.Context, httpBounded bool) error {
 		}
 		return err
 	}
-	publishMetadata()
+	publishMetadata(itemCount)
 	return nil
 }
 
