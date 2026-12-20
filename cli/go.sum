@@ -1,9 +1,9 @@
 github.com/DocumentDrivenDX/pgserver/go v0.1.1 h1:AAIInvPBVINz97LpU0sdyhwLnmwx5Lvta0204EYahMA=
 github.com/DocumentDrivenDX/pgserver/go v0.1.1/go.mod h1:uK2SSHNXVGvDGTH9UjStGDd55Jj+ggxQCIqqgbw09bk=
-github.com/DocumentDrivenDX/truss/hosts/go v0.1.1 h1:2Bv0ziyb9IUkY3hW7tDMrjTTM0xPICoJ2oyFudUXhEg=
-github.com/DocumentDrivenDX/truss/hosts/go v0.1.1/go.mod h1:DlkGu4atjnDmQ1mqakIA5nzV/NSrEmyDuTSXXBCx9sE=
-github.com/DocumentDrivenDX/weft/bindings/go v0.4.60 h1:1iUErOLS+SVPAFSrzYGMZm0ob1FChDzdnRVbrngdP6k=
-github.com/DocumentDrivenDX/weft/bindings/go v0.4.60/go.mod h1:mzzVF1qgR/LMVZehr56eLs4C6b5GgcRghJl1JP1P8dE=
+github.com/DocumentDrivenDX/truss/hosts/go v0.2.0 h1:+rHAVmLyyQMh8CsbyH4pGHGjT/3wE57wAS50uvx9EEQ=
+github.com/DocumentDrivenDX/truss/hosts/go v0.2.0/go.mod h1:isM0R+XJdFXtMRByTmZRnI61Z9zD28Zk52FTOwSgls4=
+github.com/DocumentDrivenDX/weft/bindings/go v0.4.62 h1:U3pA/A22LkoQFxIm+8nq2o39PxiOA0dMMMeJKduapUk=
+github.com/DocumentDrivenDX/weft/bindings/go v0.4.62/go.mod h1:mzzVF1qgR/LMVZehr56eLs4C6b5GgcRghJl1JP1P8dE=
 github.com/cpuguy83/go-md2man/v2 v2.0.6/go.mod h1:oOW0eioCTA6cOiMLiUPZOpcVxMig6NIQQ7OS05n1F4g=
 github.com/cpuguy83/go-md2man/v2 v2.0.7 h1:zbFlGlXEAKlwXpmvle3d8Oe3YnkKIK4xSRTd3sHPnBo=
 github.com/cpuguy83/go-md2man/v2 v2.0.7/go.mod h1:oOW0eioCTA6cOiMLiUPZOpcVxMig6NIQQ7OS05n1F4g=

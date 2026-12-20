@@ -198,13 +198,13 @@ as inert text; no write route exists; a symlink out of the root is not read.
 - Truss cannot start or load (unsupported platform, incompatible version,
   running as root): `ddx doc browse` stops with the reason and files are left
   alone; no port reservation is left behind.
-- The library is larger than one Replace can carry — Truss 0.1.1 accepts a
-  complete set of at most 16777216 bytes (16 MiB) of serialized data, so how
-  many documents fit depends on their size: measurements took 60,000
-  small documents through and refused 90,000, while libraries with large
-  document bodies refuse far earlier. `ddx doc browse` stops with a plain
-  report naming the document and link counts and the limit. Nothing is written
-  partially and no generation starts.
+- The library is larger than Truss's old 16 MiB single-Replace ceiling: on
+  Truss 0.2.0, `ddx doc browse` publishes through bounded `Graph.ApplyBatch`
+  calls (up to 2 MiB / 2,048 operations per batch; `ddx` defaults to 512 KiB /
+  128 operations per batch and halves on `too_large` or `work_limit` refusals),
+  so libraries well over 16 MiB open without hitting a whole-library cap. Each
+  individual record must still fit within 1 MiB (including Truss's rendered
+  copy-item limit); an oversized record fails cleanly before writing.
 - The port is taken: `ddx doc browse` stops and says so.
 - An update in one tab keeps the current copy readable in another. Clearing
   from either tab removes the copy and offline app for the whole origin.

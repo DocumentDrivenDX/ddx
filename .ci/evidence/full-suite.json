@@ -1,11 +1,11 @@
 {
   "suite": "ddx-heavy",
   "tool_versions": [
-    "go version go1.27.5 darwin/arm64",
+    "go version go1.27.5 linux/amd64",
     "1.4.5",
-    "Darwin arm64"
+    "Linux x86_64"
   ],
-  "content_hash": "dfca3d0515a919e3465ce6192158bbd84f546cee3a39dd9041d5a4ab9fc3a025",
-  "timestamp": "2026-12-14T04:36:48Z",
+  "content_hash": "0fa15d5af775de10ad489eb5b8c742d3729fbd150387f2fd2d47d16f55a1c7e5",
+  "timestamp": "2026-12-20T08:20:01Z",
   "command": "(cd cli && make test-full) && (cd cli && go build -o ../bin/ddx . && go test ./cmd -run TestE2ESmokeJourney -count=1) && (cd cli && make frontend-rebuild && make build) && (cd cli/internal/docbrowser/web && bun run test:unit -- --run) && (cd cli/internal/docbrowser/web && bunx playwright install chromium && env -u DDX_BROWSER_BINARY -u DDX_EXPECT_WEFT_SYNC DDX_BROWSER_ORDINARY_BINARY=\"$PWD/../../../build/ddx\" bun run test:e2e --grep-invert \"\\(Truss\\)\")"
 }

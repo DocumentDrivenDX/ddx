@@ -36,18 +36,27 @@ All notable changes to DDx are documented in this file.
 - A refresh that finds nothing changed no longer writes to Truss or starts a
   new generation: browsers keep their saved copies and cursors, and sync answers
   short instead of re-sending the whole copy.
-- A library too large for one Truss Replace (the complete set is capped at
-  16777216 bytes, 16 MiB of serialized data, so the number of documents that
-  fits depends on their size) now stops with a plain report naming the
-  document and link counts and the limit, instead of the bare `too_large`
-  refusal code.
+- `ddx doc browse` now uses published Truss 0.2.0 Go `Graph.ApplyBatch`
+  (CONTRACT-016, up to 2 MiB / 2,048 operations per batch; `ddx` defaults to
+  512 KiB / 128 operations per batch and halves on `too_large` or `work_limit`
+  refusals) instead of a single 16 MiB `Graph.Replace`, lifting the whole-library
+  size ceiling. Individual records remain capped at 1 MiB (including Truss's
+  rendered copy-item limit), and empty fresh libraries initialize via a no-op
+  delete so `Graph.Changes` becomes ready without creating tombstones.
+- `ddx doc browse` now sets a default 768 MiB soft Go memory limit (when
+  `GOMEMLIMIT` is unset), streams `publishFingerprint`, avoids duplicating link
+  field JSON and full record maps during validation, and keeps the 45-second
+  refresh timeout on HTTP `POST /api/refresh` instead of aborting large CLI
+  first starts. Verified with opt-in `DDX_TRUSS_SCALE=1` cold first-start
+  measurements on Linux amd64 (under shared host load 13–27): 25,000 docs /
+  2,500 links peaked at 372.8 MB simultaneous Go + PostgreSQL PSS (464.3 MB
+  with 19.8 MB node payloads); 100,000 docs / 10,000 links (37.1 MB Truss wire
+  JSON) peaked at 872.2 MB, both under the 1,200 MB cap.
 - After a restart with a retained failed project, changes to the healthy
-  projects now reach Truss again: the failed project's stored records ride
-  along in the same Replace, so retitles, renames, additions and deletions in
-  the rescanned project publish while the failed scope stays. A retained link
-  pointing at a document another project deleted since the last publication is
-  left out of that one call instead of failing it with `missing_end`; it comes
-  back when the failed project scans again.
+  projects now reach Truss through incremental `ApplyBatch` reconciliation:
+  the failed project's stored nodes and links remain untouched, and only
+  retained links pointing at deleted documents are deleted so healthy deletions
+  are not blocked. They return when the failed project scans again.
 - The `doc browse` help, README, PRD platform targets, and the website
   getting-started and features pages state the platform support truthfully:
   the browser needs the Truss store and does not run on Windows or Intel Macs.

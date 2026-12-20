@@ -3,6 +3,7 @@ package graphstore
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/DocumentDrivenDX/truss/hosts/go"
 	"github.com/DocumentDrivenDX/truss/hosts/go/local"
@@ -22,18 +24,44 @@ import (
 //go:embed truss.catalog
 var trussCatalog []byte
 
-const catalogDocument = "ddx-doc-browser"
+const (
+	catalogDocument = "ddx-doc-browser"
+
+	// batchEnvelopeMargin covers {"putNodes":[],"putLinks":[],"deleteNodes":[],
+	// "deleteLinks":[]} (63 bytes), the Weft-injected interfaceVersion field
+	// (52 bytes), and safety slack.
+	batchEnvelopeMargin = 256
+
+	// defaultBatchOps caps operations per ApplyBatch below Truss's 1000-op
+	// recommended default because Truss 0.2.0's graph_apply_batch mutates a
+	// jsonb[] array in 1..n loops; measured throughput peaks near 128 ops/batch.
+	defaultBatchOps = 128
+
+	// maxTrussLinkKeyBytes mirrors the UTF-8 byte cap enforced in
+	// release/_catalog_runtime/graph-apply-batch.sql.
+	maxTrussLinkKeyBytes = 2688
+
+	// maxRenderedItemBytes mirrors the UTF-8 byte cap enforced on the stored
+	// JSON text of each copy item (including PostgreSQL jsonb::text spacing).
+	maxRenderedItemBytes = 1 << 20
+)
 
 var (
 	nodeType = truss.NodeType{DocumentID: catalogDocument, ModuleID: "docs", RecordID: "Document"}
 	linkType = truss.LinkType{DocumentID: catalogDocument, ModuleID: "docs", RelationshipID: "links"}
+
+	nodeTypeTupleCost = quotedWireLen(catalogDocument) + quotedWireLen("docs") + quotedWireLen("Document") + 2
+	linkTypeTupleCost = quotedWireLen(catalogDocument) + quotedWireLen("docs") + quotedWireLen("links") + 2
+	payloadKeyCost    = quotedWireLen("payload") + 1
 )
 
 type trussStore struct {
-	local      *local.Store
-	run        string
-	mu         sync.RWMutex
-	generation uint64
+	local         *local.Store
+	run           string
+	mu            sync.RWMutex
+	generation    uint64
+	batchMaxBytes int
+	batchMaxOps   int
 }
 
 func OpenTruss(ctx context.Context, dir, cache string) (ManagedStore, error) {
@@ -49,214 +77,409 @@ func OpenTruss(ctx context.Context, dir, cache string) (ManagedStore, error) {
 		}
 		return nil, err
 	}
-	return &trussStore{local: db, run: rand.Text()}, nil
+	return &trussStore{
+		local:         db,
+		run:           rand.Text(),
+		batchMaxBytes: truss.BatchDefaultBytes,
+		batchMaxOps:   defaultBatchOps,
+	}, nil
 }
 
 func (s *trussStore) Close() error { return s.local.Close() }
+
+type payloadDigest struct {
+	present bool
+	length  int
+	sum     [sha256.Size]byte
+}
+
+type linkDigest struct {
+	source, target [2]string
+	payload        payloadDigest
+}
+
+type retainedLink struct {
+	key            string
+	source, target [2]string
+}
+
+type liveDiff struct {
+	ready       bool
+	nodeDigests map[[2]string]payloadDigest
+	linkDigests map[string]linkDigest
+	deleteNodes [][2]string
+	deleteLinks []string
+}
+
+func digestBytes(b []byte) payloadDigest {
+	return payloadDigest{present: true, length: len(b), sum: sha256.Sum256(b)}
+}
+
+func digestRawPayload(raw json.RawMessage) payloadDigest {
+	if raw == nil {
+		return payloadDigest{}
+	}
+	return digestBytes(raw)
+}
+
+func digestTrussPayload(fields []truss.Field) payloadDigest {
+	for _, f := range fields {
+		if f.Name == "payload" && f.Value.Kind() == "string" {
+			return digestBytes([]byte(f.Value.Text()))
+		}
+	}
+	return payloadDigest{}
+}
 
 func (s *trussStore) Replace(ctx context.Context, projects []Project, retain []string) error {
 	if err := validateProjects(ctx, projects); err != nil {
 		return err
 	}
-	scopes, err := encodeScopes(projects)
-	if err != nil {
+	if err := validateTrussProjects(ctx, projects); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	replace := func(submitted []truss.Scope, remove []string) error {
-		// The module refuses an empty scope set unless the caller says so;
-		// an emptied library still needs its stored scopes removed.
-		options := truss.ReplaceOptions{Remove: remove, AllowEmpty: len(submitted) == 0}
-		return s.local.Write(ctx, func(tx pgx.Tx) error {
-			_, err := s.local.Graph().Replace(ctx, tx, submitted, options)
-			return err
-		})
+	diff, err := s.readLiveDiff(ctx, projects, retain)
+	if err != nil {
+		return err
 	}
-	submitted := scopes
-	err = replace(submitted, nil)
-	var refused *truss.ReplaceError
-	if errors.As(err, &refused) && refused.Reason == "unlisted_scope" && len(refused.Scopes) != 0 {
-		listed := make(map[string]bool, len(projects))
-		for _, scope := range scopes {
-			listed[scope.Name] = true
-		}
-		kept := make(map[string]bool, len(retain))
-		for _, name := range retain {
-			kept[name] = true
-		}
-		var remove []string
-		var keep []string
-		for _, name := range refused.Scopes {
-			switch {
-			case listed[name]:
-				return fmt.Errorf("Truss requested removal of listed project %q: %w", name, err)
-			case kept[name]:
-				// A configured project whose scan failed keeps its stored
-				// scope; only projects dropped from the configuration go.
-				keep = append(keep, name)
-			default:
-				remove = append(remove, name)
-			}
-		}
-		// Truss holds stored scopes this submission neither lists nor removes.
-		// Skipping the write would silently strand every healthy project's new
-		// content, so retained scopes ride along in the same Replace: their live
-		// records come back out of the change log and join the submission,
-		// while dropped scopes go into Remove. Retried once; a second refusal
-		// surfaces as an error instead of a published lie.
-		if len(keep) != 0 {
-			restored, restoreErr := s.restoreScopes(ctx, keep)
-			if restoreErr != nil {
-				return fmt.Errorf("publish the library while keeping %s: %w", strings.Join(keep, ", "), restoreErr)
-			}
-			submitted = append(slices.Clone(scopes), restored...)
-			// A retained scope's links can point at documents another project
-			// deleted since the last publication. Truss refuses any Replace
-			// carrying a link whose end is missing from the submitted set
-			// (missing_end), which would fail the whole refresh over one stale
-			// edge, so those links ride out omitted and return when their
-			// project scans again; everything else in the scope stays.
-			dropDanglingLinks(submitted, len(scopes))
-		}
-		err = replace(submitted, remove)
-	}
-	var tooLarge *truss.ReplaceError
-	if errors.As(err, &tooLarge) && tooLarge.Reason == "too_large" {
-		// Truss 0.1.1 caps one complete Replace at 16 MiB of serialized set
-		// (release/_catalog_runtime/graph-replace.sql, runtime_graph_replace_check).
-		// Report the counts and the limit plainly. The ceiling bounds total
-		// serialized bytes, so how many documents fit depends on their size;
-		// ddx's own encoding is not the measure Truss uses and must not be
-		// presented as one.
-		docs, links := 0, 0
-		for _, scope := range submitted {
-			docs += len(scope.Nodes)
-			links += len(scope.Links)
-		}
-		return fmt.Errorf("Truss refuses this library as too large: %d documents and %d links exceed the 16777216-byte (16 MiB) ceiling one Replace accepts in Truss 0.1.1; the ceiling counts serialized bytes, so how many documents fit depends on their size — tens of thousands of small ones, far fewer large ones — and ddx publishes the whole set in a single Replace and cannot write it in parts", docs, links)
-	}
-	if err == nil {
-		s.generation++
-	}
-	return err
-}
 
-// restoreScopes replays the live records of named scopes out of Truss's change
-// log so a retained scope can join the same Replace as healthy projects' new
-// content. A full read answers only live records, so the result matches what
-// the store holds today and the retried Replace diffs the retained scope back
-// to no change. One store, no second source of truth.
-func (s *trussStore) restoreScopes(ctx context.Context, names []string) ([]truss.Scope, error) {
-	wanted := make(map[string]bool, len(names))
-	for _, name := range names {
-		wanted[name] = true
+	maxBytes := s.batchMaxBytes
+	if maxBytes <= 0 {
+		maxBytes = truss.BatchDefaultBytes
 	}
-	keyOf := func(key []truss.Value) (string, bool) {
-		if len(key) == 0 || key[0].Kind() != "string" {
-			return "", false
+	maxOps := s.batchMaxOps
+	if maxOps <= 0 {
+		maxOps = defaultBatchOps
+	}
+
+	batchesWritten := 0
+	flush := func(batch truss.Batch) error {
+		if err := s.applyBatch(ctx, batch); err != nil {
+			return err
 		}
-		texts := make([]string, len(key))
-		for i, value := range key {
-			if value.Kind() != "string" {
-				return "", false
+		batchesWritten++
+		return nil
+	}
+
+	// Phase 1: PutNodes.
+	var putNodes []truss.Node
+	used := batchEnvelopeMargin
+	for _, project := range projects {
+		for _, node := range project.Nodes {
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-			texts[i] = value.Text()
+			if diff.ready {
+				if existing, ok := diff.nodeDigests[node.Key]; ok && existing == digestRawPayload(node.Fields) {
+					continue
+				}
+			}
+			cost := nodeBatchBytes(node)
+			if len(putNodes) > 0 && (used+cost+1 > maxBytes || len(putNodes) >= maxOps) {
+				if err := flush(truss.Batch{PutNodes: putNodes}); err != nil {
+					return err
+				}
+				putNodes = putNodes[:0]
+				used = batchEnvelopeMargin
+			}
+			if len(putNodes) > 0 {
+				used++
+			}
+			putNodes = append(putNodes, encodeNode(node))
+			used += cost
 		}
-		return strings.Join(texts, "\x00"), true
 	}
-	nodes := make(map[string]truss.Node)
-	links := make(map[string]truss.Link)
-	err := s.local.Read(ctx, func(tx pgx.Tx) error {
-		_, err := s.local.Graph().Changes(ctx, tx, "", func(change truss.Change) error {
-			switch {
-			case change.Node != nil:
-				if key, ok := keyOf(change.Node.Key); ok {
-					if name, _, found := strings.Cut(key, "\x00"); found && wanted[name] {
-						nodes[key] = *change.Node
+	if len(putNodes) > 0 {
+		if err := flush(truss.Batch{PutNodes: putNodes}); err != nil {
+			return err
+		}
+	}
+	putNodes = nil
+	diff.nodeDigests = nil
+
+	// Phase 2: PutLinks.
+	var putLinks []truss.Link
+	used = batchEnvelopeMargin
+	for _, project := range projects {
+		for _, link := range project.Links {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			lk := link.Key[0] + "/" + link.Key[1]
+			if diff.ready {
+				if existing, ok := diff.linkDigests[lk]; ok {
+					delete(diff.linkDigests, lk)
+					if existing.source == link.Source.Key && existing.target == link.Target.Key && existing.payload == digestRawPayload(link.Fields) {
+						continue
 					}
 				}
-			case change.DeletedNode != nil:
-				if key, ok := keyOf(change.DeletedNode.Key); ok {
-					delete(nodes, key)
+			}
+			cost := linkBatchBytes(link, lk)
+			if len(putLinks) > 0 && (used+cost+1 > maxBytes || len(putLinks) >= maxOps) {
+				if err := flush(truss.Batch{PutLinks: putLinks}); err != nil {
+					return err
+				}
+				putLinks = putLinks[:0]
+				used = batchEnvelopeMargin
+			}
+			if len(putLinks) > 0 {
+				used++
+			}
+			putLinks = append(putLinks, encodeLink(link, lk))
+			used += cost
+		}
+	}
+	if len(putLinks) > 0 {
+		if err := flush(truss.Batch{PutLinks: putLinks}); err != nil {
+			return err
+		}
+	}
+	putLinks = nil
+	for lk := range diff.linkDigests {
+		diff.deleteLinks = append(diff.deleteLinks, lk)
+	}
+	diff.linkDigests = nil
+
+	// Phase 3: DeleteLinks (before deleting nodes so has_edges never triggers).
+	if len(diff.deleteLinks) > 0 {
+		slices.Sort(diff.deleteLinks)
+		var delLinks []truss.LinkRef
+		used = batchEnvelopeMargin
+		for _, lk := range diff.deleteLinks {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			cost := deleteLinkBatchBytes(lk)
+			if len(delLinks) > 0 && (used+cost+1 > maxBytes || len(delLinks) >= maxOps) {
+				if err := flush(truss.Batch{DeleteLinks: delLinks}); err != nil {
+					return err
+				}
+				delLinks = delLinks[:0]
+				used = batchEnvelopeMargin
+			}
+			if len(delLinks) > 0 {
+				used++
+			}
+			delLinks = append(delLinks, truss.LinkRef{Type: linkType, Key: truss.String(lk)})
+			used += cost
+		}
+		if len(delLinks) > 0 {
+			if err := flush(truss.Batch{DeleteLinks: delLinks}); err != nil {
+				return err
+			}
+		}
+	}
+	diff.deleteLinks = nil
+
+	// Phase 4: DeleteNodes.
+	if len(diff.deleteNodes) > 0 {
+		slices.SortFunc(diff.deleteNodes, func(a, b [2]string) int {
+			if c := strings.Compare(a[0], b[0]); c != 0 {
+				return c
+			}
+			return strings.Compare(a[1], b[1])
+		})
+		var delNodes []truss.Ref
+		used = batchEnvelopeMargin
+		for _, key := range diff.deleteNodes {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			cost := deleteNodeBatchBytes(key)
+			if len(delNodes) > 0 && (used+cost+1 > maxBytes || len(delNodes) >= maxOps) {
+				if err := flush(truss.Batch{DeleteNodes: delNodes}); err != nil {
+					return err
+				}
+				delNodes = delNodes[:0]
+				used = batchEnvelopeMargin
+			}
+			if len(delNodes) > 0 {
+				used++
+			}
+			delNodes = append(delNodes, truss.Ref{Type: nodeType, Key: []truss.Value{truss.String(key[0]), truss.String(key[1])}})
+			used += cost
+		}
+		if len(delNodes) > 0 {
+			if err := flush(truss.Batch{DeleteNodes: delNodes}); err != nil {
+				return err
+			}
+		}
+	}
+	diff.deleteNodes = nil
+
+	// An empty fresh store still needs one accepted ApplyBatch call so
+	// last_replace_xid becomes non-null and Graph.Changes answers with a valid
+	// position and zero items. Deleting an absent key creates no tombstone.
+	if !diff.ready && batchesWritten == 0 {
+		noOp := truss.Batch{
+			DeleteNodes: []truss.Ref{{Type: nodeType, Key: []truss.Value{truss.String(""), truss.String("")}}},
+		}
+		if err := flush(noOp); err != nil {
+			return err
+		}
+	}
+
+	s.generation++
+	return nil
+}
+
+func (s *trussStore) readLiveDiff(ctx context.Context, projects []Project, retain []string) (liveDiff, error) {
+	var diff liveDiff
+	var listedProjects map[string]bool
+	var retainedProjects map[string]bool
+	var wantNodes map[[2]string]struct{}
+	var retainedNodes map[[2]string]struct{}
+	var retainedLinks []retainedLink
+	initialized := false
+
+	initMaps := func() {
+		if initialized {
+			return
+		}
+		initialized = true
+		listedProjects = make(map[string]bool, len(projects))
+		totalNodes := 0
+		for _, project := range projects {
+			listedProjects[project.Name] = true
+			totalNodes += len(project.Nodes)
+		}
+		retainedProjects = make(map[string]bool, len(retain))
+		for _, name := range retain {
+			if !listedProjects[name] {
+				retainedProjects[name] = true
+			}
+		}
+		wantNodes = make(map[[2]string]struct{}, totalNodes)
+		for _, project := range projects {
+			for _, node := range project.Nodes {
+				wantNodes[node.Key] = struct{}{}
+			}
+		}
+		diff.nodeDigests = make(map[[2]string]payloadDigest)
+		diff.linkDigests = make(map[string]linkDigest)
+		if len(retainedProjects) > 0 {
+			retainedNodes = make(map[[2]string]struct{})
+		}
+	}
+
+	keyPair := func(key []truss.Value) ([2]string, bool) {
+		if len(key) != 2 || key[0].Kind() != "string" || key[1].Kind() != "string" {
+			return [2]string{}, false
+		}
+		return [2]string{key[0].Text(), key[1].Text()}, true
+	}
+
+	err := s.local.Read(ctx, func(tx pgx.Tx) error {
+		_, err := s.local.Graph().Changes(ctx, tx, "", func(change truss.Change) error {
+			initMaps()
+			switch {
+			case change.Node != nil:
+				key, ok := keyPair(change.Node.Key)
+				if !ok {
+					return nil
+				}
+				proj := key[0]
+				if retainedProjects[proj] {
+					retainedNodes[key] = struct{}{}
+				} else if !listedProjects[proj] {
+					diff.deleteNodes = append(diff.deleteNodes, key)
+				} else if _, wanted := wantNodes[key]; !wanted {
+					diff.deleteNodes = append(diff.deleteNodes, key)
+				} else {
+					diff.nodeDigests[key] = digestTrussPayload(change.Node.Fields)
 				}
 			case change.Link != nil:
-				name, _, ok := strings.Cut(change.Link.Key.Text(), "/")
-				if ok && wanted[name] {
-					links[change.Link.Key.Text()] = *change.Link
+				lk := change.Link.Key.Text()
+				proj, _, ok := strings.Cut(lk, "/")
+				if !ok {
+					return nil
 				}
-			case change.DeletedLink != nil:
-				delete(links, change.DeletedLink.Key.Text())
+				src, sok := keyPair(change.Link.Source.Key)
+				dst, dok := keyPair(change.Link.Target.Key)
+				if !sok || !dok {
+					return nil
+				}
+				if retainedProjects[proj] {
+					retainedLinks = append(retainedLinks, retainedLink{key: lk, source: src, target: dst})
+				} else if !listedProjects[proj] {
+					diff.deleteLinks = append(diff.deleteLinks, lk)
+				} else {
+					diff.linkDigests[lk] = linkDigest{
+						source:  src,
+						target:  dst,
+						payload: digestTrussPayload(change.Link.Fields),
+					}
+				}
 			}
 			return nil
 		})
 		return err
 	})
+	if errors.Is(err, truss.ErrNotReady) {
+		return liveDiff{}, nil
+	}
 	if err != nil {
-		return nil, err
+		return liveDiff{}, err
 	}
-	byProject := make(map[string][]truss.Node)
-	for key, node := range nodes {
-		name, _, _ := strings.Cut(key, "\x00")
-		byProject[name] = append(byProject[name], node)
-	}
-	linkByProject := make(map[string][]truss.Link)
-	for key, link := range links {
-		name, _, _ := strings.Cut(key, "/")
-		linkByProject[name] = append(linkByProject[name], link)
-	}
-	scopes := make([]truss.Scope, 0, len(names))
-	for _, name := range names {
-		scope := truss.Scope{Name: name, Nodes: byProject[name], Links: linkByProject[name]}
-		if len(scope.Nodes) == 0 {
-			return nil, fmt.Errorf("Truss lists the retained scope %q but its change log holds no stored records", name)
+	diff.ready = true
+
+	if len(retainedLinks) > 0 {
+		hasNode := func(key [2]string) bool {
+			if _, ok := wantNodes[key]; ok {
+				return true
+			}
+			_, ok := retainedNodes[key]
+			return ok
 		}
-		slices.SortFunc(scope.Nodes, func(a, b truss.Node) int {
-			ka, _ := keyOf(a.Key)
-			kb, _ := keyOf(b.Key)
-			return strings.Compare(ka, kb)
-		})
-		slices.SortFunc(scope.Links, func(a, b truss.Link) int {
-			return strings.Compare(a.Key.Text(), b.Key.Text())
-		})
-		scopes = append(scopes, scope)
+		for _, rl := range retainedLinks {
+			if !hasNode(rl.source) || !hasNode(rl.target) {
+				diff.deleteLinks = append(diff.deleteLinks, rl.key)
+			}
+		}
 	}
-	return scopes, nil
+	return diff, nil
 }
 
-// dropDanglingLinks omits, from the scopes appended past split, every link
-// whose source or target is absent from the complete submitted set. Restoring a
-// retained scope replays what Truss held at its last publication, and a healthy
-// project may have deleted a document that scope linked to since; such an edge
-// would fail the retried Replace with missing_end and strand the deletion, so
-// only the dangling links leave — the documents and the other links stay, and
-// the edges return when their project scans again.
-func dropDanglingLinks(submitted []truss.Scope, split int) {
-	present := make(map[string]bool)
-	endKey := func(r truss.Ref) (string, bool) {
-		if len(r.Key) != 2 || r.Key[0].Kind() != "string" || r.Key[1].Kind() != "string" {
-			return "", false
-		}
-		return r.Key[0].Text() + "\x00" + r.Key[1].Text(), true
-	}
-	for _, scope := range submitted {
-		for _, node := range scope.Nodes {
-			if key, ok := endKey(node.Ref); ok {
-				present[key] = true
+func (s *trussStore) applyBatch(ctx context.Context, batch truss.Batch) error {
+	err := s.local.Write(ctx, func(tx pgx.Tx) error {
+		_, err := s.local.Graph().ApplyBatch(ctx, tx, batch)
+		return err
+	})
+	var batchErr *truss.BatchError
+	if errors.As(err, &batchErr) && (batchErr.Reason == "too_large" || batchErr.Reason == "work_limit") {
+		left, right, ok := splitBatch(batch)
+		if ok {
+			if err := s.applyBatch(ctx, left); err != nil {
+				return err
 			}
+			return s.applyBatch(ctx, right)
+		}
+		if batchErr.Reason == "too_large" {
+			return fmt.Errorf("Truss refused a single graph item as too large for ApplyBatch: %w", err)
 		}
 	}
-	for i := split; i < len(submitted); i++ {
-		kept := submitted[i].Links[:0]
-		for _, link := range submitted[i].Links {
-			source, sok := endKey(link.Source)
-			target, tok := endKey(link.Target)
-			if sok && tok && present[source] && present[target] {
-				kept = append(kept, link)
-			}
-		}
-		submitted[i].Links = kept
+	return err
+}
+
+func splitBatch(batch truss.Batch) (left, right truss.Batch, ok bool) {
+	switch {
+	case len(batch.PutNodes) > 1:
+		mid := len(batch.PutNodes) / 2
+		return truss.Batch{PutNodes: batch.PutNodes[:mid]}, truss.Batch{PutNodes: batch.PutNodes[mid:]}, true
+	case len(batch.PutLinks) > 1:
+		mid := len(batch.PutLinks) / 2
+		return truss.Batch{PutLinks: batch.PutLinks[:mid]}, truss.Batch{PutLinks: batch.PutLinks[mid:]}, true
+	case len(batch.DeleteLinks) > 1:
+		mid := len(batch.DeleteLinks) / 2
+		return truss.Batch{DeleteLinks: batch.DeleteLinks[:mid]}, truss.Batch{DeleteLinks: batch.DeleteLinks[mid:]}, true
+	case len(batch.DeleteNodes) > 1:
+		mid := len(batch.DeleteNodes) / 2
+		return truss.Batch{DeleteNodes: batch.DeleteNodes[:mid]}, truss.Batch{DeleteNodes: batch.DeleteNodes[mid:]}, true
+	default:
+		return truss.Batch{}, truss.Batch{}, false
 	}
 }
 
@@ -307,44 +530,167 @@ func (s *trussStore) nativeChanges(ctx context.Context, after Position, each fun
 	}
 }
 
-func encodeScopes(projects []Project) ([]truss.Scope, error) {
-	ref := func(r Ref) truss.Ref {
-		return truss.Ref{Type: nodeType, Key: []truss.Value{truss.String(r.Key[0]), truss.String(r.Key[1])}}
-	}
-	fields := func(raw json.RawMessage) []truss.Field {
-		if raw == nil {
-			return nil
-		}
-		return []truss.Field{{Name: "payload", Value: truss.String(string(raw))}}
-	}
-	scopes := make([]truss.Scope, 0, len(projects))
+func validTrussText(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsRune(s, 0)
+}
+
+func validateTrussProjects(ctx context.Context, projects []Project) error {
 	for _, project := range projects {
-		// Empty projects still have DDx catalog metadata but no Truss scope.
-		if len(project.Nodes) == 0 {
-			continue
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		scope := truss.Scope{Name: project.Name}
+		if !validTrussText(project.Name) {
+			return fmt.Errorf("invalid Truss project name %q: must be valid UTF-8 without NUL", project.Name)
+		}
 		for _, node := range project.Nodes {
-			if node.Type != "document" {
-				return nil, fmt.Errorf("unsupported Truss node type %q", node.Type)
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-			scope.Nodes = append(scope.Nodes, truss.Node{Ref: ref(node.Ref), Fields: fields(node.Fields)})
+			if node.Type != "document" {
+				return fmt.Errorf("unsupported Truss node type %q", node.Type)
+			}
+			if !validTrussText(node.Key[0]) || !validTrussText(node.Key[1]) {
+				return fmt.Errorf("invalid Truss node key %v: must be valid UTF-8 without NUL", node.Key)
+			}
+			if node.Fields != nil && !validTrussText(string(node.Fields)) {
+				return fmt.Errorf("invalid Truss node payload for %v: must be valid UTF-8 without NUL", node.Ref)
+			}
+			if batchEnvelopeMargin+nodeBatchBytes(node) > truss.BatchMaxBytes {
+				return fmt.Errorf("node %v exceeds the %d-byte Truss ApplyBatch limit", node.Ref, truss.BatchMaxBytes)
+			}
+			if renderedNodeItemBytes(node) > maxRenderedItemBytes {
+				return fmt.Errorf("node %v exceeds the %d-byte Truss rendered item limit", node.Ref, maxRenderedItemBytes)
+			}
 		}
 		for _, link := range project.Links {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if link.Type != "depends_on" || link.Source.Type != "document" || link.Target.Type != "document" {
-				return nil, errors.New("unsupported Truss link type")
+				return errors.New("unsupported Truss link type")
 			}
 			if strings.Contains(link.Key[0], "/") {
-				return nil, fmt.Errorf("invalid Truss project name %q", link.Key[0])
+				return fmt.Errorf("invalid Truss project name %q", link.Key[0])
 			}
-			scope.Links = append(scope.Links, truss.Link{
-				LinkRef: truss.LinkRef{Type: linkType, Key: truss.String(link.Key[0] + "/" + link.Key[1])},
-				Source:  ref(link.Source), Target: ref(link.Target), Fields: fields(link.Fields),
-			})
+			if !validTrussText(link.Key[0]) || !validTrussText(link.Key[1]) ||
+				!validTrussText(link.Source.Key[0]) || !validTrussText(link.Source.Key[1]) ||
+				!validTrussText(link.Target.Key[0]) || !validTrussText(link.Target.Key[1]) {
+				return fmt.Errorf("invalid Truss link key or endpoint for %v: must be valid UTF-8 without NUL", link.Ref)
+			}
+			lkLen := len(link.Key[0]) + 1 + len(link.Key[1])
+			if lkLen < 1 || lkLen > maxTrussLinkKeyBytes {
+				return fmt.Errorf("link key %v length %d is outside Truss bounds (1..%d bytes)", link.Ref, lkLen, maxTrussLinkKeyBytes)
+			}
+			if link.Fields != nil && !validTrussText(string(link.Fields)) {
+				return fmt.Errorf("invalid Truss link payload for %v: must be valid UTF-8 without NUL", link.Ref)
+			}
+			lk := link.Key[0] + "/" + link.Key[1]
+			if batchEnvelopeMargin+linkBatchBytes(link, lk) > truss.BatchMaxBytes {
+				return fmt.Errorf("link %v exceeds the %d-byte Truss ApplyBatch limit", link.Ref, truss.BatchMaxBytes)
+			}
+			if renderedLinkItemBytes(link, lk) > maxRenderedItemBytes {
+				return fmt.Errorf("link %v exceeds the %d-byte Truss rendered item limit", link.Ref, maxRenderedItemBytes)
+			}
 		}
-		scopes = append(scopes, scope)
 	}
-	return scopes, nil
+	return nil
+}
+
+func encodeTrussRef(r Ref) truss.Ref {
+	return truss.Ref{Type: nodeType, Key: []truss.Value{truss.String(r.Key[0]), truss.String(r.Key[1])}}
+}
+
+func encodeTrussFields(raw json.RawMessage) []truss.Field {
+	if raw == nil {
+		return nil
+	}
+	return []truss.Field{{Name: "payload", Value: truss.String(string(raw))}}
+}
+
+func encodeNode(node Node) truss.Node {
+	return truss.Node{Ref: encodeTrussRef(node.Ref), Fields: encodeTrussFields(node.Fields)}
+}
+
+func encodeLink(link Link, linkKey string) truss.Link {
+	return truss.Link{
+		LinkRef: truss.LinkRef{Type: linkType, Key: truss.String(linkKey)},
+		Source:  encodeTrussRef(link.Source),
+		Target:  encodeTrussRef(link.Target),
+		Fields:  encodeTrussFields(link.Fields),
+	}
+}
+
+// wireStringLen matches Weft's JSON string byte length (U+2028 and U+2029 stay
+// literal UTF-8; standard escapes double; other control bytes expand to \u00XX).
+func wireStringLen(s string) int {
+	n := len(s)
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '"' || c == '\\' || c == '\n' || c == '\r' || c == '\t' || c == '\b' || c == '\f':
+			n++
+		case c < 0x20:
+			n += 5
+		}
+	}
+	return n
+}
+
+func quotedWireLen(s string) int { return wireStringLen(s) + 2 }
+
+func stringCellWireLen(s string) int {
+	// {"kind":"string","text":"..."}
+	return 25 + quotedWireLen(s)
+}
+
+func nodeKeyCellsWireLen(key [2]string) int {
+	return stringCellWireLen(key[0]) + 1 + stringCellWireLen(key[1])
+}
+
+func nodeRefWireLen(key [2]string) int {
+	// {"type":[...],"key":[...]}
+	return 22 + nodeTypeTupleCost + nodeKeyCellsWireLen(key)
+}
+
+func valuesWireLen(raw json.RawMessage) int {
+	if raw == nil {
+		return 0
+	}
+	return payloadKeyCost + stringCellWireLen(string(raw))
+}
+
+func nodeBatchBytes(node Node) int {
+	// {"type":[...],"key":[...],"values":{...}}
+	return 34 + nodeTypeTupleCost + nodeKeyCellsWireLen(node.Key) + valuesWireLen(node.Fields)
+}
+
+func linkBatchBytes(link Link, linkKey string) int {
+	// {"type":[...],"key":[...],"source":{...},"target":{...},"values":{...}}
+	return 54 + linkTypeTupleCost + stringCellWireLen(linkKey) +
+		nodeRefWireLen(link.Source.Key) + nodeRefWireLen(link.Target.Key) +
+		valuesWireLen(link.Fields)
+}
+
+func deleteNodeBatchBytes(key [2]string) int {
+	return nodeRefWireLen(key)
+}
+
+func deleteLinkBatchBytes(linkKey string) int {
+	// {"type":[...],"key":[...]}
+	return 22 + linkTypeTupleCost + stringCellWireLen(linkKey)
+}
+
+// renderedNodeItemBytes estimates PostgreSQL jsonb::text byte length for a live
+// node copy item, including spaces after ':' and ',' and a generous version field.
+func renderedNodeItemBytes(node Node) int {
+	// {"node": {"key": [...], "type": [...], "values": {...}, "version": "..."}}
+	return 128 + nodeTypeTupleCost + nodeKeyCellsWireLen(node.Key) + valuesWireLen(node.Fields)
+}
+
+func renderedLinkItemBytes(link Link, linkKey string) int {
+	// {"link": {"key": [...], "source": {...}, "target": {...}, "type": [...], "values": {...}, "version": "..."}}
+	return 192 + linkTypeTupleCost + stringCellWireLen(linkKey) +
+		nodeRefWireLen(link.Source.Key) + nodeRefWireLen(link.Target.Key) +
+		valuesWireLen(link.Fields)
 }
 
 var _ ManagedStore = (*trussStore)(nil)

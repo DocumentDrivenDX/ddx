@@ -134,8 +134,12 @@ inside a repository; a DDx build step that needs Rust.
 
 ## Validation
 
-**Result:** partly tested. Truss 0.0.58 through its Python host accepted the real
-nodes and edges and loaded Stemma in 35 to 40 s; its refused neighbour reads are
-a Truss fault (SD-026 §Trial). PGlite 0.6.3
-under Node loaded both projects in 0.12 s (§Size and Speed). The Go module,
-packaging, sync, and PGlite in a browser are untested.
+**Result:** Truss 0.2.0 Go `Graph.ApplyBatch` (CONTRACT-016) replaced
+`Graph.Replace` on 2026-12-20, lifting the 16 MiB whole-library ceiling. Cold
+first-start measurements on invented corpora stayed under the 1,200 MB
+simultaneous Go + PostgreSQL PSS cap at both 25,000 documents (372.8 MB realistic
+titles; 464.3 MB with 19.8 MB node payloads) and 100,000 documents (872.2 MB,
+37.1 MB serialized Truss wire JSON); see SD-026 §Size and Speed. Truss 0.0.58's
+earlier Python host trial took 35–40 s on Stemma, and PGlite 0.6.3 under Node
+loaded HELIX and Stemma in 0.12 s. Full browser-side PGlite copy at 25k–100k
+documents remains separate future work.

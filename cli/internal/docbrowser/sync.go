@@ -26,7 +26,7 @@ var errRefreshBusy = errors.New("refresh already running")
 
 // trussSource names the store every sync answer reports. There is no second
 // store to fall back to; a failure surfaces as an error instead.
-const trussSource = "truss 0.1.1"
+const trussSource = "truss 0.2.0"
 
 // Sync publishes graph records and local data together for the browser API.
 type Sync struct {
@@ -74,8 +74,6 @@ func (s *Sync) Refresh(ctx context.Context) error {
 		return errRefreshBusy
 	}
 	defer s.refreshMu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
-	defer cancel()
 	set, err := s.load(ctx, s.projects)
 	if err != nil {
 		return err
@@ -85,11 +83,23 @@ func (s *Sync) Refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var defaultDocs []string
+	for _, project := range set.Projects {
+		if project.DefaultDocs {
+			defaultDocs = append(defaultDocs, project.Name)
+		}
+	}
 	// Configured projects whose scan failed keep their stored scope: only
 	// projects dropped from the configuration are ever removed from Truss.
 	retain := make([]string, 0, len(set.Failures))
 	for _, failure := range set.Failures {
 		retain = append(retain, failure.Name)
+	}
+	retainLastScan := len(s.projects) > 1 || len(set.Projects) > 1
+	if !retainLastScan {
+		// Single-project runs never need RetainFailedProjects; drop scan.Set
+		// before writing to Truss so GC can reclaim document buffers early.
+		set = nil
 	}
 	fingerprint := publishFingerprint(projects, retain, local)
 
@@ -114,10 +124,8 @@ func (s *Sync) Refresh(ctx context.Context) error {
 		return err
 	}
 	if s.generation == 0 && s.diagnostics != nil {
-		for _, project := range set.Projects {
-			if project.DefaultDocs {
-				fmt.Fprintf(s.diagnostics, "Using the docs/ folder for %s because no document roots are configured.\n", project.Name)
-			}
+		for _, name := range defaultDocs {
+			fmt.Fprintf(s.diagnostics, "Using the docs/ folder for %s because no document roots are configured.\n", name)
 		}
 	}
 	s.published = fingerprint
@@ -174,7 +182,9 @@ func (s *Sync) handleSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Sync) handleRefresh(w http.ResponseWriter, r *http.Request) {
-	err := s.Refresh(r.Context())
+	ctx, cancel := context.WithTimeout(r.Context(), operationTimeout)
+	defer cancel()
+	err := s.Refresh(ctx)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		writeSyncError(w, http.StatusGatewayTimeout, syncError{Error: "timeout", Message: "ddx took too long to refresh the library. Try Refresh."})

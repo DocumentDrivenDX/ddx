@@ -176,7 +176,7 @@ ddx: {id: INTRO, depends_on: ['b:TARGET', 'missing:ABSENT']}
 		await expect(page.getByText('docs/review-nul.md', { exact: false })).toContainText('a\\0b');
 		await expect(page.getByText('docs/id-nul.md', { exact: false })).toBeVisible();
 		await expect(page.getByText('docs/long.md', { exact: false })).toBeVisible();
-		if (weft) await expect(page.getByRole('status')).toContainText('truss 0.1.1');
+		if (weft) await expect(page.getByRole('status')).toContainText('truss 0.2.0');
 		const baseline = requests.length;
 		const main = page.getByRole('main');
 		await page.getByRole('link', { name: 'Introduction' }).click();

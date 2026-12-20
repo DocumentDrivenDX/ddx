@@ -70,7 +70,7 @@ func TestDocBrowseQuickStartWithoutConfiguredRoots(t *testing.T) {
 	port := socket.Addr().(*net.TCPAddr).Port
 	require.NoError(t, socket.Close())
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	command := factory.newDocBrowseCommand()
 	command.SetArgs([]string{"--port", strconv.Itoa(port)})
@@ -82,10 +82,20 @@ func TestDocBrowseQuickStartWithoutConfiguredRoots(t *testing.T) {
 	command.SetOut(write)
 	command.SetIn(strings.NewReader(""))
 	stopped := make(chan error, 1)
-	go func() { stopped <- command.ExecuteContext(ctx) }()
-	require.NoError(t, stdout.SetReadDeadline(time.Now().Add(30*time.Second)))
+	go func() {
+		defer write.Close()
+		stopped <- command.ExecuteContext(ctx)
+	}()
+	require.NoError(t, stdout.SetReadDeadline(time.Now().Add(2*time.Minute)))
 	terminal := bufio.NewReader(stdout)
 	launch, err := terminal.ReadString('\n')
+	if err != nil {
+		select {
+		case runErr := <-stopped:
+			require.NoError(t, runErr, "doc browse exited before printing launch URL (stderr=%q)", diagnostics.String())
+		default:
+		}
+	}
 	require.NoError(t, err)
 	_, err = terminal.ReadString('\n')
 	require.NoError(t, err)
@@ -100,7 +110,7 @@ func TestDocBrowseQuickStartWithoutConfiguredRoots(t *testing.T) {
 	var header map[string]any
 	require.NoError(t, json.Unmarshal([]byte(sync[0]), &header))
 	require.Equal(t, true, header["reset"])
-	require.Equal(t, "truss 0.1.1", header["source"])
+	require.Equal(t, "truss 0.2.0", header["source"])
 	var nodeFound bool
 	for _, line := range sync[1 : len(sync)-1] {
 		if strings.Contains(string(line), `"text":"your-project"`) && strings.Contains(string(line), `"text":"guide"`) {

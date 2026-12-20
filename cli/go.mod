@@ -3,7 +3,7 @@ module github.com/DocumentDrivenDX/ddx
 go 1.27.1
 
 require (
-	github.com/DocumentDrivenDX/truss/hosts/go v0.1.1
+	github.com/DocumentDrivenDX/truss/hosts/go v0.2.0
 	github.com/fatih/color v1.18.0
 	github.com/itchyny/gojq v0.12.19
 	github.com/jackc/pgx/v5 v5.7.6
@@ -22,7 +22,7 @@ require (
 
 require (
 	github.com/DocumentDrivenDX/pgserver/go v0.1.1 // indirect
-	github.com/DocumentDrivenDX/weft/bindings/go v0.4.60 // indirect
+	github.com/DocumentDrivenDX/weft/bindings/go v0.4.62 // indirect
 	github.com/cpuguy83/go-md2man/v2 v2.0.7 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect

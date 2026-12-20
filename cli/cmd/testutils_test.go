@@ -79,6 +79,7 @@ func isolateCmdTestTempRoot() func() error {
 	oldTmp, hadTmp := os.LookupEnv("TMP")
 	oldXDGCacheHome, hadXDGCacheHome := os.LookupEnv("XDG_CACHE_HOME")
 	oldXDG, hadXDG := os.LookupEnv("XDG_DATA_HOME")
+	oldXDGState, hadXDGState := os.LookupEnv("XDG_STATE_HOME")
 	oldHome, hadHome := os.LookupEnv("HOME")
 	oldFizeauCacheDir, hadFizeauCacheDir := os.LookupEnv("FIZEAU_CACHE_DIR")
 	oldClaudeTransport, hadClaudeTransport := os.LookupEnv("FIZEAU_CLAUDE_TRANSPORT")
@@ -92,6 +93,7 @@ func isolateCmdTestTempRoot() func() error {
 	_ = os.Setenv("TMP", tempRoot)
 	_ = os.Setenv("XDG_CACHE_HOME", cacheDir)
 	_ = os.Setenv("XDG_DATA_HOME", filepath.Join(tempRoot, ".local", "share"))
+	_ = os.Setenv("XDG_STATE_HOME", filepath.Join(tempRoot, ".local", "state"))
 	_ = os.Setenv("HOME", homeDir)
 	_ = os.Setenv("FIZEAU_CACHE_DIR", filepath.Join(cacheDir, "fizeau"))
 	_ = os.Setenv("FIZEAU_CLAUDE_TRANSPORT", "subprocess")
@@ -116,6 +118,11 @@ func isolateCmdTestTempRoot() func() error {
 			_ = os.Setenv("XDG_DATA_HOME", oldXDG)
 		} else {
 			_ = os.Unsetenv("XDG_DATA_HOME")
+		}
+		if hadXDGState {
+			_ = os.Setenv("XDG_STATE_HOME", oldXDGState)
+		} else {
+			_ = os.Unsetenv("XDG_STATE_HOME")
 		}
 		if hadHome {
 			_ = os.Setenv("HOME", oldHome)

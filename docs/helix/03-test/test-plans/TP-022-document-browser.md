@@ -28,8 +28,8 @@ end-to-end checks against the real listener, never a mock.
 | Layer | Tool | Cost |
 |---|---|---|
 | Scanner, sync, guard, git | Go `testing`, `httptest` | Seconds, in the default suite |
-| Store contract | Go `testing` against the Truss adapter, including an emptied library | Seconds where Truss can start; skips with a stated reason elsewhere |
-| Real Truss | Go `testing`, opt-in via `DDX_TRUSS_TEST_*`; unpacks and starts the private PostgreSQL | 1 to 2 minutes; skipped unless opted in |
+| Store contract | Go `testing` against the Truss 0.2.0 adapter (`Graph.ApplyBatch`), including empty library, >16 MiB payload, >2,048 ops, and adaptive batch split | Seconds to ~2 min where Truss can start; skips with a stated reason elsewhere |
+| Real Truss / Scale | Go `testing`, opt-in via `DDX_TRUSS_TEST_*` (real corpora) and `DDX_TRUSS_SCALE=1` (25k/100k invented first-start PSS measurement) | Minutes; skipped unless opted in |
 | Sanitizer, page schema and queries | Vitest (`bun run test:unit`), PGlite in Node | Seconds |
 | UI | Playwright, real `ddx doc browse` against the fixture workspace | One spec |
 
@@ -115,8 +115,10 @@ cd cli && go test ./internal/docgraph/... ./cmd/...
 export DDX_BROWSER_ORDINARY_BINARY="$PWD/cli/build/ddx"
 (cd cli/internal/docbrowser/web && env -u DDX_BROWSER_BINARY -u DDX_EXPECT_WEFT_SYNC bun run test:e2e --grep-invert '\(Truss\)')
 # store-backed tests run wherever Truss can start; the opt-in corpus check
-# additionally needs DDX_TRUSS_TEST_HELIX and DDX_TRUSS_TEST_STEMMA:
+# additionally needs DDX_TRUSS_TEST_HELIX and DDX_TRUSS_TEST_STEMMA, and the
+# 25k/100k first-start PSS measurement needs DDX_TRUSS_SCALE=1:
 cd cli && go test ./internal/docbrowser/... -run 'Sync|Store|Truss'
+cd cli && DDX_TRUSS_SCALE=1 go test -v -timeout 90m ./internal/docbrowser -run TestTrussScaleFirstStart
 ```
 
 Run the Truss Playwright cases in the prepared Truss and Weft workspace. Set

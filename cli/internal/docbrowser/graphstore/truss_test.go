@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DocumentDrivenDX/truss/hosts/go"
 	"github.com/stretchr/testify/require"
 )
 
@@ -40,9 +41,9 @@ func TestTrussStore(t *testing.T) {
 }
 
 // TestTrussEmptyLibrary covers the published-library states around Truss's
-// own refusal of a bare empty replacement: a fresh store can publish an empty
-// library, a populated one can be emptied through explicit removal, and both
-// answer a full read with a valid position and zero items.
+// empty-batch refusal: a fresh store can publish an empty library via a no-op
+// batch, a populated one can be emptied by deleting its stored records, and
+// both answer a full read with a valid position and zero items.
 func TestTrussEmptyLibrary(t *testing.T) {
 	skipUnlessTrussHost(t)
 	root := t.TempDir()
@@ -84,7 +85,7 @@ func TestTrussEmptyLibrary(t *testing.T) {
 	require.Equal(t, 2, items)
 	require.NotEqual(t, position, filled)
 
-	// Emptying again removes every stored scope; positions from before the
+	// Emptying again removes every stored record; positions from before the
 	// replacement are invalidated.
 	require.NoError(t, store.Replace(t.Context(), []Project{{Name: "a"}, {Name: "b"}}, nil))
 	emptied, items, err := read("")
@@ -94,7 +95,7 @@ func TestTrussEmptyLibrary(t *testing.T) {
 	_, _, err = read(filled)
 	require.ErrorIs(t, err, ErrStartOver)
 
-	// Repopulating after empting works.
+	// Repopulating after emptying works.
 	require.NoError(t, store.Replace(t.Context(), []Project{{Name: "a", Nodes: []Node{node("a", "A")}}}, nil))
 	refilled, items, err := read("")
 	require.NoError(t, err)
@@ -102,12 +103,10 @@ func TestTrussEmptyLibrary(t *testing.T) {
 	require.NotEqual(t, emptied, refilled)
 }
 
-// TestTrussReplaceTooLarge pins the plain report for a library past Truss's
-// single-Replace ceiling: the error names the document and link counts, the
-// 16777216-byte limit, and that the ceiling counts serialized bytes so how
-// many documents fit depends on their size — it must not present ddx's own
-// encoding as the measure — and nothing is published when the refusal lands.
-func TestTrussReplaceTooLarge(t *testing.T) {
+// TestTrussOver16MiB confirms that ApplyBatch lifts the 16 MiB single-Replace
+// ceiling: a ~20 MiB library with cross-document links publishes cleanly and
+// reads back intact via CopyChanges.
+func TestTrussOver16MiB(t *testing.T) {
 	skipUnlessTrussHost(t)
 	root := t.TempDir()
 	storeAny, err := OpenTruss(t.Context(), filepath.Join(root, "store"), filepath.Join(root, "cache"))
@@ -115,29 +114,203 @@ func TestTrussReplaceTooLarge(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, storeAny.Close()) })
 	store := storeAny.(*trussStore)
 
-	// Each record stays under ddx's own 1 MiB per-record cap while twenty of
-	// them carry roughly 20 MiB of payload, past Truss's 16 MiB Replace ceiling.
-	payload := strings.Repeat("x", (1<<20)-256)
-	nodes := make([]Node, 0, 20)
-	for i := range 20 {
+	// Forty 512 KiB documents carry ~20 MiB of payload, past the old 16 MiB Replace cap.
+	payload := strings.Repeat("x", (512<<10)-128)
+	nodes := make([]Node, 0, 40)
+	links := make([]Link, 0, 40)
+	for i := range 40 {
 		id := fmt.Sprintf("DOC-%02d", i)
+		nextID := fmt.Sprintf("DOC-%02d", (i+1)%40)
 		nodes = append(nodes, Node{
 			Ref:    Ref{Type: "document", Key: [2]string{"big", id}},
 			Fields: json.RawMessage(`{"path":"big/` + id + `.md","title":"` + payload + `"}`),
 		})
+		links = append(links, Link{
+			Ref:    Ref{Type: "depends_on", Key: [2]string{"big", fmt.Sprintf("link-%02d", i)}},
+			Source: Ref{Type: "document", Key: [2]string{"big", id}},
+			Target: Ref{Type: "document", Key: [2]string{"big", nextID}},
+			Fields: json.RawMessage(`{"origin":"depends_on","kind":""}`),
+		})
 	}
-	err = store.Replace(t.Context(), []Project{{Name: "big", Nodes: nodes}}, nil)
-	require.Error(t, err)
-	message := err.Error()
-	require.Contains(t, message, "too large")
-	require.Contains(t, message, "16777216")
-	require.Contains(t, message, "20 documents")
-	require.Contains(t, message, "MiB")
-	require.Contains(t, message, "serialized bytes")
-	require.Contains(t, message, "depends on their size")
+	require.NoError(t, store.Replace(t.Context(), []Project{{Name: "big", Nodes: nodes, Links: links}}, nil))
 
-	// The refusal published nothing: the store still answers not-ready rather
-	// than serving a half-written library.
-	_, err = store.CopyChanges(t.Context(), "", func(json.RawMessage) error { return nil })
+	gotNodes, gotLinks := 0, 0
+	var sampleLen int
+	_, err = store.CopyChanges(t.Context(), "", func(raw json.RawMessage) error {
+		var env map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &env); err != nil {
+			return err
+		}
+		if body, ok := env["node"]; ok {
+			gotNodes++
+			if sampleLen == 0 {
+				var item struct {
+					Values map[string]copyCell `json:"values"`
+				}
+				if err := json.Unmarshal(body, &item); err != nil {
+					return err
+				}
+				sampleLen = len(item.Values["payload"].Text)
+			}
+		} else if _, ok := env["link"]; ok {
+			gotLinks++
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 40, gotNodes)
+	require.Equal(t, 40, gotLinks)
+	require.Equal(t, len(nodes[0].Fields), sampleLen)
+}
+
+// TestTrussManyOpsBatching exercises batch splitting past Truss's 2,048-op
+// per-batch ceiling and verifies warm incremental updates, edits, additions,
+// deletions, and link target changes.
+func TestTrussManyOpsBatching(t *testing.T) {
+	skipUnlessTrussHost(t)
+	root := t.TempDir()
+	storeAny, err := OpenTruss(t.Context(), filepath.Join(root, "store"), filepath.Join(root, "cache"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, storeAny.Close()) })
+	store := storeAny.(*trussStore)
+
+	const count = 2500
+	makeNode := func(i int, title string) Node {
+		id := fmt.Sprintf("D-%04d", i)
+		return Node{
+			Ref:    Ref{Type: "document", Key: [2]string{"many", id}},
+			Fields: json.RawMessage(`{"path":"docs/` + id + `.md","title":"` + title + `"}`),
+		}
+	}
+	makeLink := func(i, target int) Link {
+		return Link{
+			Ref:    Ref{Type: "depends_on", Key: [2]string{"many", fmt.Sprintf("L-%04d", i)}},
+			Source: Ref{Type: "document", Key: [2]string{"many", fmt.Sprintf("D-%04d", i)}},
+			Target: Ref{Type: "document", Key: [2]string{"many", fmt.Sprintf("D-%04d", target)}},
+			Fields: json.RawMessage(`{"origin":"depends_on","kind":""}`),
+		}
+	}
+
+	nodes := make([]Node, count)
+	links := make([]Link, count)
+	for i := range count {
+		nodes[i] = makeNode(i, fmt.Sprintf("Doc %04d", i))
+		links[i] = makeLink(i, (i+1)%count)
+	}
+	require.NoError(t, store.Replace(t.Context(), []Project{{Name: "many", Nodes: nodes, Links: links}}, nil))
+
+	readState := func() (map[string]string, map[string]string) {
+		n := make(map[string]string)
+		l := make(map[string]string)
+		_, err := store.CopyChanges(t.Context(), "", func(raw json.RawMessage) error {
+			var env map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(raw, &env))
+			if body, ok := env["node"]; ok {
+				var item struct {
+					Key    []copyCell          `json:"key"`
+					Values map[string]copyCell `json:"values"`
+				}
+				require.NoError(t, json.Unmarshal(body, &item))
+				n[item.Key[0].Text+"/"+item.Key[1].Text] = item.Values["payload"].Text
+			} else if body, ok := env["link"]; ok {
+				var item struct {
+					Key    []copyCell  `json:"key"`
+					Target copyAddress `json:"target"`
+				}
+				require.NoError(t, json.Unmarshal(body, &item))
+				l[item.Key[0].Text] = item.Target.Key[0].Text + "/" + item.Target.Key[1].Text
+			} else {
+				t.Fatalf("unexpected change item: %s", raw)
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		return n, l
+	}
+
+	gotNodes, gotLinks := readState()
+	require.Len(t, gotNodes, count)
+	require.Len(t, gotLinks, count)
+
+	// Warm refresh: edit D-0001, retarget L-0002 to D-0005, delete D-0000 and L-0000
+	// (plus L-2499 which pointed to D-0000), and add D-2500 + L-2500.
+	updatedNodes := append(append([]Node{}, nodes[1:]...), makeNode(count, "Doc 2500"))
+	updatedNodes[0] = makeNode(1, "Doc 0001 edited")
+	updatedLinks := make([]Link, 0, count)
+	for i := 1; i < count-1; i++ {
+		if i == 2 {
+			updatedLinks = append(updatedLinks, makeLink(2, 5))
+		} else {
+			updatedLinks = append(updatedLinks, links[i])
+		}
+	}
+	updatedLinks = append(updatedLinks, makeLink(count, 1))
+	require.NoError(t, store.Replace(t.Context(), []Project{{Name: "many", Nodes: updatedNodes, Links: updatedLinks}}, nil))
+
+	gotNodes, gotLinks = readState()
+	require.Len(t, gotNodes, count)
+	require.Len(t, gotLinks, count-1)
+	require.NotContains(t, gotNodes, "many/D-0000")
+	require.Contains(t, gotNodes["many/D-0001"], "Doc 0001 edited")
+	require.Contains(t, gotNodes["many/D-2500"], "Doc 2500")
+	require.NotContains(t, gotLinks, "many/L-0000")
+	require.NotContains(t, gotLinks, "many/L-2499")
+	require.Equal(t, "many/D-0005", gotLinks["many/L-0002"])
+	require.Equal(t, "many/D-0001", gotLinks["many/L-2500"])
+}
+
+// TestTrussAdaptiveBatchSplit verifies that an oversized batch splits cleanly
+// after a too_large refusal, and that a singleton item exceeding Truss's 1 MiB
+// rendered copy-item limit fails cleanly without publishing anything.
+func TestTrussAdaptiveBatchSplit(t *testing.T) {
+	skipUnlessTrussHost(t)
+	root := t.TempDir()
+	storeAny, err := OpenTruss(t.Context(), filepath.Join(root, "store"), filepath.Join(root, "cache"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, storeAny.Close()) })
+	store := storeAny.(*trussStore)
+
+	// Force the initial batch attempt past BatchMaxBytes so applyBatch must split.
+	store.batchMaxBytes = truss.BatchMaxBytes + 4096
+	store.batchMaxOps = truss.BatchMaxOperations + 10
+
+	payload := strings.Repeat("y", (512<<10)-128)
+	nodes := make([]Node, 0, 10)
+	for i := range 10 {
+		id := fmt.Sprintf("S-%02d", i)
+		nodes = append(nodes, Node{
+			Ref:    Ref{Type: "document", Key: [2]string{"split", id}},
+			Fields: json.RawMessage(`{"path":"split/` + id + `.md","title":"` + payload + `"}`),
+		})
+	}
+	require.NoError(t, store.Replace(t.Context(), []Project{{Name: "split", Nodes: nodes}}, nil))
+
+	count := 0
+	_, err = store.CopyChanges(t.Context(), "", func(json.RawMessage) error {
+		count++
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 10, count)
+
+	// A single document whose JSON-escaped payload crosses Truss's 1 MiB rendered
+	// item limit (while staying under validateProjects' raw 1 MiB cap) must fail
+	// cleanly before mutating the store.
+	store2Any, err := OpenTruss(t.Context(), filepath.Join(root, "store2"), filepath.Join(root, "cache"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store2Any.Close()) })
+	store2 := store2Any.(*trussStore)
+
+	escaped := strings.Repeat(`\"`, (512<<10)-1024)
+	err = store2.Replace(t.Context(), []Project{{
+		Name: "oversize",
+		Nodes: []Node{{
+			Ref:    Ref{Type: "document", Key: [2]string{"oversize", "BIG"}},
+			Fields: json.RawMessage(`{"path":"oversize/BIG.md","title":"` + escaped + `"}`),
+		}},
+	}}, nil)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "rendered item limit")
+	_, err = store2.CopyChanges(t.Context(), "", func(json.RawMessage) error { return nil })
 	require.ErrorIs(t, err, ErrNotReady)
 }
