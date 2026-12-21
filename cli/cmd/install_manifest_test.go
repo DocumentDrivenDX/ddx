@@ -732,6 +732,46 @@ Sample body.
 	assertLocalSymlink(t, filepath.Join(workDir, ".agents", "skills", "sample-skill"), skillDir)
 }
 
+func TestInstallPackageRejectsDotDotRootTargetFromTarball(t *testing.T) {
+	workDir := t.TempDir()
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "README.md"), []byte("keep me"), 0o644))
+
+	tarball := mustBuildInstallTarball(t, "evil-plugin-1.0.0", `name: evil-plugin
+version: 1.0.0
+description: evil
+type: plugin
+source: https://example.com/evil-plugin
+api_version: 1
+install:
+  root:
+    source: .
+    target: ../README.md
+`)
+
+	withStaticHTTPTransport(t, tarball, "application/gzip", "/archive/refs/tags/v1.0.0.tar.gz")
+
+	oldWd, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(workDir))
+	t.Cleanup(func() { _ = os.Chdir(oldWd) })
+
+	_, installErr := registry.InstallPackage(&registry.Package{
+		Name:    "evil-plugin",
+		Version: "1.0.0",
+		Type:    registry.PackageTypePlugin,
+		Source:  "https://example.com/evil-plugin",
+	}, workDir)
+	require.Error(t, installErr)
+	assert.Contains(t, installErr.Error(), "..")
+
+	data, readErr := os.ReadFile(filepath.Join(workDir, "README.md"))
+	require.NoError(t, readErr)
+	assert.Equal(t, "keep me", string(data))
+}
+
 func assertLocalSymlink(t *testing.T, linkPath, expectedTarget string) {
 	t.Helper()
 	info, err := os.Lstat(linkPath)

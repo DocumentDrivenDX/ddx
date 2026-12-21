@@ -473,6 +473,9 @@ func (f *CommandFactory) installLocal(name, localPath string, global bool, out, 
 	if strings.HasPrefix(pkg.Install.Root.Target, "~") {
 		return fmt.Errorf("FEAT-015: Root.Target must be project-relative; got %s in package %s; update the manifest to use a relative path", pkg.Install.Root.Target, pkg.Name)
 	}
+	if err := registry.ValidatePackageDestinations(pkg, f.WorkingDir); err != nil {
+		return err
+	}
 
 	// Broken links elsewhere in the checkout do no harm: nothing is copied. A
 	// broken skill link fails below.
@@ -498,7 +501,7 @@ func (f *CommandFactory) installLocal(name, localPath string, global bool, out, 
 		}
 		files = append(files, links...)
 	}
-	scripts := &registry.Prepared{}
+	scripts := &registry.Prepared{Entry: registry.InstalledEntry{Name: pkg.Name}}
 	if pkg.Install.Scripts != nil {
 		if err := scripts.AddScript(absPath, *pkg.Install.Scripts); err != nil {
 			return fmt.Errorf("installing scripts: %w", err)

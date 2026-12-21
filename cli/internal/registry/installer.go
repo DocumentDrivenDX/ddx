@@ -111,22 +111,19 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 	if err != nil {
 		return nil, fmt.Errorf("resolving install root: %w", err)
 	}
-	packageRoot, err := filepath.Abs(sourceDir)
-	if err != nil {
-		return nil, fmt.Errorf("resolving package root: %w", err)
-	}
-	if resolved, err := filepath.EvalSymlinks(packageRoot); err == nil && resolved != "" {
-		packageRoot = filepath.Clean(resolved)
-	}
+	packageRoot := canonicalPackageRoot(sourceDir)
 	p := &Prepared{base: base, packageRoot: packageRoot, Entry: InstalledEntry{
 		Name: pkg.Name, Version: pkg.Version, Type: pkg.Type, Source: pkg.Source, InstalledAt: time.Now(),
 	}}
 
+	callerInstall := pkg.Install
 	manifestPkg, manifestMissing, manifestIssues, manifestErr := LoadPackageManifestWithFallback(sourceDir, pkg)
 	switch {
 	case manifestErr == nil || (os.IsNotExist(manifestErr) && manifestMissing):
 		if manifestPkg != nil {
-			pkg = manifestPkg
+			merged := *manifestPkg
+			merged.Install = preserveInstallTargets(callerInstall, manifestPkg.Install)
+			pkg = &merged
 		}
 	case len(manifestIssues) > 0:
 		return nil, fmt.Errorf("validating package manifest: %s", JoinValidationIssues(manifestIssues))
@@ -134,6 +131,9 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 		return nil, fmt.Errorf("loading package manifest: %w", manifestErr)
 	}
 	if err := rejectHomeRoot(pkg); err != nil {
+		return nil, err
+	}
+	if err := ValidatePackageDestinations(pkg, base); err != nil {
 		return nil, err
 	}
 	if issues := ValidatePackageStructure(packageRoot, pkg); len(issues) > 0 {
@@ -167,7 +167,9 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 		}
 	}
 	for _, sym := range pkg.Install.Symlinks {
-		p.record(sym.Target, safewrite.File{Link: ExpandHome(sym.Source)})
+		if err := p.record(sym.Target, safewrite.File{Link: ExpandHome(sym.Source)}); err != nil {
+			return nil, err
+		}
 	}
 	return p, nil
 }
@@ -181,22 +183,24 @@ func (p *Prepared) abs(target string) string {
 }
 
 // record adds one file under the name that the install record will hold.
-func (p *Prepared) record(target string, f safewrite.File) {
+func (p *Prepared) record(target string, f safewrite.File) error {
+	if err := validateInstallTarget(p.Entry.Name, p.base, target); err != nil {
+		return err
+	}
 	f.Path = p.abs(target)
 	if strings.HasPrefix(target, "~") {
 		p.Roots = append(p.Roots, filepath.Dir(f.Path))
 	}
 	p.Files = append(p.Files, f)
 	p.Entry.Files = append(p.Entry.Files, ExpandHome(target))
+	return nil
 }
 
 // AddScript adds an executable. A target that already is a link is left alone:
 // a developer points it at a checkout.
 func (p *Prepared) AddScript(srcDir string, mapping InstallMapping) error {
 	if p.packageRoot == "" {
-		if abs, err := filepath.Abs(srcDir); err == nil {
-			p.packageRoot = abs
-		}
+		p.packageRoot = canonicalPackageRoot(srcDir)
 	}
 	dst := p.abs(mapping.Target)
 	if info, err := os.Lstat(dst); err == nil && info.Mode()&os.ModeSymlink != 0 {
@@ -205,7 +209,7 @@ func (p *Prepared) AddScript(srcDir string, mapping InstallMapping) error {
 		return nil
 	}
 	first := len(p.Files)
-	err := p.add(srcDir, mapping)
+	err := p.add(p.packageRoot, mapping)
 	for i := first; i < len(p.Files); i++ {
 		p.Files[i].Mode |= 0o111
 	}
@@ -265,6 +269,7 @@ func (p *Prepared) add(srcDir string, mapping InstallMapping) error {
 	if err != nil {
 		return err
 	}
+	entries = supplementSkillEntries(p.packageRoot, src, entries)
 	for _, e := range entries {
 		path, target := filepath.Join(src, e.Name()), filepath.Join(mapping.Target, e.Name())
 		fi, err := os.Lstat(path)
@@ -311,7 +316,9 @@ func (p *Prepared) addFile(src, target string, info os.FileInfo) error {
 	}
 	data, err := os.ReadFile(src)
 	if err == nil {
-		p.record(target, safewrite.File{Data: data, Mode: 0o600 | info.Mode().Perm()})
+		if recErr := p.record(target, safewrite.File{Data: data, Mode: 0o600 | info.Mode().Perm()}); recErr != nil {
+			return recErr
+		}
 	}
 	return err
 }
@@ -349,7 +356,9 @@ func PrepareResource(resourcePath, projectRoot string) (*Prepared, error) {
 		Name: resourcePath, Version: "latest", Type: PackageTypeResource,
 		Source: "https://github.com/DocumentDrivenDX/ddx-library", InstalledAt: time.Now(),
 	}}
-	p.record(target, safewrite.File{Data: data, Mode: 0o600})
+	if err := p.record(target, safewrite.File{Data: data, Mode: 0o600}); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
