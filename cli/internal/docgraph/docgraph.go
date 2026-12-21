@@ -241,6 +241,18 @@ func BuildGraphWithConfig(workingDir string) (*Graph, error) {
 			if err := ensureGraphRootContained(workingDir, root); err != nil {
 				return nil, fmt.Errorf("graph root %q: %w", root, err)
 			}
+			if filepath.IsAbs(root) {
+				// Restate relative to workingDir so joining it does not double the path.
+				projectRoot, err := resolveProjectRoot(workingDir)
+				if err != nil {
+					return nil, err
+				}
+				if resolved, err := resolveProjectRoot(root); err == nil {
+					if root, err = filepath.Rel(projectRoot, resolved); err != nil {
+						return nil, err
+					}
+				}
+			}
 			roots = append(roots, filepath.Join(workingDir, root))
 		}
 	}

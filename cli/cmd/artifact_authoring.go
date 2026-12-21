@@ -101,10 +101,11 @@ func (f *CommandFactory) runArtifactCheckIn(cmd *cobra.Command, artifactID strin
 		return fmt.Errorf("artifact %q declares no ddx.authoring.export; add the repository-relative path of the file exported from %s before checking in",
 			artifactID, describeAuthoringTool(artifact.Authoring.Tool))
 	}
-	if _, err := artifact.resolve(export); err != nil {
+	exportPath, err := artifact.resolve(export)
+	if err != nil {
 		return fmt.Errorf("artifact %q declares ddx.authoring.export %q: %w", artifactID, export, err)
 	}
-	exportBytes, err := artifact.readExportBytes(export)
+	exportBytes, err := artifact.readExportBytes(exportPath)
 	if err != nil {
 		return fmt.Errorf("artifact %q declares ddx.authoring.export %q, but export cannot be read: %w", artifactID, export, err)
 	}
@@ -336,7 +337,9 @@ func describeAuthoringTool(tool string) string {
 
 const maxArtifactExportBytes = 32 << 20
 
-func (a *externalToolArtifact) readExportBytes(export string) ([]byte, error) {
+// readExportBytes reads a path returned by resolve. Symlinks are already
+// followed there; os.Root would reject an absolute one even inside the root.
+func (a *externalToolArtifact) readExportBytes(resolved string) ([]byte, error) {
 	rootDir, err := filepath.EvalSymlinks(a.RootDir)
 	if err != nil {
 		return nil, err
@@ -347,16 +350,19 @@ func (a *externalToolArtifact) readExportBytes(export string) ([]byte, error) {
 	}
 	defer func() { _ = root.Close() }()
 
-	rel := filepath.FromSlash(export)
+	rel, err := filepath.Rel(rootDir, resolved)
+	if err != nil {
+		return nil, err
+	}
 	info, err := root.Stat(rel)
 	if err != nil {
 		return nil, err
 	}
 	if info.IsDir() {
-		return nil, fmt.Errorf("%s is a directory", export)
+		return nil, fmt.Errorf("%s is a directory", resolved)
 	}
 	if info.Size() > maxArtifactExportBytes {
-		return nil, fmt.Errorf("%s exceeds %d byte export limit", export, maxArtifactExportBytes)
+		return nil, fmt.Errorf("%s exceeds %d byte export limit", resolved, maxArtifactExportBytes)
 	}
 	file, err := root.Open(rel)
 	if err != nil {
@@ -368,7 +374,7 @@ func (a *externalToolArtifact) readExportBytes(export string) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > maxArtifactExportBytes {
-		return nil, fmt.Errorf("%s exceeds %d byte export limit", export, maxArtifactExportBytes)
+		return nil, fmt.Errorf("%s exceeds %d byte export limit", resolved, maxArtifactExportBytes)
 	}
 	return data, nil
 }

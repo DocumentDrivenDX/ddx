@@ -755,16 +755,20 @@ func TestBuildGraphWithConfig_rejectsAbsoluteRootOutsideProject(t *testing.T) {
 	require.Contains(t, err.Error(), "absolute graph root leaves the project")
 }
 
-func TestEnsureGraphRootContained_acceptsAbsoluteRootInsideProject(t *testing.T) {
+func TestBuildGraphWithConfig_loadsAbsoluteRootInsideProject(t *testing.T) {
 	root := setupTestRepo(t, map[string]string{
 		"docs/feat.md": "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
 	})
-	projectRoot, err := filepath.EvalSymlinks(root)
-	require.NoError(t, err)
 	absDocs, err := filepath.EvalSymlinks(filepath.Join(root, "docs"))
 	require.NoError(t, err)
-	require.NoError(t, ensureGraphRootContained(root, absDocs))
-	require.Contains(t, projectRoot, filepath.Base(filepath.Dir(absDocs)))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".ddx", "graphs"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".ddx", "graphs", "graph.yml"),
+		[]byte("roots:\n  - "+absDocs+"\n"), 0o644))
+
+	graph, err := BuildGraphWithConfig(root)
+	require.NoError(t, err)
+	require.NotNil(t, graph.Documents["FEAT-001"])
+	require.Equal(t, filepath.Join("docs", "feat.md"), graph.Documents["FEAT-001"].Path)
 }
 
 func TestBuildGraphWithConfig_rejectsRootOutsideProject(t *testing.T) {

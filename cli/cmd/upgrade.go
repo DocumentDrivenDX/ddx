@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 
 	"github.com/DocumentDrivenDX/ddx/internal/update"
@@ -102,12 +103,29 @@ func releaseAssetURL(base, tag, asset string) string {
 	return fmt.Sprintf("%s/%s/%s", strings.TrimRight(base, "/"), tag, asset)
 }
 
+// manualUpgradeCommand downloads the tagged release binary and checks it against
+// the checksum published with it, so no unverified script runs.
 func manualUpgradeCommand(tag string) string {
-	return fmt.Sprintf("curl -fsSL https://raw.githubusercontent.com/DocumentDrivenDX/ddx/main/install.sh | bash -s -- --version %s", tag)
+	archive := fmt.Sprintf("ddx-%s-%s.tar.gz", runtime.GOOS, runtime.GOARCH)
+	check := "sha256sum -c"
+	switch runtime.GOOS {
+	case "darwin":
+		check = "shasum -a 256 -c"
+	case "windows":
+		url := releaseAssetURL(upgradeReleaseBase, tag, fmt.Sprintf("ddx-windows-%s.zip", runtime.GOARCH))
+		return fmt.Sprintf("Download %s and %s.sha256, compare Get-FileHash of the zip with the checksum, then replace ddx.exe.", url, url)
+	}
+	url := releaseAssetURL(upgradeReleaseBase, tag, archive)
+	return fmt.Sprintf(`cd "$(mktemp -d)" &&
+  curl -fsSLO %s &&
+  curl -fsSLO %s.sha256 &&
+  %s %s.sha256 &&
+  tar -xzf %s ddx &&
+  mkdir -p ~/.local/bin && install -m 755 ddx ~/.local/bin/ddx`, url, url, check, archive, archive)
 }
 
 func upgradeAssetUnavailable(tag, asset string, cause error) error {
-	return fmt.Errorf("%w\n\nRelease %s has no verified %s yet (install.sh and install.sh.sha256 ship with stable GitHub releases; prereleases do not change /releases/latest). Upgrade manually:\n  %s",
+	return fmt.Errorf("%w\n\nddx upgrade cannot verify an installer for release %s (no usable %s). To install the release binary yourself and verify its checksum:\n  %s",
 		cause, tag, asset, manualUpgradeCommand(tag))
 }
 

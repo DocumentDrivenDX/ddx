@@ -91,6 +91,24 @@ func TestArtifactCheckInFromInProjectExport(t *testing.T) {
 	assert.Contains(t, string(updated), "state: checked-in")
 }
 
+func TestArtifactCheckInFollowsAbsoluteSymlinkInsideProject(t *testing.T) {
+	workingDir := t.TempDir()
+	export := "docs/assets/SD-004.pptx"
+	docPath := writeExternalToolArtifact(t, workingDir, "SD-004", export)
+	deck := filepath.Join(workingDir, "decks", "SD-004.pptx")
+	writeFixtureDeck(t, deck)
+	link := filepath.Join(workingDir, filepath.FromSlash(export))
+	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
+	require.NoError(t, os.Symlink(deck, link))
+
+	_, err := executeCommand(NewCommandFactory(workingDir).NewRootCommand(), "artifact", "check-in", "SD-004")
+	require.NoError(t, err)
+
+	updated, err := os.ReadFile(docPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(updated), "state: checked-in")
+}
+
 func TestArtifactCheckInLandsExportInBody(t *testing.T) {
 	workingDir := t.TempDir()
 	export := "docs/assets/SD-004.pptx"

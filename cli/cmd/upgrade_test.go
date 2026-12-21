@@ -153,6 +153,8 @@ func TestExecuteUpgrade_reportsManualInstallWhenScriptMissing(t *testing.T) {
 	err := executeUpgrade(io.Discard, tag)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), manualUpgradeCommand(tag))
+	assert.Contains(t, err.Error(), srv.URL+"/"+tag+"/ddx-")
+	assert.NotContains(t, err.Error(), "| bash")
 }
 
 func indexOf(slice []string, val string) int {
