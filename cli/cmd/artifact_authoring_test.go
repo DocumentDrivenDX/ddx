@@ -230,6 +230,31 @@ func TestArtifactCheckInReportsUnsupportedExportFormat(t *testing.T) {
 
 // check-in copies whatever export points at into a committed file, so an
 // export that is absolute or escapes the repository root is refused.
+func TestArtifactCheckInRejectsSymlinkExportOutsideRepository(t *testing.T) {
+	workingDir := t.TempDir()
+	outside := filepath.Join(workingDir, "..", "outside-deck")
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	writeFixtureDeck(t, filepath.Join(outside, "SD-004.pptx"))
+
+	linkDir := filepath.Join(workingDir, "docs", "assets")
+	require.NoError(t, os.MkdirAll(linkDir, 0o755))
+	export := "docs/assets/SD-004.pptx"
+	require.NoError(t, os.Symlink(filepath.Join(outside, "SD-004.pptx"), filepath.Join(workingDir, filepath.FromSlash(export))))
+
+	docPath := writeExternalToolArtifact(t, workingDir, "SD-004", export)
+	before, err := os.ReadFile(docPath)
+	require.NoError(t, err)
+
+	rootCmd := NewCommandFactory(workingDir).NewRootCommand()
+	_, err = executeCommand(rootCmd, "artifact", "check-in", "SD-004")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "repository")
+
+	after, err := os.ReadFile(docPath)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after), "document must be unchanged when export is rejected")
+}
+
 func TestArtifactCheckInRejectsExportOutsideRepository(t *testing.T) {
 	for name, export := range map[string]string{
 		"escaping": "../outside/SD-004.pptx",

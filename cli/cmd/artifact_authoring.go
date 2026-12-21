@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -228,15 +230,30 @@ func (a *externalToolArtifact) resolve(relative string) (string, error) {
 	if filepath.IsAbs(relative) || filepath.IsAbs(filepath.FromSlash(relative)) {
 		return "", fmt.Errorf("must be a repository-relative path, not an absolute one")
 	}
-	resolved := filepath.Join(a.RootDir, filepath.FromSlash(relative))
-	within, err := filepath.Rel(a.RootDir, resolved)
+	root, err := filepath.EvalSymlinks(a.RootDir)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("repository root: %w", err)
 	}
-	if within == ".." || strings.HasPrefix(within, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("resolves outside the repository root %s", a.RootDir)
+	candidate := filepath.Join(root, filepath.FromSlash(relative))
+	if _, inside := containedRepositoryPath(root, candidate); !inside {
+		return "", fmt.Errorf("resolves outside the repository root %s", root)
+	}
+	resolved, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) || os.IsNotExist(err) {
+			return candidate, nil
+		}
+		return "", fmt.Errorf("export path: %w", err)
+	}
+	if _, inside := containedRepositoryPath(root, resolved); !inside {
+		return "", fmt.Errorf("resolves outside the repository root %s", root)
 	}
 	return resolved, nil
+}
+
+func containedRepositoryPath(root, target string) (string, bool) {
+	rel, err := filepath.Rel(root, target)
+	return rel, err == nil && filepath.IsLocal(rel)
 }
 
 // write re-encodes the frontmatter and writes it back with the given body.
