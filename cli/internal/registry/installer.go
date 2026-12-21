@@ -1,8 +1,6 @@
 package registry
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"fmt"
 	"io"
 	iofs "io/fs"
@@ -226,91 +224,6 @@ func githubTarballURL(repoURL, version string) string {
 		tag = "v" + tag
 	}
 	return strings.TrimRight(repoURL, "/") + "/archive/refs/tags/" + tag + ".tar.gz"
-}
-
-// downloadAndExtract downloads a .tar.gz from url into destDir and returns
-// the path of the single top-level directory extracted from the archive.
-func downloadAndExtract(url, destDir string) (string, error) {
-	resp, err := http.Get(url) //nolint:noctx
-	if err != nil {
-		return "", fmt.Errorf("fetching %s: %w", url, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("fetching %s: HTTP %s", url, resp.Status)
-	}
-
-	gz, err := gzip.NewReader(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("reading gzip: %w", err)
-	}
-	defer func() { _ = gz.Close() }()
-
-	tr := tar.NewReader(gz)
-	var topDir string
-
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return "", fmt.Errorf("reading tar: %w", err)
-		}
-
-		// Sanitize path to prevent directory traversal.
-		clean := filepath.Clean(hdr.Name)
-		if strings.HasPrefix(clean, "..") {
-			continue
-		}
-
-		dest := filepath.Join(destDir, clean)
-
-		// Skip PAX global headers (GitHub tarballs include these).
-		if hdr.Typeflag == tar.TypeXGlobalHeader {
-			continue
-		}
-
-		// Track the top-level directory name.
-		parts := strings.SplitN(clean, string(filepath.Separator), 2)
-		if topDir == "" && parts[0] != "" && parts[0] != "." {
-			topDir = parts[0]
-		}
-
-		switch hdr.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(dest, 0755); err != nil {
-				return "", err
-			}
-		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
-				return "", err
-			}
-			f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, hdr.FileInfo().Mode())
-			if err != nil {
-				return "", err
-			}
-			if _, err := io.Copy(f, tr); err != nil {
-				_ = f.Close()
-				return "", err
-			}
-			_ = f.Close()
-		case tar.TypeSymlink:
-			if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
-				return "", err
-			}
-			_ = os.Remove(dest)
-			if err := os.Symlink(hdr.Linkname, dest); err != nil {
-				return "", err
-			}
-		}
-	}
-
-	if topDir == "" {
-		return destDir, nil
-	}
-	return filepath.Join(destDir, topDir), nil
 }
 
 // add lists the files of one mapping. A source folder is copied into the
