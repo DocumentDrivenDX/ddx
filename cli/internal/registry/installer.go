@@ -24,6 +24,7 @@ type Prepared struct {
 
 	base        string // relative targets resolve against this folder
 	packageRoot string // absolute path to the extracted package tree
+	pkg         *confinedPackage
 }
 
 // InstallPackage downloads a package release and installs it into projectRoot.
@@ -111,13 +112,21 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 	if err != nil {
 		return nil, fmt.Errorf("resolving install root: %w", err)
 	}
-	packageRoot := canonicalPackageRoot(sourceDir)
-	p := &Prepared{base: base, packageRoot: packageRoot, Entry: InstalledEntry{
+	confined, err := openConfinedPackage(sourceDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = confined.Close() }()
+	packageRoot := confined.root
+	if err := restoreHelixSkillMirrorsOnDisk(packageRoot); err != nil {
+		return nil, err
+	}
+	p := &Prepared{base: base, packageRoot: packageRoot, pkg: confined, Entry: InstalledEntry{
 		Name: pkg.Name, Version: pkg.Version, Type: pkg.Type, Source: pkg.Source, InstalledAt: time.Now(),
 	}}
 
 	callerInstall := pkg.Install
-	manifestPkg, manifestMissing, manifestIssues, manifestErr := LoadPackageManifestWithFallback(sourceDir, pkg)
+	manifestPkg, manifestMissing, manifestIssues, manifestErr := LoadPackageManifestWithFallback(packageRoot, pkg)
 	switch {
 	case manifestErr == nil || (os.IsNotExist(manifestErr) && manifestMissing):
 		if manifestPkg != nil {
@@ -136,7 +145,7 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 	if err := ValidatePackageDestinations(pkg, base); err != nil {
 		return nil, err
 	}
-	if issues := ValidatePackageStructure(packageRoot, pkg); len(issues) > 0 {
+	if issues := ValidatePackageStructureConfined(confined, pkg); len(issues) > 0 {
 		return nil, fmt.Errorf("validating package structure: %s", JoinValidationIssues(issues))
 	}
 
@@ -189,11 +198,24 @@ func (p *Prepared) record(target string, f safewrite.File) error {
 	}
 	f.Path = p.abs(target)
 	if strings.HasPrefix(target, "~") {
-		p.Roots = append(p.Roots, filepath.Dir(f.Path))
+		binDir, err := verifiedLocalBinDirectory()
+		if err != nil {
+			return err
+		}
+		if filepath.Clean(filepath.Dir(f.Path)) != filepath.Clean(binDir) {
+			return fmt.Errorf("home executable must be exactly ~/.local/bin/%s", p.Entry.Name)
+		}
+		p.Roots = append(p.Roots, binDir)
 	}
 	p.Files = append(p.Files, f)
 	p.Entry.Files = append(p.Entry.Files, ExpandHome(target))
 	return nil
+}
+
+// BindPackageRoot pins the absolute package tree used for confined reads during install.
+func (p *Prepared) BindPackageRoot(root string) {
+	p.packageRoot = canonicalPackageRoot(root)
+	p.pkg = nil
 }
 
 // AddScript adds an executable. A target that already is a link is left alone:
@@ -202,18 +224,37 @@ func (p *Prepared) AddScript(srcDir string, mapping InstallMapping) error {
 	if p.packageRoot == "" {
 		p.packageRoot = canonicalPackageRoot(srcDir)
 	}
+	if p.pkg == nil {
+		var err error
+		p.pkg, err = openConfinedPackage(p.packageRoot)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = p.pkg.Close() }()
+	}
 	dst := p.abs(mapping.Target)
 	if info, err := os.Lstat(dst); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		fmt.Fprintf(os.Stderr, "notice: %s is a symlink (developer mode, skipping copy)\n", dst)
 		p.Entry.Files = append(p.Entry.Files, dst)
 		return nil
 	}
-	first := len(p.Files)
-	err := p.add(p.packageRoot, mapping)
-	for i := first; i < len(p.Files); i++ {
-		p.Files[i].Mode |= 0o111
+	scriptSrc := filepath.Clean(filepath.Join(srcDir, filepath.FromSlash(mapping.Source)))
+	info, err := p.pkg.statAbs(scriptSrc)
+	if os.IsNotExist(err) {
+		return nil
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if err := p.addFile(scriptSrc, mapping.Target, info); err != nil {
+		return err
+	}
+	for i := range p.Files {
+		if p.Files[i].Path == p.abs(mapping.Target) {
+			p.Files[i].Mode |= 0o111
+		}
+	}
+	return nil
 }
 
 // resourceLocation returns the download URL and the project-relative target of
@@ -251,7 +292,7 @@ func (p *Prepared) add(srcDir string, mapping InstallMapping) error {
 	if err := ensurePackagePath(p.packageRoot, src); err != nil {
 		return err
 	}
-	info, err := os.Stat(src)
+	info, err := p.pkg.statAbs(src)
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -265,21 +306,39 @@ func (p *Prepared) add(srcDir string, mapping InstallMapping) error {
 		}
 		return p.addFile(src, target, info)
 	}
-	entries, err := os.ReadDir(src)
+	entries, err := p.pkg.readDirAbs(src)
 	if err != nil {
 		return err
 	}
 	entries = supplementSkillEntries(p.packageRoot, src, entries)
 	for _, e := range entries {
 		path, target := filepath.Join(src, e.Name()), filepath.Join(mapping.Target, e.Name())
-		fi, err := os.Lstat(path)
+		fi, err := p.pkg.lstatAbs(path)
 		if err != nil {
-			path = recoverSkillDir(p.packageRoot, src, e.Name())
-			if fi, err = os.Stat(path); err != nil {
-				continue // skip unrecoverable broken symlinks
+			if host, lerr := os.Lstat(path); lerr == nil && host.Mode()&os.ModeSymlink != 0 {
+				link, _ := os.Readlink(path)
+				resolved := resolveSymlinkTarget(filepath.Dir(path), link)
+				if !pathContained(p.packageRoot, resolved) {
+					if recovered := recoverSkillDir(p.packageRoot, src, e.Name()); recovered != "" {
+						path = recovered
+						fi, err = p.pkg.statAbs(path)
+					} else {
+						return fmt.Errorf("symlink %q points outside package", e.Name())
+					}
+				}
 			}
-		} else if fi.Mode()&os.ModeSymlink != 0 {
-			linkTarget, _ := os.Readlink(path)
+			if err != nil {
+				if recovered := recoverSkillDir(p.packageRoot, src, e.Name()); recovered != "" {
+					path = recovered
+					fi, err = p.pkg.statAbs(path)
+				}
+				if err != nil {
+					continue // skip unrecoverable broken symlinks
+				}
+			}
+		}
+		if err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			linkTarget, _ := p.pkg.readlinkAbs(path)
 			resolved := resolveSymlinkTarget(filepath.Dir(path), linkTarget)
 			if !pathContained(p.packageRoot, resolved) {
 				recovered := recoverSkillDir(p.packageRoot, src, e.Name())
@@ -287,12 +346,12 @@ func (p *Prepared) add(srcDir string, mapping InstallMapping) error {
 					return fmt.Errorf("symlink %q points outside package", e.Name())
 				}
 				path = recovered
-				fi, err = os.Stat(path)
+				fi, err = p.pkg.statAbs(path)
 				if err != nil {
 					continue
 				}
 			} else {
-				fi, err = os.Stat(path)
+				fi, err = p.pkg.statAbs(path)
 				if err != nil {
 					continue
 				}
@@ -314,7 +373,7 @@ func (p *Prepared) addFile(src, target string, info os.FileInfo) error {
 	if err := ensurePackagePath(p.packageRoot, src); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(src)
+	data, err := p.pkg.readFileAbs(src)
 	if err == nil {
 		if recErr := p.record(target, safewrite.File{Data: data, Mode: 0o600 | info.Mode().Perm()}); recErr != nil {
 			return recErr
