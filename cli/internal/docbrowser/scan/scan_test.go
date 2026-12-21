@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 	"github.com/DocumentDrivenDX/ddx/internal/docbrowser/internal/testgit"
 	"github.com/DocumentDrivenDX/ddx/internal/docgraph"
+	internalgit "github.com/DocumentDrivenDX/ddx/internal/git"
 	"github.com/russross/blackfriday/v2"
 	"github.com/stretchr/testify/require"
 )
@@ -373,4 +375,81 @@ func linkFixture(t *testing.T, source, target string) {
 		t.Skipf("creating symlinks on Windows: %v", err)
 	}
 	require.NoError(t, err)
+}
+
+// TestScanDoesNotExecuteUntrustedGitConfig hardens ddx doc browse against
+// untrusted checkouts: a project repo whose core.fsmonitor (or hooks) is
+// configured to run a command must not have that command executed by the
+// git invocations the scanner makes. The marker script writes a file on
+// every invocation; after Load, the marker must not exist while the scan
+// itself still succeeds against the normal repo contents.
+func TestScanDoesNotExecuteUntrustedGitConfig(t *testing.T) {
+	repo := t.TempDir()
+	gitRun := func(args ...string) {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput()
+		require.NoError(t, err, "git %v:\n%s", args, out)
+	}
+	gitRun("init", "-q")
+	writeFixture(t, repo, "docs/u.md", "---\nddx: {id: u}\n---\n# U\n")
+	gitRun("add", "docs/u.md")
+	gitRun("-c", "user.email=t@t.test", "-c", "user.name=t", "commit", "-q", "-m", "u")
+
+	marker := filepath.Join(repo, "..", "fsmon-marker.txt")
+	script := filepath.Join(repo, "..", "fsmon.sh")
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\necho executed >> "+marker+"\n"), 0o755))
+	gitRun("config", "core.fsmonitor", script)
+
+	set, err := Load(t.Context(), []Config{{Name: "untrusted", Path: repo}})
+	require.NoError(t, err)
+	require.Len(t, set.Projects, 1)
+	project := set.Projects[0]
+	require.Len(t, project.Commit, 40)
+	require.False(t, project.Dirty)
+	require.Contains(t, byProjectDocPaths(project), "docs/u.md")
+
+	_, statErr := os.Stat(marker)
+	require.ErrorIs(t, statErr, os.ErrNotExist,
+		"scanner executed the checkout-configured core.fsmonitor helper")
+}
+
+func byProjectDocPaths(project Project) []string {
+	paths := make([]string, 0, len(project.Documents))
+	for _, doc := range project.Documents {
+		paths = append(paths, doc.Path)
+	}
+	return paths
+}
+
+func TestScanReportsSubmoduleChanges(t *testing.T) {
+	root := t.TempDir()
+	gitRun := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{
+			"-c", "user.email=t@t.test", "-c", "user.name=t",
+			"-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always",
+		}, args...)...)
+		cmd.Dir, cmd.Env = dir, internalgit.CleanEnv()
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v:\n%s", args, out)
+	}
+	source, repo := filepath.Join(root, "source"), filepath.Join(root, "repo")
+	gitRun(root, "init", "-q", source)
+	writeFixture(t, source, "s.md", "---\nddx: {id: s}\n---\n# S\n")
+	gitRun(source, "add", "s.md")
+	gitRun(source, "commit", "-q", "-m", "s")
+	gitRun(root, "init", "-q", repo)
+	gitRun(repo, "submodule", "add", "-q", source, "docs/sub")
+	gitRun(repo, "commit", "-q", "-m", "sub")
+
+	load := func() Project {
+		t.Helper()
+		set, err := Load(t.Context(), []Config{{Name: "p", Path: repo}})
+		require.NoError(t, err)
+		require.Len(t, set.Projects, 1)
+		return set.Projects[0]
+	}
+	require.False(t, load().Dirty)
+	writeFixture(t, repo, "docs/sub/s.md", "---\nddx: {id: s}\n---\n# Changed\n")
+	require.True(t, load().Dirty)
 }
