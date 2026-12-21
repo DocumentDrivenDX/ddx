@@ -13,12 +13,36 @@ FAIL=0
 ok()   { echo "  PASS: $*"; PASS=$((PASS + 1)); }
 bad()  { echo "  FAIL: $*"; FAIL=$((FAIL + 1)); }
 
+digest_file() {
+  local file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "${file}" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "${file}" | awk '{print $1}'
+  else
+    echo "sha256sum or shasum required for harness" >&2
+    exit 1
+  fi
+}
+
+link_runtime_tools() {
+  local dest="$1"
+  for cmd in git uname mkdir tar awk mktemp rm dirname basename bash; do
+  local real
+  real=$(command -v "${cmd}")
+  ln -sf "${real}" "${dest}/${cmd}"
+  done
+}
+
 setup_fixture() {
   WORK="$(mktemp -d)"
   PREFIX="${WORK}/prefix"
   HOME="${WORK}/home"
   BIN_STUB="${WORK}/bin"
-  mkdir -p "${PREFIX}/bin" "${HOME}" "${BIN_STUB}"
+  SHA_SHADOW="${WORK}/sha-shadow"
+  mkdir -p "${PREFIX}/bin" "${HOME}" "${BIN_STUB}" "${SHA_SHADOW}"
+
+  link_runtime_tools "${BIN_STUB}"
 
   ARCHIVE_DIR="${WORK}/archive"
   mkdir -p "${ARCHIVE_DIR}"
@@ -26,7 +50,7 @@ setup_fixture() {
   chmod +x "${ARCHIVE_DIR}/ddx"
   (cd "${ARCHIVE_DIR}" && tar -czf ddx-linux-amd64.tar.gz ddx)
   ARCHIVE_PATH="${ARCHIVE_DIR}/ddx-linux-amd64.tar.gz"
-  ARCHIVE_HASH=$(sha256sum "${ARCHIVE_PATH}" | awk '{print $1}')
+  ARCHIVE_HASH=$(digest_file "${ARCHIVE_PATH}")
 }
 
 write_curl_stub() {
@@ -43,6 +67,10 @@ while [ "$#" -gt 0 ]; do
     *) url="$1"; shift ;;
   esac
 done
+if [ -z "${outfile}" ]; then
+  echo "curl stub: missing -o outfile" >&2
+  exit 1
+fi
 case "$url" in
   *".tar.gz")
     cp "${ARCHIVE_PATH}" "${outfile}"
@@ -65,24 +93,22 @@ STUB
 }
 
 hide_sha_tools() {
-  local shadow="${BIN_STUB}/no-sha"
-  mkdir -p "${shadow}"
   for cmd in sha256sum shasum; do
-    printf '#!/bin/sh\nexit 127\n' >"${shadow}/${cmd}"
-    chmod +x "${shadow}/${cmd}"
+    printf '#!/bin/sh\nexit 127\n' >"${SHA_SHADOW}/${cmd}"
+    chmod +x "${SHA_SHADOW}/${cmd}"
   done
-  echo "${shadow}"
 }
 
 run_install() {
   local hide_sha="${1:-0}"
   if [ "${hide_sha}" = "1" ]; then
-    PATH="$(hide_sha_tools):${BIN_STUB}:${PATH}"
+    hide_sha_tools
+    env PATH="${SHA_SHADOW}:${BIN_STUB}" HOME="${HOME}" \
+      "${INSTALL_SH}" --version v0.0.0-test --prefix "${PREFIX}" --no-shell
   else
-    PATH="${BIN_STUB}:${PATH}"
+    env PATH="${BIN_STUB}:${PATH}" HOME="${HOME}" \
+      "${INSTALL_SH}" --version v0.0.0-test --prefix "${PREFIX}" --no-shell
   fi
-  export PATH HOME
-  "${INSTALL_SH}" --version v0.0.0-test --prefix "${PREFIX}" --no-shell
 }
 
 assert_no_binary() {

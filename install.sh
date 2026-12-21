@@ -261,12 +261,23 @@ install_cli() {
     echo "${CHECKSUM_DATA}" > "${TEMP_DIR}/${ARCHIVE_NAME}.sha256"
     # The .sha256 file contains "hash  filename" — rewrite to point at local file
     EXPECTED_HASH=$(awk '{print $1}' "${TEMP_DIR}/${ARCHIVE_NAME}.sha256")
+    if ! [[ "$EXPECTED_HASH" =~ ^[0-9a-fA-F]{64}$ ]]; then
+        error "Checksum file for ${ARCHIVE_NAME} does not contain a valid SHA-256 digest."
+    fi
+    ACTUAL_HASH=""
     if command -v sha256sum &> /dev/null; then
-        ACTUAL_HASH=$(sha256sum "${TEMP_DIR}/${ARCHIVE_NAME}" | awk '{print $1}')
+        if ! ACTUAL_HASH=$(sha256sum "${TEMP_DIR}/${ARCHIVE_NAME}" | awk '{print $1}'); then
+            error "sha256sum failed to hash ${ARCHIVE_NAME}."
+        fi
     elif command -v shasum &> /dev/null; then
-        ACTUAL_HASH=$(shasum -a 256 "${TEMP_DIR}/${ARCHIVE_NAME}" | awk '{print $1}')
+        if ! ACTUAL_HASH=$(shasum -a 256 "${TEMP_DIR}/${ARCHIVE_NAME}" | awk '{print $1}'); then
+            error "shasum failed to hash ${ARCHIVE_NAME}."
+        fi
     else
         error "sha256sum or shasum is required to verify release checksums."
+    fi
+    if ! [[ "$ACTUAL_HASH" =~ ^[0-9a-fA-F]{64}$ ]]; then
+        error "Computed digest for ${ARCHIVE_NAME} is invalid."
     fi
     if [ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]; then
         error "Checksum mismatch for ${ARCHIVE_NAME}. Expected ${EXPECTED_HASH}, got ${ACTUAL_HASH}."
