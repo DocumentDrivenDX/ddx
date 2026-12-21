@@ -1,8 +1,6 @@
 package registry
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"fmt"
 	"io"
 	iofs "io/fs"
@@ -24,7 +22,10 @@ type Prepared struct {
 	// Roots are folders in the home directory that the package names.
 	Roots []string
 
-	base string // relative targets resolve against this folder
+	base        string // relative targets resolve against this folder
+	packageRoot string // absolute path to the extracted package tree
+	pkg         *confinedPackage
+	approved    []string // absolute folders the caller chose for skills
 }
 
 // InstallPackage downloads a package release and installs it into projectRoot.
@@ -112,15 +113,33 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 	if err != nil {
 		return nil, fmt.Errorf("resolving install root: %w", err)
 	}
-	p := &Prepared{base: base, Entry: InstalledEntry{
+	confined, err := openConfinedPackage(sourceDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = confined.Close() }()
+	packageRoot := confined.root
+	if _, err := restoreHelixSkillMirrors(confined.fs); err != nil {
+		return nil, err
+	}
+	p := &Prepared{base: base, packageRoot: packageRoot, pkg: confined, Entry: InstalledEntry{
 		Name: pkg.Name, Version: pkg.Version, Type: pkg.Type, Source: pkg.Source, InstalledAt: time.Now(),
 	}}
 
-	manifestPkg, manifestMissing, manifestIssues, manifestErr := LoadPackageManifestWithFallback(sourceDir, pkg)
+	callerInstall := pkg.Install
+	for _, m := range callerInstall.Skills {
+		if filepath.IsAbs(m.Target) {
+			p.approved = append(p.approved, m.Target)
+		}
+	}
+	manifestPkg, manifestMissing, manifestIssues, manifestErr := confined.loadManifest(pkg)
 	switch {
 	case manifestErr == nil || (os.IsNotExist(manifestErr) && manifestMissing):
 		if manifestPkg != nil {
-			pkg = manifestPkg
+			merged := *manifestPkg
+			merged.Name = pkg.Name // the manifest cannot pick another plugin's folder
+			merged.Install = preserveInstallTargets(callerInstall, manifestPkg.Install)
+			pkg = &merged
 		}
 	case len(manifestIssues) > 0:
 		return nil, fmt.Errorf("validating package manifest: %s", JoinValidationIssues(manifestIssues))
@@ -130,7 +149,13 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 	if err := rejectHomeRoot(pkg); err != nil {
 		return nil, err
 	}
-	if issues := ValidatePackageStructure(sourceDir, pkg); len(issues) > 0 {
+	if err := ValidatePackageDestinations(pkg, p.approved...); err != nil {
+		return nil, err
+	}
+	if err := checkManifestDestinations(pkg.Name, callerInstall, pkg.Install); err != nil {
+		return nil, err
+	}
+	if issues := ValidatePackageStructureConfined(confined, pkg); len(issues) > 0 {
 		return nil, fmt.Errorf("validating package structure: %s", JoinValidationIssues(issues))
 	}
 
@@ -138,7 +163,7 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 	if pkg.Install.Root != nil {
 		rootMapping = *pkg.Install.Root
 	}
-	if err := p.add(sourceDir, rootMapping); err != nil {
+	if err := p.add(packageRoot, rootMapping); err != nil {
 		return nil, fmt.Errorf("installing plugin root: %w", err)
 	}
 	for _, rel := range pkg.Install.Executable {
@@ -151,17 +176,30 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 	}
 	// Skills are copied as real files, never linked: FEAT-015 relies on that.
 	for _, mapping := range pkg.Install.Skills {
-		if err := p.add(sourceDir, mapping); err != nil {
+		if err := p.add(packageRoot, mapping); err != nil {
 			return nil, fmt.Errorf("installing skills: copy %q -> %q: %w", mapping.Source, mapping.Target, err)
 		}
 	}
 	if pkg.Install.Scripts != nil {
-		if err := p.AddScript(filepath.Join(sourceDir, filepath.FromSlash(rootMapping.Source)), *pkg.Install.Scripts); err != nil {
+		if err := p.AddScript(filepath.Join(packageRoot, filepath.FromSlash(rootMapping.Source)), *pkg.Install.Scripts); err != nil {
 			return nil, fmt.Errorf("installing scripts: %w", err)
 		}
 	}
 	for _, sym := range pkg.Install.Symlinks {
-		p.record(sym.Target, safewrite.File{Link: ExpandHome(sym.Source)})
+		if err := p.record(sym.Target, safewrite.File{Link: ExpandHome(sym.Source)}); err != nil {
+			return nil, err
+		}
+	}
+	// The writer would find this only after writing part of the package.
+	for _, link := range p.Files {
+		if link.Link == "" {
+			continue
+		}
+		for _, f := range p.Files {
+			if f.Path != link.Path && pathContained(link.Path, f.Path) {
+				return nil, fmt.Errorf("symlink %s is a parent of another installed file %s", link.Path, f.Path)
+			}
+		}
 	}
 	return p, nil
 }
@@ -175,18 +213,46 @@ func (p *Prepared) abs(target string) string {
 }
 
 // record adds one file under the name that the install record will hold.
-func (p *Prepared) record(target string, f safewrite.File) {
+func (p *Prepared) record(target string, f safewrite.File) error {
+	if err := validateInstallTarget(p.Entry.Name, target, p.approved); err != nil {
+		return err
+	}
 	f.Path = p.abs(target)
 	if strings.HasPrefix(target, "~") {
-		p.Roots = append(p.Roots, filepath.Dir(f.Path))
+		binDir, err := verifiedLocalBinDirectory()
+		if err != nil {
+			return err
+		}
+		if filepath.Clean(filepath.Dir(f.Path)) != filepath.Clean(binDir) {
+			return fmt.Errorf("home executable must be exactly ~/.local/bin/%s", p.Entry.Name)
+		}
+		p.Roots = append(p.Roots, binDir)
 	}
 	p.Files = append(p.Files, f)
 	p.Entry.Files = append(p.Entry.Files, ExpandHome(target))
+	return nil
+}
+
+// BindPackageRoot pins the absolute package tree used for confined reads during install.
+func (p *Prepared) BindPackageRoot(root string) {
+	p.packageRoot = canonicalPackageRoot(root)
+	p.pkg = nil
 }
 
 // AddScript adds an executable. A target that already is a link is left alone:
 // a developer points it at a checkout.
 func (p *Prepared) AddScript(srcDir string, mapping InstallMapping) error {
+	if p.packageRoot == "" {
+		p.packageRoot = canonicalPackageRoot(srcDir)
+	}
+	if p.pkg == nil {
+		var err error
+		p.pkg, err = openConfinedPackage(p.packageRoot)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = p.pkg.Close() }()
+	}
 	dst := p.abs(mapping.Target)
 	if info, err := os.Lstat(dst); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		fmt.Fprintf(os.Stderr, "notice: %s is a symlink (developer mode, skipping copy)\n", dst)
@@ -228,97 +294,15 @@ func githubTarballURL(repoURL, version string) string {
 	return strings.TrimRight(repoURL, "/") + "/archive/refs/tags/" + tag + ".tar.gz"
 }
 
-// downloadAndExtract downloads a .tar.gz from url into destDir and returns
-// the path of the single top-level directory extracted from the archive.
-func downloadAndExtract(url, destDir string) (string, error) {
-	resp, err := http.Get(url) //nolint:noctx
-	if err != nil {
-		return "", fmt.Errorf("fetching %s: %w", url, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("fetching %s: HTTP %s", url, resp.Status)
-	}
-
-	gz, err := gzip.NewReader(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("reading gzip: %w", err)
-	}
-	defer func() { _ = gz.Close() }()
-
-	tr := tar.NewReader(gz)
-	var topDir string
-
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return "", fmt.Errorf("reading tar: %w", err)
-		}
-
-		// Sanitize path to prevent directory traversal.
-		clean := filepath.Clean(hdr.Name)
-		if strings.HasPrefix(clean, "..") {
-			continue
-		}
-
-		dest := filepath.Join(destDir, clean)
-
-		// Skip PAX global headers (GitHub tarballs include these).
-		if hdr.Typeflag == tar.TypeXGlobalHeader {
-			continue
-		}
-
-		// Track the top-level directory name.
-		parts := strings.SplitN(clean, string(filepath.Separator), 2)
-		if topDir == "" && parts[0] != "" && parts[0] != "." {
-			topDir = parts[0]
-		}
-
-		switch hdr.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(dest, 0755); err != nil {
-				return "", err
-			}
-		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
-				return "", err
-			}
-			f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, hdr.FileInfo().Mode())
-			if err != nil {
-				return "", err
-			}
-			if _, err := io.Copy(f, tr); err != nil {
-				_ = f.Close()
-				return "", err
-			}
-			_ = f.Close()
-		case tar.TypeSymlink:
-			if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
-				return "", err
-			}
-			_ = os.Remove(dest)
-			if err := os.Symlink(hdr.Linkname, dest); err != nil {
-				return "", err
-			}
-		}
-	}
-
-	if topDir == "" {
-		return destDir, nil
-	}
-	return filepath.Join(destDir, topDir), nil
-}
-
 // add lists the files of one mapping. A source folder is copied into the
 // target; a single file goes to the target path, or into it when the target
 // ends with a slash. A source that the package lacks is skipped.
 func (p *Prepared) add(srcDir string, mapping InstallMapping) error {
-	src := filepath.Join(srcDir, filepath.FromSlash(mapping.Source))
-	info, err := os.Stat(src)
+	src := filepath.Clean(filepath.Join(srcDir, filepath.FromSlash(mapping.Source)))
+	if err := ensurePackagePath(p.packageRoot, src); err != nil {
+		return err
+	}
+	info, err := p.pkg.statAbs(src)
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -332,18 +316,55 @@ func (p *Prepared) add(srcDir string, mapping InstallMapping) error {
 		}
 		return p.addFile(src, target, info)
 	}
-	entries, err := os.ReadDir(src)
+	entries, err := p.pkg.readDirAbs(src)
 	if err != nil {
 		return err
 	}
+	entries = supplementSkillEntries(p.packageRoot, src, entries)
 	for _, e := range entries {
 		path, target := filepath.Join(src, e.Name()), filepath.Join(mapping.Target, e.Name())
-		// HELIX skills use symlinks, so follow each entry.
-		fi, err := os.Stat(path)
+		fi, err := p.pkg.lstatAbs(path)
 		if err != nil {
-			path = recoverSkillDir(srcDir, src, e.Name())
-			if fi, err = os.Stat(path); err != nil {
-				continue // skip unrecoverable broken symlinks
+			if host, lerr := os.Lstat(path); lerr == nil && host.Mode()&os.ModeSymlink != 0 {
+				link, _ := os.Readlink(path)
+				resolved := resolveSymlinkTarget(filepath.Dir(path), link)
+				if !pathContained(p.packageRoot, resolved) {
+					if recovered := recoverSkillDir(p.packageRoot, src, e.Name()); recovered != "" {
+						path = recovered
+						fi, err = p.pkg.statAbs(path)
+					} else {
+						return fmt.Errorf("symlink %q points outside package", e.Name())
+					}
+				}
+			}
+			if err != nil {
+				if recovered := recoverSkillDir(p.packageRoot, src, e.Name()); recovered != "" {
+					path = recovered
+					fi, err = p.pkg.statAbs(path)
+				}
+				if err != nil {
+					continue // skip unrecoverable broken symlinks
+				}
+			}
+		}
+		if err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			linkTarget, _ := p.pkg.readlinkAbs(path)
+			resolved := resolveSymlinkTarget(filepath.Dir(path), linkTarget)
+			if !pathContained(p.packageRoot, resolved) {
+				recovered := recoverSkillDir(p.packageRoot, src, e.Name())
+				if recovered == "" {
+					return fmt.Errorf("symlink %q points outside package", e.Name())
+				}
+				path = recovered
+				fi, err = p.pkg.statAbs(path)
+				if err != nil {
+					continue
+				}
+			} else {
+				fi, err = p.pkg.statAbs(path)
+				if err != nil {
+					continue
+				}
 			}
 		}
 		if fi.IsDir() {
@@ -359,9 +380,14 @@ func (p *Prepared) add(srcDir string, mapping InstallMapping) error {
 }
 
 func (p *Prepared) addFile(src, target string, info os.FileInfo) error {
-	data, err := os.ReadFile(src)
+	if err := ensurePackagePath(p.packageRoot, src); err != nil {
+		return err
+	}
+	data, err := p.pkg.readFileAbs(src)
 	if err == nil {
-		p.record(target, safewrite.File{Data: data, Mode: 0o600 | info.Mode().Perm()})
+		if recErr := p.record(target, safewrite.File{Data: data, Mode: 0o600 | info.Mode().Perm()}); recErr != nil {
+			return recErr
+		}
 	}
 	return err
 }
@@ -399,7 +425,9 @@ func PrepareResource(resourcePath, projectRoot string) (*Prepared, error) {
 		Name: resourcePath, Version: "latest", Type: PackageTypeResource,
 		Source: "https://github.com/DocumentDrivenDX/ddx-library", InstalledAt: time.Now(),
 	}}
-	p.record(target, safewrite.File{Data: data, Mode: 0o600})
+	if err := p.record(target, safewrite.File{Data: data, Mode: 0o600}); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 

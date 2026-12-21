@@ -729,6 +729,98 @@ func TestBuildGraph_ExcludesDDxPluginsTree(t *testing.T) {
 	}
 }
 
+func TestBuildGraph_doesNotLoadMarkdownViaSymlinkOutsideProject(t *testing.T) {
+	root := setupTestRepo(t, map[string]string{
+		"docs/feat.md": "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
+	})
+	outside := filepath.Join(root, "..", "outside-docs")
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "leak.md"),
+		[]byte("---\nddx:\n  id: LEAK\n---\n# Leak\n"), 0o644))
+	require.NoError(t, os.Symlink(filepath.Join(outside, "leak.md"), filepath.Join(root, "docs", "leak.md")))
+
+	graph, err := BuildGraph(root)
+	require.NoError(t, err)
+	require.Nil(t, graph.Documents["LEAK"])
+	require.NotNil(t, graph.Documents["FEAT-001"])
+}
+
+func TestBuildGraphWithConfig_rejectsAbsoluteRootOutsideProject(t *testing.T) {
+	root := setupTestRepo(t, map[string]string{
+		"docs/feat.md":          "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
+		".ddx/graphs/graph.yml": "roots:\n  - /etc\n",
+	})
+	_, err := BuildGraphWithConfig(root)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "absolute graph root leaves the project")
+}
+
+func TestBuildGraphWithConfig_loadsAbsoluteRootInsideProject(t *testing.T) {
+	root := setupTestRepo(t, map[string]string{
+		"docs/feat.md": "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
+	})
+	link := filepath.Join(t.TempDir(), "project")
+	require.NoError(t, os.Symlink(root, link))
+	resolved, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".ddx", "graphs"), 0o755))
+
+	// The project is reached through a symlink; roots use either spelling.
+	for _, graphRoot := range []string{link, filepath.Join(link, "docs"), filepath.Join(resolved, "docs")} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, ".ddx", "graphs", "graph.yml"),
+			[]byte("roots:\n  - "+graphRoot+"\n"), 0o644))
+
+		graph, err := BuildGraphWithConfig(link)
+		require.NoError(t, err, graphRoot)
+		require.NotNil(t, graph.Documents["FEAT-001"], graphRoot)
+		require.Equal(t, filepath.Join("docs", "feat.md"), graph.Documents["FEAT-001"].Path)
+	}
+}
+
+func TestBuildGraphWithConfig_rejectsRootAliasedFromOutsideProject(t *testing.T) {
+	root := setupTestRepo(t, map[string]string{
+		"docs/feat.md":          "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
+		".ddx/graphs/graph.yml": "roots:\n  - ../docs-alias\n",
+	})
+	require.NoError(t, os.Symlink(filepath.Join(root, "docs"), filepath.Join(root, "..", "docs-alias")))
+
+	_, err := BuildGraphWithConfig(root)
+	require.ErrorContains(t, err, "leaves the project")
+}
+
+func TestBuildGraphWithConfig_rejectsRootOutsideProject(t *testing.T) {
+	root := setupTestRepo(t, map[string]string{
+		"docs/feat.md":          "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
+		".ddx/graphs/graph.yml": "roots:\n  - ../outside-docs\n",
+	})
+	outside := filepath.Join(root, "..", "outside-docs")
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "leak.md"),
+		[]byte("---\nddx:\n  id: LEAK\n---\n# Leak\n"), 0o644))
+
+	_, err := BuildGraphWithConfig(root)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "leaves the project")
+}
+
+func TestBuildGraphWithConfig_rejectsSymlinkRootOutsideProject(t *testing.T) {
+	root := setupTestRepo(t, map[string]string{
+		"docs/feat.md":          "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
+		".ddx/graphs/graph.yml": "roots:\n  - docs/link-root\n",
+	})
+	outside := filepath.Join(root, "..", "outside-docs")
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "leak.md"),
+		[]byte("---\nddx:\n  id: LEAK\n---\n# Leak\n"), 0o644))
+
+	link := filepath.Join(root, "docs", "link-root")
+	require.NoError(t, os.Symlink(outside, link))
+
+	_, err := BuildGraphWithConfig(root)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "leaves the project")
+}
+
 func TestBuildGraph_ExcludesConfiguredHiddenRoots(t *testing.T) {
 	root := setupTestRepo(t, map[string]string{
 		"docs/feat.md":                    "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",

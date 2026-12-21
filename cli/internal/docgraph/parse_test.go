@@ -46,7 +46,7 @@ func TestParseContent(t *testing.T) {
 		{Origin: "body", Raw: "A Doc", Target: "A Doc"},
 		{Origin: "body", Raw: "a", Target: "a"},
 	}, parsed.Refs)
-	doc, err := ParseDocument(path)
+	doc, err := ParseDocument(filepath.Dir(path), path)
 	require.NoError(t, err)
 	require.Equal(t, parsed.Document, doc)
 	require.Equal(t, []string{"a", "b"}, doc.DependsOn)

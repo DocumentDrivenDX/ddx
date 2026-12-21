@@ -70,6 +70,45 @@ func TestArtifactAuthoringSubcommandsRegistered(t *testing.T) {
 	assert.Contains(t, out, "check-out")
 }
 
+func TestArtifactCheckInFromInProjectExport(t *testing.T) {
+	workingDir := t.TempDir()
+	export := "docs/assets/SD-004.pptx"
+	docPath := writeExternalToolArtifact(t, workingDir, "SD-004", export)
+	writeFixtureDeck(t, filepath.Join(workingDir, filepath.FromSlash(export)))
+
+	exportPath := filepath.Join(workingDir, filepath.FromSlash(export))
+	beforeExport, err := os.ReadFile(exportPath)
+	require.NoError(t, err)
+	sum := sha256.Sum256(beforeExport)
+
+	rootCmd := NewCommandFactory(workingDir).NewRootCommand()
+	_, err = executeCommand(rootCmd, "artifact", "check-in", "SD-004")
+	require.NoError(t, err)
+
+	updated, err := os.ReadFile(docPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(updated), "export_sha256: "+hex.EncodeToString(sum[:]))
+	assert.Contains(t, string(updated), "state: checked-in")
+}
+
+func TestArtifactCheckInFollowsAbsoluteSymlinkInsideProject(t *testing.T) {
+	workingDir := t.TempDir()
+	export := "docs/assets/SD-004.pptx"
+	docPath := writeExternalToolArtifact(t, workingDir, "SD-004", export)
+	deck := filepath.Join(workingDir, "decks", "SD-004.pptx")
+	writeFixtureDeck(t, deck)
+	link := filepath.Join(workingDir, filepath.FromSlash(export))
+	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
+	require.NoError(t, os.Symlink(deck, link))
+
+	_, err := executeCommand(NewCommandFactory(workingDir).NewRootCommand(), "artifact", "check-in", "SD-004")
+	require.NoError(t, err)
+
+	updated, err := os.ReadFile(docPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(updated), "state: checked-in")
+}
+
 func TestArtifactCheckInLandsExportInBody(t *testing.T) {
 	workingDir := t.TempDir()
 	export := "docs/assets/SD-004.pptx"
@@ -230,6 +269,31 @@ func TestArtifactCheckInReportsUnsupportedExportFormat(t *testing.T) {
 
 // check-in copies whatever export points at into a committed file, so an
 // export that is absolute or escapes the repository root is refused.
+func TestArtifactCheckInRejectsSymlinkExportOutsideRepository(t *testing.T) {
+	workingDir := t.TempDir()
+	outside := filepath.Join(workingDir, "..", "outside-deck")
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	writeFixtureDeck(t, filepath.Join(outside, "SD-004.pptx"))
+
+	linkDir := filepath.Join(workingDir, "docs", "assets")
+	require.NoError(t, os.MkdirAll(linkDir, 0o755))
+	export := "docs/assets/SD-004.pptx"
+	require.NoError(t, os.Symlink(filepath.Join(outside, "SD-004.pptx"), filepath.Join(workingDir, filepath.FromSlash(export))))
+
+	docPath := writeExternalToolArtifact(t, workingDir, "SD-004", export)
+	before, err := os.ReadFile(docPath)
+	require.NoError(t, err)
+
+	rootCmd := NewCommandFactory(workingDir).NewRootCommand()
+	_, err = executeCommand(rootCmd, "artifact", "check-in", "SD-004")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "repository")
+
+	after, err := os.ReadFile(docPath)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after), "document must be unchanged when export is rejected")
+}
+
 func TestArtifactCheckInRejectsExportOutsideRepository(t *testing.T) {
 	for name, export := range map[string]string{
 		"escaping": "../outside/SD-004.pptx",
