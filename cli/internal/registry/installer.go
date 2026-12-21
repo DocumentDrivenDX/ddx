@@ -22,7 +22,8 @@ type Prepared struct {
 	// Roots are folders in the home directory that the package names.
 	Roots []string
 
-	base string // relative targets resolve against this folder
+	base        string // relative targets resolve against this folder
+	packageRoot string // absolute path to the extracted package tree
 }
 
 // InstallPackage downloads a package release and installs it into projectRoot.
@@ -110,7 +111,14 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 	if err != nil {
 		return nil, fmt.Errorf("resolving install root: %w", err)
 	}
-	p := &Prepared{base: base, Entry: InstalledEntry{
+	packageRoot, err := filepath.Abs(sourceDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolving package root: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(packageRoot); err == nil && resolved != "" {
+		packageRoot = filepath.Clean(resolved)
+	}
+	p := &Prepared{base: base, packageRoot: packageRoot, Entry: InstalledEntry{
 		Name: pkg.Name, Version: pkg.Version, Type: pkg.Type, Source: pkg.Source, InstalledAt: time.Now(),
 	}}
 
@@ -128,7 +136,7 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 	if err := rejectHomeRoot(pkg); err != nil {
 		return nil, err
 	}
-	if issues := ValidatePackageStructure(sourceDir, pkg); len(issues) > 0 {
+	if issues := ValidatePackageStructure(packageRoot, pkg); len(issues) > 0 {
 		return nil, fmt.Errorf("validating package structure: %s", JoinValidationIssues(issues))
 	}
 
@@ -136,7 +144,7 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 	if pkg.Install.Root != nil {
 		rootMapping = *pkg.Install.Root
 	}
-	if err := p.add(sourceDir, rootMapping); err != nil {
+	if err := p.add(packageRoot, rootMapping); err != nil {
 		return nil, fmt.Errorf("installing plugin root: %w", err)
 	}
 	for _, rel := range pkg.Install.Executable {
@@ -149,12 +157,12 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 	}
 	// Skills are copied as real files, never linked: FEAT-015 relies on that.
 	for _, mapping := range pkg.Install.Skills {
-		if err := p.add(sourceDir, mapping); err != nil {
+		if err := p.add(packageRoot, mapping); err != nil {
 			return nil, fmt.Errorf("installing skills: copy %q -> %q: %w", mapping.Source, mapping.Target, err)
 		}
 	}
 	if pkg.Install.Scripts != nil {
-		if err := p.AddScript(filepath.Join(sourceDir, filepath.FromSlash(rootMapping.Source)), *pkg.Install.Scripts); err != nil {
+		if err := p.AddScript(filepath.Join(packageRoot, filepath.FromSlash(rootMapping.Source)), *pkg.Install.Scripts); err != nil {
 			return nil, fmt.Errorf("installing scripts: %w", err)
 		}
 	}
@@ -185,6 +193,11 @@ func (p *Prepared) record(target string, f safewrite.File) {
 // AddScript adds an executable. A target that already is a link is left alone:
 // a developer points it at a checkout.
 func (p *Prepared) AddScript(srcDir string, mapping InstallMapping) error {
+	if p.packageRoot == "" {
+		if abs, err := filepath.Abs(srcDir); err == nil {
+			p.packageRoot = abs
+		}
+	}
 	dst := p.abs(mapping.Target)
 	if info, err := os.Lstat(dst); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		fmt.Fprintf(os.Stderr, "notice: %s is a symlink (developer mode, skipping copy)\n", dst)
@@ -230,7 +243,10 @@ func githubTarballURL(repoURL, version string) string {
 // target; a single file goes to the target path, or into it when the target
 // ends with a slash. A source that the package lacks is skipped.
 func (p *Prepared) add(srcDir string, mapping InstallMapping) error {
-	src := filepath.Join(srcDir, filepath.FromSlash(mapping.Source))
+	src := filepath.Clean(filepath.Join(srcDir, filepath.FromSlash(mapping.Source)))
+	if err := ensurePackagePath(p.packageRoot, src); err != nil {
+		return err
+	}
 	info, err := os.Stat(src)
 	if os.IsNotExist(err) {
 		return nil
@@ -251,12 +267,30 @@ func (p *Prepared) add(srcDir string, mapping InstallMapping) error {
 	}
 	for _, e := range entries {
 		path, target := filepath.Join(src, e.Name()), filepath.Join(mapping.Target, e.Name())
-		// HELIX skills use symlinks, so follow each entry.
-		fi, err := os.Stat(path)
+		fi, err := os.Lstat(path)
 		if err != nil {
-			path = recoverSkillDir(srcDir, src, e.Name())
+			path = recoverSkillDir(p.packageRoot, src, e.Name())
 			if fi, err = os.Stat(path); err != nil {
 				continue // skip unrecoverable broken symlinks
+			}
+		} else if fi.Mode()&os.ModeSymlink != 0 {
+			linkTarget, _ := os.Readlink(path)
+			resolved := resolveSymlinkTarget(filepath.Dir(path), linkTarget)
+			if !pathContained(p.packageRoot, resolved) {
+				recovered := recoverSkillDir(p.packageRoot, src, e.Name())
+				if recovered == "" {
+					return fmt.Errorf("symlink %q points outside package", e.Name())
+				}
+				path = recovered
+				fi, err = os.Stat(path)
+				if err != nil {
+					continue
+				}
+			} else {
+				fi, err = os.Stat(path)
+				if err != nil {
+					continue
+				}
 			}
 		}
 		if fi.IsDir() {
@@ -272,6 +306,9 @@ func (p *Prepared) add(srcDir string, mapping InstallMapping) error {
 }
 
 func (p *Prepared) addFile(src, target string, info os.FileInfo) error {
+	if err := ensurePackagePath(p.packageRoot, src); err != nil {
+		return err
+	}
 	data, err := os.ReadFile(src)
 	if err == nil {
 		p.record(target, safewrite.File{Data: data, Mode: 0o600 | info.Mode().Perm()})

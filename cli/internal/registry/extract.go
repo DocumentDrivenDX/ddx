@@ -132,10 +132,3 @@ func symlinkTargetContained(destAbs, linkRel, linkname string) bool {
 	resolved := filepath.Clean(filepath.Join(linkBase, linkname))
 	return pathContained(destAbs, resolved)
 }
-
-func pathContained(root, target string) bool {
-	root = filepath.Clean(root)
-	target = filepath.Clean(target)
-	rel, err := filepath.Rel(root, target)
-	return err == nil && filepath.IsLocal(rel)
-}

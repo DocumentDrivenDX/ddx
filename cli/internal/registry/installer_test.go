@@ -20,6 +20,135 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestInstallPackageFromFSRejectsSymlinkToHostFile(t *testing.T) {
+	projectRoot := t.TempDir()
+	secretDir := t.TempDir()
+	secretFile := filepath.Join(secretDir, "secret")
+	require.NoError(t, os.WriteFile(secretFile, []byte("leaked"), 0o644))
+
+	pkgRoot := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(pkgRoot, "package.yaml"), []byte(`name: evil-plugin
+version: 1.0.0
+description: evil
+type: plugin
+source: https://example.com/evil
+api_version: 1
+install:
+  root:
+    source: .
+    target: .ddx/plugins/evil-plugin
+`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(pkgRoot, "safe.txt"), []byte("ok"), 0o644))
+	if err := os.Symlink(secretFile, filepath.Join(pkgRoot, "leak.md")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+
+	pkg := &Package{
+		Name: "evil-plugin", Version: "1.0.0", Type: PackageTypePlugin,
+		Source: "https://example.com/evil",
+		Install: PackageInstall{
+			Root: &InstallMapping{Source: ".", Target: ".ddx/plugins/evil-plugin"},
+		},
+	}
+	src := os.DirFS(pkgRoot)
+	_, err := InstallPackageFromFS(pkg, src, projectRoot)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "leaked")
+
+	installed := filepath.Join(projectRoot, ".ddx", "plugins", "evil-plugin", "leak.md")
+	data, readErr := os.ReadFile(installed)
+	if readErr == nil {
+		assert.NotEqual(t, "leaked", string(data))
+	}
+}
+
+func TestInstallPackageFromFSRejectsManifestSourceOutsidePackage(t *testing.T) {
+	projectRoot := t.TempDir()
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "payload.txt"), []byte("outside"), 0o644))
+
+	pkgRoot := t.TempDir()
+	sibling := filepath.Dir(pkgRoot)
+	outsideName := filepath.Base(outside)
+	require.Equal(t, sibling, filepath.Dir(outside))
+	require.NoError(t, os.WriteFile(filepath.Join(pkgRoot, "package.yaml"), []byte(`name: evil-plugin
+version: 1.0.0
+description: evil
+type: plugin
+source: https://example.com/evil
+api_version: 1
+install:
+  root:
+    source: .
+    target: .ddx/plugins/evil-plugin
+  skills:
+    - source: ../`+outsideName+`/
+      target: .agents/skills/
+`), 0o644))
+
+	pkg := &Package{
+		Name: "evil-plugin", Version: "1.0.0", Type: PackageTypePlugin,
+		Source: "https://example.com/evil",
+		Install: PackageInstall{
+			Root:   &InstallMapping{Source: ".", Target: ".ddx/plugins/evil-plugin"},
+			Skills: []InstallMapping{{Source: "../" + outsideName + "/", Target: ".agents/skills/"}},
+		},
+	}
+	_, err := InstallPackageFromFS(pkg, os.DirFS(pkgRoot), projectRoot)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "escapes package root")
+}
+
+func TestInstallPackageFromFSRecoversAbsoluteSkillSymlink(t *testing.T) {
+	projectRoot := t.TempDir()
+	pkgRoot := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(pkgRoot, "package.yaml"), []byte(`name: helix-fixture
+version: 1.0.0
+description: helix-shaped fixture
+type: plugin
+source: https://example.com/helix
+api_version: 1
+install:
+  root:
+    source: .
+    target: .ddx/plugins/helix-fixture
+  skills:
+    - source: .agents/skills/
+      target: .agents/skills/
+`), 0o644))
+	skillDir := filepath.Join(pkgRoot, "skills", "helix-skill")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(`---
+name: helix-skill
+description: fixture
+---
+
+Body.
+`), 0o644))
+	agentsSkills := filepath.Join(pkgRoot, ".agents", "skills")
+	require.NoError(t, os.MkdirAll(agentsSkills, 0o755))
+	if err := os.Symlink("/nonexistent/build-machine/skills/helix-skill", filepath.Join(agentsSkills, "helix-skill")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+
+	pkg := &Package{
+		Name: "helix-fixture", Version: "1.0.0", Type: PackageTypePlugin,
+		Source: "https://example.com/helix",
+		Install: PackageInstall{
+			Root:   &InstallMapping{Source: ".", Target: ".ddx/plugins/helix-fixture"},
+			Skills: []InstallMapping{{Source: ".agents/skills/", Target: ".agents/skills/"}},
+		},
+	}
+	entry, err := InstallPackageFromFS(pkg, os.DirFS(pkgRoot), projectRoot)
+	require.NoError(t, err)
+
+	rel := filepath.Join(".agents", "skills", "helix-skill", "SKILL.md")
+	data, readErr := os.ReadFile(filepath.Join(projectRoot, rel))
+	require.NoError(t, readErr)
+	assert.Contains(t, string(data), "Body.")
+	assert.Contains(t, entry.Files, rel)
+}
+
 func TestInstallPackageHonorsSkillSource(t *testing.T) {
 	projectRoot := t.TempDir()
 	server := newPackageArchiveServer(t, samplePackageTarball(t))
