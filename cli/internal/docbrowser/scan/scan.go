@@ -561,6 +561,9 @@ func gitState(ctx context.Context, dir string, roots []string) (head string, dir
 		return internalgit.Command(ctx, dir, append(prefix, args...)...).Output()
 	}
 	inside, err := git("rev-parse", "--is-inside-work-tree")
+	if errors.Is(err, internalgit.ErrUnsupportedGit) {
+		return "", false, err
+	}
 	if err != nil || strings.TrimSpace(string(inside)) != "true" {
 		return "", false, ctx.Err()
 	}
@@ -573,5 +576,12 @@ func gitState(ctx context.Context, dir string, roots []string) (head string, dir
 	if err != nil {
 		return "", false, fmt.Errorf("git status: %w", err)
 	}
-	return head, len(status) > 0, nil
+	if len(status) > 0 {
+		return head, true, nil
+	}
+	dirty, err = internalgit.SubmodulesDirty(ctx, dir, roots...)
+	if err != nil {
+		return "", false, fmt.Errorf("git submodule status: %w", err)
+	}
+	return head, dirty, nil
 }

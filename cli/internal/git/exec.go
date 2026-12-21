@@ -28,6 +28,10 @@ import (
 // preserves everything else, including GIT_SSH_COMMAND, GIT_TRACE*,
 // GIT_AUTHOR/COMMITTER_NAME/EMAIL, and custom debugging overrides.
 //
+// ddx uses it to read checkouts whose config it does not control, so the
+// command is also hardened (see harden). It is not for operations that need
+// repository hooks or the network.
+//
 // Dir must be an absolute or working-directory-relative path; it is set
 // on the returned cmd so that when no GIT_* local vars are in the
 // environment, git discovers the repo from Dir.
@@ -38,7 +42,7 @@ func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	cmd.Env = CleanEnv()
+	harden(ctx, cmd)
 	return cmd
 }
 

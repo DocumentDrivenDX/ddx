@@ -638,7 +638,7 @@ func (f *CommandFactory) newDocHistoryCommand() *cobra.Command {
 						return fmt.Errorf("not a git repository")
 					}
 				}
-				return fmt.Errorf("git log failed: %w", gitErr)
+				return fmt.Errorf("git log failed: %w", internalgit.Explain(gitErr))
 			}
 
 			type commitEntry struct {
@@ -728,7 +728,7 @@ func (f *CommandFactory) newDocDiffCommand() *cobra.Command {
 						return fmt.Errorf("not a git repository")
 					}
 				}
-				return fmt.Errorf("git diff failed: %w", gitErr)
+				return fmt.Errorf("git diff failed: %w", internalgit.Explain(gitErr))
 			}
 
 			if len(out) == 0 {
@@ -760,7 +760,7 @@ func (f *CommandFactory) newDocChangedCommand() *cobra.Command {
 						return fmt.Errorf("not a git repository")
 					}
 				}
-				return fmt.Errorf("git diff failed: %w", gitErr)
+				return fmt.Errorf("git diff failed: %w", internalgit.Explain(gitErr))
 			}
 
 			rootOut, gitErr := internalgit.Command(cmd.Context(), "", "rev-parse", "--show-toplevel").Output()
