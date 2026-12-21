@@ -45,7 +45,15 @@ func ValidatePackageStructure(root string, pkg *Package) []ValidationIssue {
 	if pkg == nil {
 		return []ValidationIssue{{Path: filepath.Join(root, "package.yaml"), Message: "missing package definition"}}
 	}
-	return auditPluginRoot(root, pkg)
+	return auditPluginRoot(root, pkg, nil)
+}
+
+// ValidatePackageStructureConfined audits a package using a confined root handle.
+func ValidatePackageStructureConfined(cp *confinedPackage, pkg *Package) []ValidationIssue {
+	if pkg == nil {
+		return []ValidationIssue{{Path: filepath.Join(cp.root, "package.yaml"), Message: "missing package definition"}}
+	}
+	return auditPluginRoot(cp.root, pkg, cp)
 }
 
 func loadPackageDefinitionForAudit(root string, fallback *Package) (*Package, bool, []ValidationIssue) {
@@ -67,7 +75,8 @@ func loadPackageDefinitionForAudit(root string, fallback *Package) (*Package, bo
 	return manifest, false, issues
 }
 
-func auditPluginRoot(root string, pkg *Package) []ValidationIssue {
+func auditPluginRoot(root string, pkg *Package, cp *confinedPackage) []ValidationIssue {
+	root = canonicalPackageRoot(root)
 	var issues []ValidationIssue
 
 	if pkg.APIVersion != "" && pkg.APIVersion != SupportedPackageAPIVersion {
@@ -83,7 +92,7 @@ func auditPluginRoot(root string, pkg *Package) []ValidationIssue {
 	}
 
 	for _, skillRoot := range collectSkillRoots(root, pkg) {
-		issues = append(issues, auditSkillRoot(root, skillRoot)...)
+		issues = append(issues, auditSkillRoot(root, skillRoot, cp)...)
 	}
 
 	for _, rel := range pkg.Install.Executable {
@@ -196,11 +205,17 @@ func collectSkillRoots(root string, pkg *Package) []string {
 		if strings.TrimSpace(candidate) == "" {
 			return
 		}
+		if err := ensurePackagePath(root, candidate); err != nil {
+			return
+		}
 		abs := candidate
 		if resolved, err := filepath.EvalSymlinks(candidate); err == nil && resolved != "" {
 			abs = resolved
 		} else if resolved, err := filepath.Abs(candidate); err == nil && resolved != "" {
 			abs = resolved
+		}
+		if !pathContained(root, abs) {
+			return
 		}
 		if seen[abs] {
 			return
@@ -241,6 +256,9 @@ func collectIgnoredBrokenSymlinkPaths(root string, pkg *Package) map[string]bool
 		switch cleanSource {
 		case filepath.Join(".agents", "skills"), filepath.Join(".claude", "skills"):
 			skillRoot := filepath.Join(root, cleanSource)
+			if err := ensurePackagePath(root, skillRoot); err != nil {
+				continue
+			}
 			entries, err := os.ReadDir(skillRoot)
 			if err != nil {
 				continue
@@ -253,7 +271,7 @@ func collectIgnoredBrokenSymlinkPaths(root string, pkg *Package) map[string]bool
 	return ignored
 }
 
-func auditSkillRoot(packageRoot, root string) []ValidationIssue {
+func auditSkillRoot(packageRoot, root string, cp *confinedPackage) []ValidationIssue {
 	var issues []ValidationIssue
 
 	info, err := os.Stat(root)
@@ -280,7 +298,21 @@ func auditSkillRoot(packageRoot, root string) []ValidationIssue {
 			continue
 		}
 		if skillInfo.Mode()&os.ModeSymlink != 0 {
-			if _, err := os.Stat(skillPath); err != nil {
+			link, _ := os.Readlink(skillPath)
+			resolved := resolveSymlinkTarget(filepath.Dir(skillPath), link)
+			if !pathContained(packageRoot, resolved) {
+				if recovered := recoverSkillDir(packageRoot, root, entry.Name()); recovered != "" {
+					skillPath = recovered
+					skillInfo, err = os.Stat(skillPath)
+					if err != nil {
+						issues = append(issues, ValidationIssue{Path: skillPath, Message: err.Error()})
+						continue
+					}
+				} else {
+					issues = append(issues, ValidationIssue{Path: skillPath, Message: "symlink points outside package"})
+					continue
+				}
+			} else if _, err := os.Stat(skillPath); err != nil {
 				if recovered := recoverSkillDir(packageRoot, root, entry.Name()); recovered != "" {
 					skillPath = recovered
 				} else {
@@ -289,12 +321,21 @@ func auditSkillRoot(packageRoot, root string) []ValidationIssue {
 				}
 			}
 		}
+		if err := ensurePackagePath(packageRoot, skillPath); err != nil {
+			issues = append(issues, ValidationIssue{Path: skillPath, Message: err.Error()})
+			continue
+		}
 		if !skillInfo.IsDir() && skillInfo.Mode()&os.ModeSymlink == 0 {
 			continue
 		}
 
 		skillFile := filepath.Join(skillPath, "SKILL.md")
-		data, err := os.ReadFile(skillFile)
+		var data []byte
+		if cp != nil {
+			data, err = cp.readFileAbs(skillFile)
+		} else {
+			data, err = os.ReadFile(skillFile)
+		}
 		if err != nil {
 			if os.IsNotExist(err) {
 				issues = append(issues, ValidationIssue{Path: skillPath, Message: "missing SKILL.md"})
