@@ -759,28 +759,33 @@ func TestBuildGraphWithConfig_loadsAbsoluteRootInsideProject(t *testing.T) {
 	root := setupTestRepo(t, map[string]string{
 		"docs/feat.md": "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
 	})
-	absDocs, err := filepath.EvalSymlinks(filepath.Join(root, "docs"))
+	link := filepath.Join(t.TempDir(), "project")
+	require.NoError(t, os.Symlink(root, link))
+	resolved, err := filepath.EvalSymlinks(root)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".ddx", "graphs"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(root, ".ddx", "graphs", "graph.yml"),
-		[]byte("roots:\n  - "+absDocs+"\n"), 0o644))
 
-	graph, err := BuildGraphWithConfig(root)
-	require.NoError(t, err)
-	require.NotNil(t, graph.Documents["FEAT-001"])
-	require.Equal(t, filepath.Join("docs", "feat.md"), graph.Documents["FEAT-001"].Path)
+	// The project is reached through a symlink; roots use either spelling.
+	for _, graphRoot := range []string{link, filepath.Join(link, "docs"), filepath.Join(resolved, "docs")} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, ".ddx", "graphs", "graph.yml"),
+			[]byte("roots:\n  - "+graphRoot+"\n"), 0o644))
+
+		graph, err := BuildGraphWithConfig(link)
+		require.NoError(t, err, graphRoot)
+		require.NotNil(t, graph.Documents["FEAT-001"], graphRoot)
+		require.Equal(t, filepath.Join("docs", "feat.md"), graph.Documents["FEAT-001"].Path)
+	}
 }
 
-func TestBuildGraphWithConfig_loadsRootAliasedFromOutsideProject(t *testing.T) {
+func TestBuildGraphWithConfig_rejectsRootAliasedFromOutsideProject(t *testing.T) {
 	root := setupTestRepo(t, map[string]string{
 		"docs/feat.md":          "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
 		".ddx/graphs/graph.yml": "roots:\n  - ../docs-alias\n",
 	})
 	require.NoError(t, os.Symlink(filepath.Join(root, "docs"), filepath.Join(root, "..", "docs-alias")))
 
-	graph, err := BuildGraphWithConfig(root)
-	require.NoError(t, err)
-	require.NotNil(t, graph.Documents["FEAT-001"])
+	_, err := BuildGraphWithConfig(root)
+	require.ErrorContains(t, err, "leaves the project")
 }
 
 func TestBuildGraphWithConfig_rejectsRootOutsideProject(t *testing.T) {

@@ -188,35 +188,44 @@ func resolveProjectRoot(workingDir string) (string, error) {
 	return filepath.EvalSymlinks(abs)
 }
 
-func ensureGraphRootContained(workingDir, root string) error {
+// ensureGraphRootContained requires root to be inside the project both as
+// spelled and after resolving symlinks, and returns the resolved directory
+// relative to the project.
+func ensureGraphRootContained(workingDir, root string) (string, error) {
 	projectRoot, err := resolveProjectRoot(workingDir)
 	if err != nil {
-		return err
+		return "", err
 	}
-	relRoot := filepath.Clean(filepath.FromSlash(root))
-	target := relRoot
-	if !filepath.IsAbs(relRoot) {
-		target = filepath.Join(projectRoot, relRoot)
-	}
-	targetAbs, err := filepath.Abs(target)
+	// The project may be spelled through a symlink, so accept either form.
+	spelledRoot, err := filepath.Abs(workingDir)
 	if err != nil {
-		return err
+		return "", err
 	}
-	resolved, err := filepath.EvalSymlinks(targetAbs)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) || os.IsNotExist(err) {
-			resolved = targetAbs
-		} else {
-			return fmt.Errorf("cannot resolve: %w", err)
+	target := filepath.Clean(filepath.FromSlash(root))
+	isAbs := filepath.IsAbs(target)
+	if !isAbs {
+		target = filepath.Join(projectRoot, target)
+	}
+	rel, inside := graphContainedPath(spelledRoot, target)
+	if !inside {
+		rel, inside = graphContainedPath(projectRoot, target)
+	}
+	if inside {
+		resolved, err := filepath.EvalSymlinks(target)
+		switch {
+		case err == nil:
+			rel, inside = graphContainedPath(projectRoot, resolved)
+		case !errors.Is(err, fs.ErrNotExist):
+			return "", fmt.Errorf("cannot resolve: %w", err)
 		}
 	}
-	if _, inside := graphContainedPath(projectRoot, resolved); !inside {
-		if filepath.IsAbs(relRoot) {
-			return fmt.Errorf("absolute graph root leaves the project")
+	if !inside {
+		if isAbs {
+			return "", fmt.Errorf("absolute graph root leaves the project")
 		}
-		return fmt.Errorf("leaves the project")
+		return "", fmt.Errorf("leaves the project")
 	}
-	return nil
+	return rel, nil
 }
 
 func BuildGraph(workingDir string) (*Graph, error) {
@@ -238,25 +247,11 @@ func BuildGraphWithConfig(workingDir string) (*Graph, error) {
 			if root == "" {
 				continue
 			}
-			if err := ensureGraphRootContained(workingDir, root); err != nil {
+			rel, err := ensureGraphRootContained(workingDir, root)
+			if err != nil {
 				return nil, fmt.Errorf("graph root %q: %w", root, err)
 			}
-			// Scan the resolved directory: the walk does not follow a symlinked
-			// root, and joining an absolute one would double the path.
-			projectRoot, err := resolveProjectRoot(workingDir)
-			if err != nil {
-				return nil, err
-			}
-			target := filepath.FromSlash(root)
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(projectRoot, target)
-			}
-			if resolved, err := filepath.EvalSymlinks(target); err == nil {
-				if root, err = filepath.Rel(projectRoot, resolved); err != nil {
-					return nil, err
-				}
-			}
-			roots = append(roots, filepath.Join(workingDir, root))
+			roots = append(roots, filepath.Join(workingDir, rel))
 		}
 	}
 	if len(roots) == 0 {
@@ -641,7 +636,12 @@ func findMarkdownFiles(root string, roots []string) ([]string, error) {
 	files := []string{}
 	for _, base := range targetDirs {
 		cleanRoot := filepath.Clean(base)
-		err := filepath.Walk(cleanRoot, func(path string, info os.FileInfo, err error) error {
+		walkRoot := cleanRoot
+		if cleanRoot == rootClean {
+			// Walk does not follow a symlinked start; a trailing separator does.
+			walkRoot += string(filepath.Separator)
+		}
+		err := filepath.Walk(walkRoot, func(path string, info os.FileInfo, err error) error {
 			if err != nil {
 				return nil
 			}
