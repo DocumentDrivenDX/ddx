@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -173,6 +174,42 @@ type GraphConfig struct {
 	Required []string            `yaml:"required_roots"`
 }
 
+func graphContainedPath(root, target string) (string, bool) {
+	rel, err := filepath.Rel(root, target)
+	return rel, err == nil && filepath.IsLocal(rel)
+}
+
+func resolveProjectRoot(workingDir string) (string, error) {
+	abs, err := filepath.Abs(filepath.Clean(workingDir))
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+func ensureGraphRootContained(workingDir, root string) error {
+	projectRoot, err := resolveProjectRoot(workingDir)
+	if err != nil {
+		return err
+	}
+	relRoot := filepath.Clean(filepath.FromSlash(root))
+	target := filepath.Join(projectRoot, relRoot)
+	if _, inside := graphContainedPath(projectRoot, target); !inside {
+		return fmt.Errorf("leaves the project")
+	}
+	resolved, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) || os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("cannot resolve: %w", err)
+	}
+	if _, inside := graphContainedPath(projectRoot, resolved); !inside {
+		return fmt.Errorf("leaves the project after resolving symlinks")
+	}
+	return nil
+}
+
 func BuildGraph(workingDir string) (*Graph, error) {
 	return buildGraph(workingDir, nil)
 }
@@ -191,6 +228,9 @@ func BuildGraphWithConfig(workingDir string) (*Graph, error) {
 		for _, root := range cfg.Roots {
 			if root == "" {
 				continue
+			}
+			if err := ensureGraphRootContained(workingDir, root); err != nil {
+				return nil, fmt.Errorf("graph root %q: %w", root, err)
 			}
 			roots = append(roots, filepath.Join(workingDir, root))
 		}

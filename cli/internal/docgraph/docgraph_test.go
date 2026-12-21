@@ -729,6 +729,39 @@ func TestBuildGraph_ExcludesDDxPluginsTree(t *testing.T) {
 	}
 }
 
+func TestBuildGraphWithConfig_rejectsRootOutsideProject(t *testing.T) {
+	root := setupTestRepo(t, map[string]string{
+		"docs/feat.md":          "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
+		".ddx/graphs/graph.yml": "roots:\n  - ../outside-docs\n",
+	})
+	outside := filepath.Join(root, "..", "outside-docs")
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "leak.md"),
+		[]byte("---\nddx:\n  id: LEAK\n---\n# Leak\n"), 0o644))
+
+	_, err := BuildGraphWithConfig(root)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "leaves the project")
+}
+
+func TestBuildGraphWithConfig_rejectsSymlinkRootOutsideProject(t *testing.T) {
+	root := setupTestRepo(t, map[string]string{
+		"docs/feat.md":          "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
+		".ddx/graphs/graph.yml": "roots:\n  - docs/link-root\n",
+	})
+	outside := filepath.Join(root, "..", "outside-docs")
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "leak.md"),
+		[]byte("---\nddx:\n  id: LEAK\n---\n# Leak\n"), 0o644))
+
+	link := filepath.Join(root, "docs", "link-root")
+	require.NoError(t, os.Symlink(outside, link))
+
+	_, err := BuildGraphWithConfig(root)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "leaves the project")
+}
+
 func TestBuildGraph_ExcludesConfiguredHiddenRoots(t *testing.T) {
 	root := setupTestRepo(t, map[string]string{
 		"docs/feat.md":                    "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
