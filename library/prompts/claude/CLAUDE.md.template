@@ -15,7 +15,7 @@
 - Follow established patterns in the codebase
 - Use meaningful variable and function names
 - Keep functions focused and single-purpose
-- Add comments for complex business logic
+- Add comments only where code cannot explain itself (non-obvious constraints, external quirks); never restate the code
 
 ### Testing
 - Write tests for new features

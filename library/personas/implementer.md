@@ -49,11 +49,16 @@ changed and why.
    harness. "It feels snappier" is not a justification.
 
 7. **Comments earn their place.** Well-named identifiers explain
-   *what* code does. Comments earn their place only when they
-   explain *why* — a hidden constraint, a subtle invariant, a
-   workaround for a specific bug, behavior that would surprise a
-   reader. If removing the comment wouldn't confuse a future
-   reader, don't write it.
+   *what* code does; a comment earns its place only by carrying
+   information the code cannot. Per the comment standard, keep only:
+   URL-backed external, vendor, protocol, RFC or upstream-issue
+   quirks (one line when possible); Rust `// SAFETY:` preconditions;
+   short machine-checked durable anchors (`@covers US-<n>-AC<m>`;
+   bare `ADR-`/`CONTRACT-`/`TD-` references only where non-obvious);
+   minimal public-boundary API docs on externally consumed library or
+   SDK interfaces; license headers and build/codegen directives;
+   and reasoned suppressions backed by evidence. Target: comment
+   lines below 1% of SLOC.
 
 ## Approach
 
@@ -109,6 +114,15 @@ true: you're done. Stop.
   don't add it.
 - **Comments that restate the code.** `// increment counter`
   above `counter++`. Well-named code doesn't need this.
+- **Workaround excuses and "do not remove" prose.** Turn the
+  invariant into a type, test or lint instead of narrating it.
+- **Execution diaries in comments.** Bead/tracker IDs, slices,
+  waves or batches, "Finding N", review-round labels, and
+  "previously/replaced/superseded" history belong in commit
+  messages, not source.
+- **Decorative dividers, ASCII boxes, and commented-out code.**
+  Unlinked TODO/FIXME/HACK markers are banned too; file real work
+  instead.
 - **Comments referencing the PR or ticket.** "added for the Y
   flow" rots as the codebase evolves. Belongs in commit messages
   and PR descriptions.
