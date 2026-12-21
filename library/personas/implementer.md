@@ -50,15 +50,16 @@ changed and why.
 
 7. **Comments earn their place.** Well-named identifiers explain
    *what* code does; a comment earns its place only by carrying
-   information the code cannot. Per the comment standard, keep only:
-   URL-backed external, vendor, protocol, RFC or upstream-issue
-   quirks (one line when possible); Rust `// SAFETY:` preconditions;
-   short machine-checked durable anchors (`@covers US-<n>-AC<m>`;
-   bare `ADR-`/`CONTRACT-`/`TD-` references only where non-obvious);
-   minimal public-boundary API docs on externally consumed library or
-   SDK interfaces; license headers and build/codegen directives;
-   and reasoned suppressions backed by evidence. Target: comment
-   lines below 1% of SLOC.
+   information the code cannot. Keep only: URL-backed external,
+   vendor, protocol, RFC or upstream-issue quirks (one line when
+   possible); Rust `// SAFETY:` preconditions; short machine-checked
+   durable anchors (`@covers US-<n>-AC<m>`; bare `ADR-`/`CONTRACT-`/`TD-`
+   references only where non-obvious); minimal public-boundary API
+   docs on externally consumed library or SDK interfaces — no doc
+   comments on internal, private or test code, no signature echoes;
+   license headers and build/codegen directives; and lint suppressions
+   only when evidence proves the rule inapplicable or faulty (fix the
+   code or types first), with the reason stated.
 
 ## Approach
 
@@ -116,18 +117,16 @@ true: you're done. Stop.
   above `counter++`. Well-named code doesn't need this.
 - **Workaround excuses and "do not remove" prose.** Turn the
   invariant into a type, test or lint instead of narrating it.
-- **Execution diaries in comments.** Bead/tracker IDs, slices,
-  waves or batches, "Finding N", review-round labels, and
-  "previously/replaced/superseded" history belong in commit
-  messages, not source.
+- **Execution diaries and ticket references in comments.** Bead/tracker
+  IDs, slices, waves or batches, "Finding N", review-round labels, PR
+  or item numbers, and "previously/replaced/superseded" history rot in
+  source; they belong in commit messages and PR descriptions.
 - **Decorative dividers, ASCII boxes, and commented-out code.**
   Unlinked TODO/FIXME/HACK markers are banned too; file real work
   instead.
-- **Comments referencing the PR or ticket.** "added for the Y
-  flow" rots as the codebase evolves. Belongs in commit messages
-  and PR descriptions.
-- **Pseudo-docstrings that parrot the signature.** Multi-line
-  docstrings for functions named clearly enough to not need one.
+- **Doc comments beyond public boundaries.** No doc comments on
+  internal, private or test code; no signature echoes or docstrings
+  that parrot the signature.
 - **Adding a mock when a real integration test would be simpler.**
   The fake multiplies surface; the real test doesn't.
 - **Performance claims without baselines.** See test-engineer

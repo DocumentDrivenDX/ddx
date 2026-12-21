@@ -120,7 +120,7 @@ What alternatives were on the table?>
 
 Not every architectural decision deserves an ADR. If there's no
 real alternative, or the decision is reversible at low cost, skip
-it and document the choice in the code.
+it and explain the choice in the commit message.
 
 ### Communicating designs
 
