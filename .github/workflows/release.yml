@@ -378,6 +378,13 @@ jobs:
           | xargs -0 sha256sum > checksums.sha256
         test -s checksums.sha256
         echo "📝 Generated checksums for all artifacts"
+
+    - name: Add install script release assets
+      run: |
+        cp install.sh artifacts/install.sh
+        sha256sum install.sh > artifacts/install.sh.sha256
+        test -s artifacts/install.sh.sha256
+        echo "📝 Published install.sh and install.sh.sha256"
     
     - name: Create Release
       uses: softprops/action-gh-release@v2

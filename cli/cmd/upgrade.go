@@ -1,19 +1,27 @@
 package cmd
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/DocumentDrivenDX/ddx/internal/update"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 )
 
-const (
-	installScriptURL = "https://raw.githubusercontent.com/DocumentDrivenDX/ddx/main/install.sh"
+const ddxReleaseDownloadBase = "https://github.com/DocumentDrivenDX/ddx/releases/download"
+
+var (
+	upgradeHTTPGet     = http.Get
+	upgradeExecCommand = exec.Command
+	upgradeReleaseBase = ddxReleaseDownloadBase
 )
 
 func (f *CommandFactory) runUpgrade(cmd *cobra.Command, args []string) error {
@@ -77,8 +85,8 @@ func (f *CommandFactory) runUpgrade(cmd *cobra.Command, args []string) error {
 	}
 	_, _ = fmt.Fprintln(out)
 
-	// Download and execute install script
-	if err := executeUpgrade(out); err != nil {
+	// Download and execute install script pinned to the release tag
+	if err := executeUpgrade(out, latestVersion); err != nil {
 		return fmt.Errorf("upgrade failed: %w", err)
 	}
 
@@ -90,25 +98,62 @@ func (f *CommandFactory) runUpgrade(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// executeUpgrade downloads and executes the install script
-func executeUpgrade(out io.Writer) error {
-	// Download install script
-	resp, err := http.Get(installScriptURL)
+func releaseAssetURL(base, tag, asset string) string {
+	return fmt.Sprintf("%s/%s/%s", strings.TrimRight(base, "/"), tag, asset)
+}
+
+func downloadReleaseAsset(tag, asset string) ([]byte, error) {
+	url := releaseAssetURL(upgradeReleaseBase, tag, asset)
+	resp, err := upgradeHTTPGet(url)
 	if err != nil {
-		return fmt.Errorf("failed to download install script: %w", err)
+		return nil, fmt.Errorf("failed to download %s: %w", asset, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("failed to download install script: status %d", resp.StatusCode)
+		return nil, fmt.Errorf("failed to download %s: status %d", asset, resp.StatusCode)
 	}
-
-	scriptContent, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("failed to read install script: %w", err)
+		return nil, fmt.Errorf("failed to read %s: %w", asset, err)
+	}
+	return data, nil
+}
+
+func verifyInstallScriptChecksum(script, checksumFile []byte) error {
+	if len(checksumFile) == 0 {
+		return fmt.Errorf("install script checksum file is missing")
+	}
+	line := strings.TrimSpace(string(bytes.TrimSpace(checksumFile)))
+	if line == "" {
+		return fmt.Errorf("install script checksum file is empty")
+	}
+	expectedHex := strings.Fields(line)[0]
+	if len(expectedHex) != 64 {
+		return fmt.Errorf("install script checksum file is malformed")
+	}
+	sum := sha256.Sum256(script)
+	actualHex := hex.EncodeToString(sum[:])
+	if !strings.EqualFold(actualHex, expectedHex) {
+		return fmt.Errorf("install script checksum mismatch")
+	}
+	return nil
+}
+
+// executeUpgrade downloads the release-pinned install script, verifies its
+// checksum, then runs it with --version set to the target tag.
+func executeUpgrade(out io.Writer, tag string) error {
+	scriptContent, err := downloadReleaseAsset(tag, "install.sh")
+	if err != nil {
+		return err
+	}
+	checksumContent, err := downloadReleaseAsset(tag, "install.sh.sha256")
+	if err != nil {
+		return fmt.Errorf("install script checksum: %w", err)
+	}
+	if err := verifyInstallScriptChecksum(scriptContent, checksumContent); err != nil {
+		return err
 	}
 
-	// Write to temporary file
 	tmpFile, err := os.CreateTemp("", "ddx-install-*.sh")
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %w", err)
@@ -119,15 +164,13 @@ func executeUpgrade(out io.Writer) error {
 		_ = tmpFile.Close()
 		return fmt.Errorf("failed to write install script: %w", err)
 	}
-
 	if err := tmpFile.Chmod(0755); err != nil {
 		_ = tmpFile.Close()
 		return fmt.Errorf("failed to make script executable: %w", err)
 	}
 	_ = tmpFile.Close()
 
-	// Execute install script
-	cmd := exec.Command("bash", tmpFile.Name())
+	cmd := upgradeExecCommand("bash", tmpFile.Name(), "--version", tag)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.Stdin = os.Stdin
