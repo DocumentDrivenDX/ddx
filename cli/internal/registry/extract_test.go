@@ -25,7 +25,7 @@ func TestExtractTarBlocksSymlinkThenFileEscape(t *testing.T) {
 	// Symlink destDir/p/l -> ../../outside, then place a file at p/l/pwned.
 	tarball := buildEscapeTarball(t, "pkg-1.0.0", filepath.Join("..", "..", "..", "outside"))
 
-	_, err := extractTar(gzReader(t, tarball), destDir)
+	_, err := extractTar(gzReader(t, tarball), destDir, true)
 	require.NoError(t, err)
 
 	_, statErr := os.Stat(secret)
@@ -53,7 +53,7 @@ func TestExtractTarKeepsInPackageSymlink(t *testing.T) {
 	require.NoError(t, tw.Close())
 	require.NoError(t, gz.Close())
 
-	extracted, err := extractTar(gzReader(t, &buf), destDir)
+	extracted, err := extractTar(gzReader(t, &buf), destDir, true)
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(filepath.Join(extracted, "link", "file.txt"))
@@ -67,6 +67,48 @@ func gzReader(t *testing.T, buf *bytes.Buffer) io.Reader {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = gz.Close() })
 	return gz
+}
+
+func TestExtractTarOutsideSymlinkNotMaterialized(t *testing.T) {
+	destDir := t.TempDir()
+	top := "pkg-1.0.0"
+	tarball := buildOutsideSymlinkTarball(t, top, "/absolute/outside")
+
+	extracted, err := extractTar(gzReader(t, tarball), destDir, false)
+	require.NoError(t, err)
+
+	linkPath := filepath.Join(extracted, ".agents", "skills", "helix-skill")
+	_, err = os.Lstat(linkPath)
+	assert.True(t, os.IsNotExist(err), "outside symlink must not be materialized")
+}
+
+func TestSymlinkTargetContainedUsesResolvedParents(t *testing.T) {
+	destAbs := filepath.Join(t.TempDir(), "extract")
+	pkg := filepath.Join(destAbs, "pkg")
+	require.NoError(t, os.MkdirAll(filepath.Join(pkg, "real"), 0o755))
+	require.NoError(t, os.Symlink("real", filepath.Join(pkg, "alias")))
+
+	assert.False(t, symlinkTargetContained(destAbs, filepath.Join("pkg", "alias", "leak"), filepath.Join("..", "..", "..", "outside")))
+	assert.True(t, symlinkTargetContained(destAbs, filepath.Join("pkg", "real", "skill"), "SKILL.md"))
+}
+
+func buildOutsideSymlinkTarball(t *testing.T, topDir, absTarget string) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	writeTarDir(t, tw, topDir)
+	writeTarDir(t, tw, filepath.Join(topDir, ".agents", "skills"))
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name:     filepath.ToSlash(filepath.Join(topDir, ".agents", "skills", "helix-skill")),
+		Typeflag: tar.TypeSymlink,
+		Linkname: absTarget,
+	}))
+	writeTarDir(t, tw, filepath.Join(topDir, "skills", "helix-skill"))
+	writeTarFile(t, tw, filepath.Join(topDir, "skills", "helix-skill", "SKILL.md"), []byte("---\nname: helix-skill\ndescription: test\n---\n\n# body\n"))
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+	return &buf
 }
 
 func buildEscapeTarball(t *testing.T, topDir, linkTarget string) *bytes.Buffer {
