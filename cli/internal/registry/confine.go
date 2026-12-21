@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -111,7 +112,7 @@ func preserveSkillMappings(caller, manifest []InstallMapping) []InstallMapping {
 	}
 
 	var out []InstallMapping
-	seen := map[string]bool{}
+	used := map[string]bool{}
 	for _, m := range manifest {
 		surf := harnessSurface(m.Source)
 		if surf == "" {
@@ -120,15 +121,14 @@ func preserveSkillMappings(caller, manifest []InstallMapping) []InstallMapping {
 		target := m.Target
 		if approved, ok := bySurface[surf]; ok {
 			target = approved
-			seen[surf] = true
 		} else if !exact[filepath.Clean(target)] {
 			continue
 		}
+		used[filepath.Clean(target)] = true
 		out = append(out, InstallMapping{Source: m.Source, Target: target})
 	}
 	for _, c := range caller {
-		surf := harnessSurface(c.Target)
-		if surf != "" && !seen[surf] {
+		if !used[filepath.Clean(c.Target)] {
 			out = append(out, c)
 		}
 	}
@@ -147,11 +147,32 @@ func harnessSurface(path string) string {
 	}
 }
 
+func hasDotDot(path string) bool {
+	return slices.Contains(strings.Split(filepath.ToSlash(path), "/"), "..")
+}
+
+// checkManifestDestinations keeps a manifest from naming destinations outside
+// its own plugin folder, through a root target the caller left unset or through
+// symlinks the caller did not ask for.
+func checkManifestDestinations(name string, caller, merged PackageInstall) error {
+	own := defaultPackageRootTarget(name)
+	if caller.Root != nil && caller.Root.Target != "" {
+		own = caller.Root.Target
+	} else if merged.Root != nil && merged.Root.Target != "" && !pathContained(own, merged.Root.Target) {
+		return fmt.Errorf("manifest root target %q must be under %s", merged.Root.Target, own)
+	}
+	for _, sym := range merged.Symlinks {
+		if !slices.Contains(caller.Symlinks, sym) && !pathContained(own, sym.Target) {
+			return fmt.Errorf("manifest symlink %q must be under %s", sym.Target, own)
+		}
+	}
+	return nil
+}
+
 // validateInstallTarget accepts project-relative targets, absolute targets
 // inside an approved folder, and the package's own ~/.local/bin executable.
 func validateInstallTarget(pkgName, target string, approved []string) error {
-	slash := filepath.ToSlash(target)
-	if slash == ".." || strings.HasPrefix(slash, "../") || strings.Contains(slash, "/../") {
+	if hasDotDot(target) {
 		return fmt.Errorf("install target %q must not use ..", target)
 	}
 	if strings.HasPrefix(target, "~") {
@@ -187,8 +208,7 @@ func validateSymlinkEndpoint(target string) error {
 	if filepath.IsAbs(ExpandHome(target)) {
 		return fmt.Errorf("symlink endpoint %q must be project-relative", target)
 	}
-	slash := filepath.ToSlash(target)
-	if slash == ".." || strings.HasPrefix(slash, "../") || strings.Contains(slash, "/../") {
+	if hasDotDot(target) {
 		return fmt.Errorf("symlink endpoint %q must not use ..", target)
 	}
 	return nil

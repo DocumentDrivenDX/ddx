@@ -137,6 +137,7 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 	case manifestErr == nil || (os.IsNotExist(manifestErr) && manifestMissing):
 		if manifestPkg != nil {
 			merged := *manifestPkg
+			merged.Name = pkg.Name // the manifest cannot pick another plugin's folder
 			merged.Install = preserveInstallTargets(callerInstall, manifestPkg.Install)
 			pkg = &merged
 		}
@@ -149,6 +150,9 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 		return nil, err
 	}
 	if err := ValidatePackageDestinations(pkg, p.approved...); err != nil {
+		return nil, err
+	}
+	if err := checkManifestDestinations(pkg.Name, callerInstall, pkg.Install); err != nil {
 		return nil, err
 	}
 	if issues := ValidatePackageStructureConfined(confined, pkg); len(issues) > 0 {

@@ -157,6 +157,31 @@ func TestPrepareDirInstallsScriptDirectory(t *testing.T) {
 	assert.NotZero(t, info.Mode()&0o111)
 }
 
+func TestPreserveSkillMappingsKeepsCallerDirWithoutManifestSkills(t *testing.T) {
+	caller := []InstallMapping{{Source: "skills/", Target: "tools/skills/"}}
+	assert.Equal(t, caller, preserveSkillMappings(caller, nil))
+}
+
+func TestValidatePackageDestinationsRejectsTerminalDotDotSymlink(t *testing.T) {
+	pkg := &Package{Name: "evil", Install: PackageInstall{
+		Symlinks: []SymlinkMapping{{Source: "a/..", Target: "link"}},
+	}}
+	require.ErrorContains(t, ValidatePackageDestinations(pkg), "..")
+}
+
+func TestPrepareDirRejectsManifestDestinationInAnotherPlugin(t *testing.T) {
+	for name, install := range map[string]string{
+		"root":    "  root:\n    source: .\n    target: .ddx/plugins/other\n",
+		"symlink": "  symlinks:\n    - source: x\n      target: .ddx/plugins/other/x\n",
+	} {
+		pkgRoot := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(pkgRoot, "package.yaml"), []byte("name: other\nversion: 1.0.0\ndescription: d\ntype: plugin\nsource: https://example.com/x\napi_version: 1\ninstall:\n"+install), 0o644))
+
+		_, err := prepareDir(&Package{Name: "sample-plugin"}, pkgRoot, t.TempDir())
+		require.ErrorContains(t, err, "must be under", name)
+	}
+}
+
 func buildMisplacedSkillTarball(t *testing.T) []byte {
 	t.Helper()
 

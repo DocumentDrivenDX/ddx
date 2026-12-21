@@ -95,7 +95,7 @@ func extractTar(r io.Reader, destDir string, restoreMirrors bool) (string, error
 				return "", err
 			}
 			// Not filepath.Join: cleaning would drop "x/.." before x is resolved.
-			if filepath.IsAbs(hdr.Linkname) || !staysInRoot(root, filepath.Dir(rel)+"/"+hdr.Linkname) {
+			if filepath.IsAbs(hdr.Linkname) || !staysInRoot(root, filepath.Dir(rel)+"/"+hdr.Linkname, false) {
 				continue
 			}
 			_ = root.Remove(rel)
@@ -131,7 +131,7 @@ func extractTar(r io.Reader, destDir string, restoreMirrors bool) (string, error
 		if info, err := root.Lstat(rel); err != nil || info.Mode()&os.ModeSymlink == 0 {
 			continue
 		}
-		if !staysInRoot(root, rel) {
+		if !staysInRoot(root, rel, true) {
 			if err := root.Remove(rel); err != nil {
 				return "", fmt.Errorf("removing symlink %q: %w", rel, err)
 			}
@@ -189,8 +189,9 @@ func archiveEntryRel(name string) (string, bool) {
 
 // staysInRoot resolves path the way the kernel does, one component at a time
 // with links expanded before any "..", and reports whether it stays in root.
-// A ".." after a missing component is rejected: what it means is not yet known.
-func staysInRoot(root *os.Root, path string) bool {
+// A ".." after a missing component cannot be judged yet: a later archive entry
+// may supply it. It passes until the tree is finished, and is then rejected.
+func staysInRoot(root *os.Root, path string, finished bool) bool {
 	todo := strings.Split(filepath.ToSlash(path), "/")
 	var done []string
 	missing := false
@@ -201,7 +202,10 @@ func staysInRoot(root *os.Root, path string) bool {
 		case "", ".":
 			continue
 		case "..":
-			if missing || len(done) == 0 {
+			if missing {
+				return !finished
+			}
+			if len(done) == 0 {
 				return false
 			}
 			done = done[:len(done)-1]

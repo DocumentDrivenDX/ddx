@@ -103,6 +103,25 @@ func TestExtractTarRemovesLinkEscapingThroughSymlinkBeforeDotDot(t *testing.T) {
 	assert.True(t, os.IsNotExist(err), "escaping link must be removed")
 }
 
+func TestExtractTarKeepsForwardRelativeSymlink(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	writeTarDir(t, tw, "pkg")
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "pkg/l", Typeflag: tar.TypeSymlink, Linkname: "zdir/../README"}))
+	writeTarDir(t, tw, "pkg/zdir")
+	writeTarFile(t, tw, "pkg/README", []byte("ok"))
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+
+	extracted, err := extractTar(gzReader(t, &buf), t.TempDir(), false)
+	require.NoError(t, err)
+
+	data, err := os.ReadFile(filepath.Join(extracted, "l"))
+	require.NoError(t, err)
+	assert.Equal(t, "ok", string(data))
+}
+
 func TestExtractTarRestoreStaysInExtractionRoot(t *testing.T) {
 	outside := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(outside, "skills", "x"), 0o755))
