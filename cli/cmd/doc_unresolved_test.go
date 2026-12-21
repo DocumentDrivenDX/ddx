@@ -87,7 +87,7 @@ func TestDocDepsExternal(t *testing.T) {
 	name, err := docgraph.ProjectName(env.Dir)
 	require.NoError(t, err)
 	env.CreateFile("docs/up.md", "---\nddx: {id: UP}\n---\n# Upstream\n")
-	hash, err := docgraph.HashDocumentFile(filepath.Join(env.Dir, "docs", "up.md"))
+	hash, err := docgraph.HashDocumentFile(env.Dir, filepath.Join(env.Dir, "docs", "up.md"))
 	require.NoError(t, err)
 	env.CreateFile("docs/down.md", fmt.Sprintf(`---
 ddx:

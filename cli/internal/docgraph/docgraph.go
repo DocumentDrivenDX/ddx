@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -173,6 +175,59 @@ type GraphConfig struct {
 	Required []string            `yaml:"required_roots"`
 }
 
+func graphContainedPath(root, target string) (string, bool) {
+	rel, err := filepath.Rel(root, target)
+	return rel, err == nil && filepath.IsLocal(rel)
+}
+
+func resolveProjectRoot(workingDir string) (string, error) {
+	abs, err := filepath.Abs(filepath.Clean(workingDir))
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+// ensureGraphRootContained requires root to be inside the project both as
+// spelled and after resolving symlinks, and returns the resolved directory
+// relative to the project.
+func ensureGraphRootContained(workingDir, root string) (string, error) {
+	projectRoot, err := resolveProjectRoot(workingDir)
+	if err != nil {
+		return "", err
+	}
+	// The project may be spelled through a symlink, so accept either form.
+	spelledRoot, err := filepath.Abs(workingDir)
+	if err != nil {
+		return "", err
+	}
+	target := filepath.Clean(filepath.FromSlash(root))
+	isAbs := filepath.IsAbs(target)
+	if !isAbs {
+		target = filepath.Join(projectRoot, target)
+	}
+	rel, inside := graphContainedPath(spelledRoot, target)
+	if !inside {
+		rel, inside = graphContainedPath(projectRoot, target)
+	}
+	if inside {
+		resolved, err := filepath.EvalSymlinks(target)
+		switch {
+		case err == nil:
+			rel, inside = graphContainedPath(projectRoot, resolved)
+		case !errors.Is(err, fs.ErrNotExist):
+			return "", fmt.Errorf("cannot resolve: %w", err)
+		}
+	}
+	if !inside {
+		if isAbs {
+			return "", fmt.Errorf("absolute graph root leaves the project")
+		}
+		return "", fmt.Errorf("leaves the project")
+	}
+	return rel, nil
+}
+
 func BuildGraph(workingDir string) (*Graph, error) {
 	return buildGraph(workingDir, nil)
 }
@@ -192,7 +247,11 @@ func BuildGraphWithConfig(workingDir string) (*Graph, error) {
 			if root == "" {
 				continue
 			}
-			roots = append(roots, filepath.Join(workingDir, root))
+			rel, err := ensureGraphRootContained(workingDir, root)
+			if err != nil {
+				return nil, fmt.Errorf("graph root %q: %w", root, err)
+			}
+			roots = append(roots, filepath.Join(workingDir, rel))
 		}
 	}
 	if len(roots) == 0 {
@@ -218,7 +277,7 @@ func buildGraph(workingDir string, roots []string) (*Graph, error) {
 	pathToID := make(map[string]string)
 	issues := []GraphIssue{}
 	for _, filePath := range files {
-		doc, err := ParseDocument(filePath)
+		doc, err := ParseDocument(cleanRoot, filePath)
 		if err != nil {
 			if errors.Is(err, ErrNotDocGraphDocument) {
 				continue
@@ -476,7 +535,7 @@ func (g *Graph) applyConfig(configs []GraphConfig) {
 				})
 				continue
 			}
-			doc, err := ParseDocument(path)
+			doc, err := ParseDocument(g.RootDir, path)
 			if err != nil {
 				if errors.Is(err, ErrNotDocGraphDocument) {
 					g.Issues = append(g.Issues, GraphIssue{
@@ -577,7 +636,12 @@ func findMarkdownFiles(root string, roots []string) ([]string, error) {
 	files := []string{}
 	for _, base := range targetDirs {
 		cleanRoot := filepath.Clean(base)
-		err := filepath.Walk(cleanRoot, func(path string, info os.FileInfo, err error) error {
+		walkRoot := cleanRoot
+		if cleanRoot == rootClean {
+			// Walk does not follow a symlinked start; a trailing separator does.
+			walkRoot += string(filepath.Separator)
+		}
+		err := filepath.Walk(walkRoot, func(path string, info os.FileInfo, err error) error {
 			if err != nil {
 				return nil
 			}
@@ -662,13 +726,65 @@ func (g *Graph) absPath(docPath string) string {
 	return filepath.Join(g.RootDir, docPath)
 }
 
-func ParseDocument(path string) (*Document, error) {
-	content, err := os.ReadFile(path)
+const maxMarkdownReadBytes = 2 * 1024 * 1024
+
+func readFileConfined(projectRoot, filePath string) ([]byte, error) {
+	root, err := resolveProjectRoot(projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Clean(filePath))
+	if err != nil {
+		return nil, err
+	}
+	repoRel, inside := graphContainedPath(root, resolved)
+	if !inside {
+		return nil, fmt.Errorf("path %q leaves the project", filePath)
+	}
+	project, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = project.Close() }()
+	info, err := project.Lstat(repoRel)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("path %q is a symbolic link", filePath)
+	}
+	info, err = project.Stat(repoRel)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("path %q is not a regular file", filePath)
+	}
+	if info.Size() > maxMarkdownReadBytes {
+		return nil, fmt.Errorf("path %q exceeds read limit", filePath)
+	}
+	file, err := project.Open(repoRel)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxMarkdownReadBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxMarkdownReadBytes {
+		return nil, fmt.Errorf("path %q exceeds read limit", filePath)
+	}
+	return data, nil
+}
+
+func ParseDocument(projectRoot, filePath string) (*Document, error) {
+	content, err := readFileConfined(projectRoot, filePath)
 	if err != nil {
 		return nil, err
 	}
 
-	parsed, err := ParseContent(path, content)
+	parsed, err := ParseContent(filePath, content)
 	if err != nil {
 		return nil, err
 	}
@@ -684,8 +800,8 @@ func (d *Document) ContentHash() string { return d.contentHash }
 // HashDocumentFile parses the markdown file at path and returns the
 // deterministic document content hash, or an error if the file is not a doc
 // graph document. The hash matches Document.ContentHash() for the same file.
-func HashDocumentFile(path string) (string, error) {
-	doc, err := ParseDocument(path)
+func HashDocumentFile(projectRoot, path string) (string, error) {
+	doc, err := ParseDocument(projectRoot, path)
 	if err != nil {
 		return "", err
 	}
@@ -1027,6 +1143,9 @@ func (g *Graph) ResolvePathsToIDs(targets []string) ([]string, error) {
 			resolved = filepath.Join(g.RootDir, resolved)
 		}
 		resolved = filepath.Clean(resolved)
+		if _, err := os.Readlink(resolved); err == nil {
+			return nil, fmt.Errorf("target %q is a symbolic link", target)
+		}
 		lookupKey := relPath(g.RootDir, resolved)
 		if id, ok := g.PathToID[lookupKey]; ok {
 			if _, done := seen[id]; !done {
