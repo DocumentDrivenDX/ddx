@@ -36,6 +36,23 @@ func (c *confinedPackage) rel(absPath string) (string, error) {
 	return relUnderPackageRoot(c.root, absPath)
 }
 
+// loadManifest is LoadPackageManifestWithFallback reading through the root, so
+// that a linked package.yaml cannot name a file outside the package.
+func (c *confinedPackage) loadManifest(fallback *Package) (*Package, bool, []ValidationIssue, error) {
+	data, err := c.fs.ReadFile("package.yaml")
+	if os.IsNotExist(err) {
+		return fallback, true, nil, err
+	}
+	if err != nil {
+		return nil, false, nil, err
+	}
+	pkg, issues, err := ParsePackageManifest(filepath.Join(c.root, "package.yaml"), data)
+	if pkg != nil {
+		return pkg, false, issues, nil
+	}
+	return fallback, false, issues, err
+}
+
 func relUnderPackageRoot(packageRoot, absPath string) (string, error) {
 	root := canonicalPackageRoot(packageRoot)
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {

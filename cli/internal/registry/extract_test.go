@@ -82,14 +82,44 @@ func TestExtractTarOutsideSymlinkNotMaterialized(t *testing.T) {
 	assert.True(t, os.IsNotExist(err), "outside symlink must not be materialized")
 }
 
-func TestSymlinkTargetContainedUsesResolvedParents(t *testing.T) {
-	destAbs := filepath.Join(t.TempDir(), "extract")
-	pkg := filepath.Join(destAbs, "pkg")
-	require.NoError(t, os.MkdirAll(filepath.Join(pkg, "real"), 0o755))
-	require.NoError(t, os.Symlink("real", filepath.Join(pkg, "alias")))
+func TestExtractTarRemovesLinkEscapingThroughSymlinkBeforeDotDot(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	writeTarDir(t, tw, "pkg")
+	writeTarDir(t, tw, "pkg/s")
+	// "s/../.." cleans to the extraction root. Once s is a link to ".", which
+	// replaces the folder after l is checked, it resolves above that root.
+	for _, link := range [][2]string{{"pkg/l", "s/../.."}, {"pkg/s", "."}} {
+		require.NoError(t, tw.WriteHeader(&tar.Header{Name: link[0], Typeflag: tar.TypeSymlink, Linkname: link[1]}))
+	}
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
 
-	assert.False(t, symlinkTargetContained(destAbs, filepath.Join("pkg", "alias", "leak"), filepath.Join("..", "..", "..", "outside")))
-	assert.True(t, symlinkTargetContained(destAbs, filepath.Join("pkg", "real", "skill"), "SKILL.md"))
+	extracted, err := extractTar(gzReader(t, &buf), t.TempDir(), false)
+	require.NoError(t, err)
+
+	_, err = os.Lstat(filepath.Join(extracted, "l"))
+	assert.True(t, os.IsNotExist(err), "escaping link must be removed")
+}
+
+func TestExtractTarRestoreStaysInExtractionRoot(t *testing.T) {
+	outside := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(outside, "skills", "x"), 0o755))
+	destDir := t.TempDir()
+	require.NoError(t, os.Symlink(outside, filepath.Join(destDir, "pkg")))
+
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	// An ignored entry type names the top folder without writing to it.
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "pkg/fifo", Typeflag: tar.TypeFifo}))
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+
+	_, err := extractTar(gzReader(t, &buf), destDir, true)
+	require.Error(t, err)
+	assert.NoDirExists(t, filepath.Join(outside, ".agents"))
 }
 
 func buildOutsideSymlinkTarball(t *testing.T, topDir, absTarget string) *bytes.Buffer {

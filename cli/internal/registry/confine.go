@@ -93,14 +93,20 @@ func preserveInstallTargets(caller, manifest PackageInstall) PackageInstall {
 	return out
 }
 
+// preserveSkillMappings keeps the manifest's sources but only destinations the
+// caller approved: the caller's own, or the two project skill folders when the
+// caller names none. Other manifest mappings are dropped.
 func preserveSkillMappings(caller, manifest []InstallMapping) []InstallMapping {
-	if len(caller) == 0 {
-		return manifest
+	allowed := caller
+	if len(allowed) == 0 {
+		allowed = []InstallMapping{{Target: ".agents/skills/"}, {Target: ".claude/skills/"}}
 	}
-	callerTargets := map[string]string{}
-	for _, c := range caller {
-		if surf := harnessSurface(c.Target); surf != "" {
-			callerTargets[surf] = c.Target
+	bySurface := map[string]string{}
+	exact := map[string]bool{}
+	for _, a := range allowed {
+		exact[filepath.Clean(a.Target)] = true
+		if surf := harnessSurface(a.Target); surf != "" {
+			bySurface[surf] = a.Target
 		}
 	}
 
@@ -112,13 +118,11 @@ func preserveSkillMappings(caller, manifest []InstallMapping) []InstallMapping {
 			surf = harnessSurface(m.Target)
 		}
 		target := m.Target
-		if surf != "" {
-			if callerTarget, ok := callerTargets[surf]; ok {
-				target = callerTarget
-				seen[surf] = true
-			} else {
-				continue
-			}
+		if approved, ok := bySurface[surf]; ok {
+			target = approved
+			seen[surf] = true
+		} else if !exact[filepath.Clean(target)] {
+			continue
 		}
 		out = append(out, InstallMapping{Source: m.Source, Target: target})
 	}
@@ -143,7 +147,9 @@ func harnessSurface(path string) string {
 	}
 }
 
-func validateInstallTarget(pkgName, projectBase, target string) error {
+// validateInstallTarget accepts project-relative targets, absolute targets
+// inside an approved folder, and the package's own ~/.local/bin executable.
+func validateInstallTarget(pkgName, target string, approved []string) error {
 	slash := filepath.ToSlash(target)
 	if slash == ".." || strings.HasPrefix(slash, "../") || strings.Contains(slash, "/../") {
 		return fmt.Errorf("install target %q must not use ..", target)
@@ -151,10 +157,11 @@ func validateInstallTarget(pkgName, projectBase, target string) error {
 	if strings.HasPrefix(target, "~") {
 		return validateHomeExecutableTarget(pkgName, target)
 	}
-	expanded := ExpandHome(target)
-	if filepath.IsAbs(expanded) {
-		if isAllowedAbsoluteHarnessTarget(expanded) {
-			return nil
+	if filepath.IsAbs(target) {
+		for _, dir := range approved {
+			if pathContained(dir, target) {
+				return nil
+			}
 		}
 		return fmt.Errorf("install target %q must be relative to the install root", target)
 	}
@@ -233,13 +240,8 @@ func supplementSkillEntries(packageRoot, skillSrc string, entries []os.DirEntry)
 	return entries
 }
 
-func isAllowedAbsoluteHarnessTarget(target string) bool {
-	slash := filepath.ToSlash(filepath.Clean(target))
-	return strings.Contains(slash, "/.agents/skills") || strings.Contains(slash, "/.claude/skills")
-}
-
-func validateScriptTarget(pkgName, projectBase, pluginRelRoot, target string) error {
-	if err := validateInstallTarget(pkgName, projectBase, target); err != nil {
+func validateScriptTarget(pkgName, pluginRelRoot, target string, approved []string) error {
+	if err := validateInstallTarget(pkgName, target, approved); err != nil {
 		return err
 	}
 	if strings.HasPrefix(target, "~") {
@@ -254,22 +256,23 @@ func validateScriptTarget(pkgName, projectBase, pluginRelRoot, target string) er
 }
 
 // ValidatePackageDestinations rejects manifest install targets that escape the
-// project or name disallowed home locations.
-func ValidatePackageDestinations(pkg *Package, projectBase string) error {
+// project or name disallowed home locations. approved lists the absolute folders
+// the caller chose.
+func ValidatePackageDestinations(pkg *Package, approved ...string) error {
 	pluginRel := defaultPackageRootTarget(pkg.Name)
 	if pkg.Install.Root != nil && pkg.Install.Root.Target != "" {
 		pluginRel = pkg.Install.Root.Target
-		if err := validateInstallTarget(pkg.Name, projectBase, pkg.Install.Root.Target); err != nil {
+		if err := validateInstallTarget(pkg.Name, pkg.Install.Root.Target, approved); err != nil {
 			return err
 		}
 	}
 	for _, m := range pkg.Install.Skills {
-		if err := validateInstallTarget(pkg.Name, projectBase, m.Target); err != nil {
+		if err := validateInstallTarget(pkg.Name, m.Target, approved); err != nil {
 			return err
 		}
 	}
 	if pkg.Install.Scripts != nil {
-		if err := validateScriptTarget(pkg.Name, projectBase, pluginRel, pkg.Install.Scripts.Target); err != nil {
+		if err := validateScriptTarget(pkg.Name, pluginRel, pkg.Install.Scripts.Target, approved); err != nil {
 			return err
 		}
 	}

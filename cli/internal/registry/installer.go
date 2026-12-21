@@ -25,6 +25,7 @@ type Prepared struct {
 	base        string // relative targets resolve against this folder
 	packageRoot string // absolute path to the extracted package tree
 	pkg         *confinedPackage
+	approved    []string // absolute folders the caller chose for skills
 }
 
 // InstallPackage downloads a package release and installs it into projectRoot.
@@ -118,7 +119,7 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 	}
 	defer func() { _ = confined.Close() }()
 	packageRoot := confined.root
-	if err := restoreHelixSkillMirrorsOnDisk(packageRoot); err != nil {
+	if _, err := restoreHelixSkillMirrors(confined.fs); err != nil {
 		return nil, err
 	}
 	p := &Prepared{base: base, packageRoot: packageRoot, pkg: confined, Entry: InstalledEntry{
@@ -126,7 +127,12 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 	}}
 
 	callerInstall := pkg.Install
-	manifestPkg, manifestMissing, manifestIssues, manifestErr := LoadPackageManifestWithFallback(packageRoot, pkg)
+	for _, m := range callerInstall.Skills {
+		if filepath.IsAbs(m.Target) {
+			p.approved = append(p.approved, m.Target)
+		}
+	}
+	manifestPkg, manifestMissing, manifestIssues, manifestErr := confined.loadManifest(pkg)
 	switch {
 	case manifestErr == nil || (os.IsNotExist(manifestErr) && manifestMissing):
 		if manifestPkg != nil {
@@ -142,7 +148,7 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 	if err := rejectHomeRoot(pkg); err != nil {
 		return nil, err
 	}
-	if err := ValidatePackageDestinations(pkg, base); err != nil {
+	if err := ValidatePackageDestinations(pkg, p.approved...); err != nil {
 		return nil, err
 	}
 	if issues := ValidatePackageStructureConfined(confined, pkg); len(issues) > 0 {
@@ -193,7 +199,7 @@ func (p *Prepared) abs(target string) string {
 
 // record adds one file under the name that the install record will hold.
 func (p *Prepared) record(target string, f safewrite.File) error {
-	if err := validateInstallTarget(p.Entry.Name, p.base, target); err != nil {
+	if err := validateInstallTarget(p.Entry.Name, target, p.approved); err != nil {
 		return err
 	}
 	f.Path = p.abs(target)
@@ -238,23 +244,12 @@ func (p *Prepared) AddScript(srcDir string, mapping InstallMapping) error {
 		p.Entry.Files = append(p.Entry.Files, dst)
 		return nil
 	}
-	scriptSrc := filepath.Clean(filepath.Join(srcDir, filepath.FromSlash(mapping.Source)))
-	info, err := p.pkg.statAbs(scriptSrc)
-	if os.IsNotExist(err) {
-		return nil
+	first := len(p.Files)
+	err := p.add(srcDir, mapping)
+	for i := first; i < len(p.Files); i++ {
+		p.Files[i].Mode |= 0o111
 	}
-	if err != nil {
-		return err
-	}
-	if err := p.addFile(scriptSrc, mapping.Target, info); err != nil {
-		return err
-	}
-	for i := range p.Files {
-		if p.Files[i].Path == p.abs(mapping.Target) {
-			p.Files[i].Mode |= 0o111
-		}
-	}
-	return nil
+	return err
 }
 
 // resourceLocation returns the download URL and the project-relative target of

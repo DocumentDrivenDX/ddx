@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,8 +36,8 @@ func downloadAndExtract(url, destDir string) (string, error) {
 
 // extractTar expands a tar archive stream into destDir using os.Root so
 // regular-file writes cannot follow a symlink out of destDir. Symlink entries
-// whose targets are absolute or resolve outside destDir are skipped so they
-// stay unmaterialized; in-package relative links are created.
+// whose targets are absolute or resolve outside destDir are not kept; other
+// relative links are.
 func extractTar(r io.Reader, destDir string, restoreMirrors bool) (string, error) {
 	root, err := os.OpenRoot(destDir)
 	if err != nil {
@@ -44,13 +45,9 @@ func extractTar(r io.Reader, destDir string, restoreMirrors bool) (string, error
 	}
 	defer func() { _ = root.Close() }()
 
-	destAbs, err := filepath.Abs(destDir)
-	if err != nil {
-		return "", err
-	}
-
 	tr := tar.NewReader(r)
 	var topDir string
+	var links []string
 
 	for {
 		hdr, err := tr.Next()
@@ -94,26 +91,50 @@ func extractTar(r io.Reader, destDir string, restoreMirrors bool) (string, error
 			}
 			_ = f.Close()
 		case tar.TypeSymlink:
-			if !symlinkTargetContained(destAbs, rel, hdr.Linkname) {
-				continue
-			}
 			if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
 				return "", err
+			}
+			// Not filepath.Join: cleaning would drop "x/.." before x is resolved.
+			if filepath.IsAbs(hdr.Linkname) || !staysInRoot(root, filepath.Dir(rel)+"/"+hdr.Linkname) {
+				continue
 			}
 			_ = root.Remove(rel)
 			if err := root.Symlink(hdr.Linkname, rel); err != nil {
 				return "", fmt.Errorf("symlink %q -> %q: %w", rel, hdr.Linkname, err)
 			}
+			links = append(links, rel)
 		}
 	}
 
-	pkgAbs := destAbs
-	if topDir != "" {
-		pkgAbs = filepath.Join(destAbs, topDir)
-	}
 	if restoreMirrors {
-		if err := restoreHelixSkillMirrorsOnDisk(pkgAbs); err != nil {
+		pkgDir := topDir
+		if pkgDir == "" {
+			pkgDir = "."
+		}
+		pkgRoot, err := root.OpenRoot(pkgDir)
+		if err != nil {
+			return "", fmt.Errorf("opening extracted package: %w", err)
+		}
+		defer func() { _ = pkgRoot.Close() }()
+		restored, err := restoreHelixSkillMirrors(pkgRoot)
+		if err != nil {
 			return "", err
+		}
+		for _, rel := range restored {
+			links = append(links, filepath.Join(pkgDir, rel))
+		}
+	}
+
+	// A later entry can change where an earlier link leads, so check them all
+	// again against the finished tree.
+	for _, rel := range links {
+		if info, err := root.Lstat(rel); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if !staysInRoot(root, rel) {
+			if err := root.Remove(rel); err != nil {
+				return "", fmt.Errorf("removing symlink %q: %w", rel, err)
+			}
 		}
 	}
 
@@ -123,23 +144,19 @@ func extractTar(r io.Reader, destDir string, restoreMirrors bool) (string, error
 	return filepath.Join(destDir, topDir), nil
 }
 
-// restoreHelixSkillMirrorsOnDisk recreates harness skill mirrors under
-// .agents/skills and .claude/skills when they are missing in the package tree.
-func restoreHelixSkillMirrorsOnDisk(packageRoot string) error {
-	root, err := os.OpenRoot(packageRoot)
+// restoreHelixSkillMirrors recreates harness skill mirrors under .agents/skills
+// and .claude/skills when they are missing in the package tree. It returns the
+// links it created.
+func restoreHelixSkillMirrors(root *os.Root) ([]string, error) {
+	entries, err := fs.ReadDir(root.FS(), "skills")
 	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-
-	entries, err := os.ReadDir(filepath.Join(packageRoot, "skills"))
-	if err != nil {
-		return nil
+		return nil, nil
 	}
 
+	var created []string
 	for _, surf := range []string{filepath.Join(".agents", "skills"), filepath.Join(".claude", "skills")} {
 		if err := root.MkdirAll(surf, 0o755); err != nil {
-			return err
+			return nil, err
 		}
 		for _, ent := range entries {
 			if !ent.IsDir() {
@@ -150,13 +167,13 @@ func restoreHelixSkillMirrorsOnDisk(packageRoot string) error {
 				continue
 			}
 			target := filepath.Join("..", "..", "skills", ent.Name())
-			_ = root.Remove(linkRel)
 			if err := root.Symlink(target, linkRel); err != nil {
-				return fmt.Errorf("restoring %s: %w", linkRel, err)
+				return nil, fmt.Errorf("restoring %s: %w", linkRel, err)
 			}
+			created = append(created, linkRel)
 		}
 	}
-	return nil
+	return created, nil
 }
 
 func archiveEntryRel(name string) (string, bool) {
@@ -170,58 +187,39 @@ func archiveEntryRel(name string) (string, bool) {
 	return clean, true
 }
 
-func symlinkTargetContained(destAbs, linkRel, linkname string) bool {
-	if filepath.IsAbs(linkname) {
-		return false
-	}
-	parentAbs, ok := resolvedDirUnder(destAbs, filepath.Dir(linkRel))
-	if !ok {
-		return false
-	}
-	target := filepath.Clean(filepath.Join(parentAbs, linkname))
-	return pathContained(destAbs, target)
-}
-
-// resolvedDirUnder resolves a relative directory inside destAbs, following
-// symlinks for each path component.
-func resolvedDirUnder(destAbs, relDir string) (string, bool) {
-	relDir = filepath.Clean(relDir)
-	if relDir == "." {
-		return filepath.Clean(destAbs), true
-	}
-	cur := filepath.Clean(destAbs)
-	for part := range strings.SplitSeq(relDir, string(filepath.Separator)) {
-		if part == "" || part == "." {
+// staysInRoot resolves path the way the kernel does, one component at a time
+// with links expanded before any "..", and reports whether it stays in root.
+// A ".." after a missing component is rejected: what it means is not yet known.
+func staysInRoot(root *os.Root, path string) bool {
+	todo := strings.Split(filepath.ToSlash(path), "/")
+	var done []string
+	missing := false
+	for hops := 0; len(todo) > 0; {
+		part := todo[0]
+		todo = todo[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if missing || len(done) == 0 {
+				return false
+			}
+			done = done[:len(done)-1]
 			continue
 		}
-		if part == ".." {
-			return "", false
-		}
-		next := filepath.Join(cur, part)
-		info, err := os.Lstat(next)
+		next := filepath.Join(filepath.Join(done...), part)
+		info, err := root.Lstat(next)
 		if err != nil {
-			cur = next
-			if !pathContained(destAbs, cur) {
-				return "", false
+			missing = true
+		} else if info.Mode()&os.ModeSymlink != 0 {
+			link, err := root.Readlink(next)
+			if hops++; err != nil || filepath.IsAbs(link) || hops > 40 {
+				return false
 			}
+			todo = append(strings.Split(filepath.ToSlash(link), "/"), todo...)
 			continue
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			link, err := os.Readlink(next)
-			if err != nil {
-				return "", false
-			}
-			if filepath.IsAbs(link) {
-				cur = filepath.Clean(link)
-			} else {
-				cur = filepath.Clean(filepath.Join(filepath.Dir(next), link))
-			}
-		} else {
-			cur = next
-		}
-		if !pathContained(destAbs, cur) {
-			return "", false
-		}
+		done = append(done, part)
 	}
-	return cur, true
+	return true
 }

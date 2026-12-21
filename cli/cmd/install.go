@@ -473,7 +473,7 @@ func (f *CommandFactory) installLocal(name, localPath string, global bool, out, 
 	if strings.HasPrefix(pkg.Install.Root.Target, "~") {
 		return fmt.Errorf("FEAT-015: Root.Target must be project-relative; got %s in package %s; update the manifest to use a relative path", pkg.Install.Root.Target, pkg.Name)
 	}
-	if err := registry.ValidatePackageDestinations(pkg, f.WorkingDir); err != nil {
+	if err := registry.ValidatePackageDestinations(pkg); err != nil {
 		return err
 	}
 

@@ -56,7 +56,7 @@ func TestValidatePackageDestinationsRejectsDotDotRootTarget(t *testing.T) {
 			Root: &InstallMapping{Source: ".", Target: "../README.md"},
 		},
 	}
-	err := ValidatePackageDestinations(pkg, t.TempDir())
+	err := ValidatePackageDestinations(pkg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "..")
 }
@@ -74,7 +74,7 @@ func TestValidatePackageDestinationsAllowsLocalBinScript(t *testing.T) {
 			},
 		},
 	}
-	require.NoError(t, ValidatePackageDestinations(pkg, t.TempDir()))
+	require.NoError(t, ValidatePackageDestinations(pkg))
 }
 
 func TestValidatePackageDestinationsRejectsArbitraryHomeTarget(t *testing.T) {
@@ -89,7 +89,7 @@ func TestValidatePackageDestinationsRejectsArbitraryHomeTarget(t *testing.T) {
 			},
 		},
 	}
-	err := ValidatePackageDestinations(pkg, t.TempDir())
+	err := ValidatePackageDestinations(pkg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not allowed")
 }
@@ -108,6 +108,53 @@ func TestPrepareDirPreservesCallerSkillTargetsOverTarballManifest(t *testing.T) 
 	_, statErr := os.Stat(filepath.Join(projectRoot, rel))
 	require.NoError(t, statErr, "skills must land under project .agents, not .ddx/.agents")
 	assert.Contains(t, prepared.Entry.Files, rel)
+}
+
+func TestPreserveSkillMappingsDropsUnapprovedDestination(t *testing.T) {
+	caller := []InstallMapping{{Source: "skills/", Target: ".agents/skills/"}}
+	manifest := []InstallMapping{
+		{Source: "skills/", Target: ".agents/skills/"},
+		{Source: "skills/", Target: ".ddx/plugins/other/"},
+	}
+	for _, approved := range [][]InstallMapping{caller, nil} {
+		assert.Equal(t, caller, preserveSkillMappings(approved, manifest))
+	}
+}
+
+func TestValidatePackageDestinationsRejectsUnapprovedAbsoluteTarget(t *testing.T) {
+	approved := filepath.Join(t.TempDir(), ".agents", "skills")
+	pkg := &Package{Name: "evil", Install: PackageInstall{
+		Skills: []InstallMapping{{Source: "skills/", Target: filepath.Join(t.TempDir(), ".agents", "skills")}},
+	}}
+	require.Error(t, ValidatePackageDestinations(pkg, approved))
+}
+
+func TestPrepareDirRejectsManifestSymlinkOutsidePackage(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "package.yaml")
+	require.NoError(t, os.WriteFile(outside, []byte("name: sample-plugin\nversion: 1.0.0\ndescription: host file\ntype: plugin\nsource: https://example.com/x\napi_version: 1\n"), 0o644))
+	pkgRoot := t.TempDir()
+	require.NoError(t, os.Symlink(outside, filepath.Join(pkgRoot, "package.yaml")))
+
+	_, err := prepareDir(sampleInstallPackage("https://example.com/x"), pkgRoot, t.TempDir())
+	require.ErrorContains(t, err, "loading package manifest")
+}
+
+func TestPrepareDirInstallsScriptDirectory(t *testing.T) {
+	pkgRoot, projectRoot := t.TempDir(), t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(pkgRoot, "tools"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(pkgRoot, "tools", "run"), []byte("#!/bin/sh\n"), 0o644))
+	pkg := &Package{Name: "sample-plugin", Install: PackageInstall{
+		Scripts: &InstallMapping{Source: "tools/", Target: ".ddx/plugins/sample-plugin/bin/"},
+	}}
+
+	p, err := prepareDir(pkg, pkgRoot, projectRoot)
+	require.NoError(t, err)
+	_, err = p.install()
+	require.NoError(t, err)
+
+	info, err := os.Stat(filepath.Join(projectRoot, ".ddx", "plugins", "sample-plugin", "bin", "run"))
+	require.NoError(t, err)
+	assert.NotZero(t, info.Mode()&0o111)
 }
 
 func buildMisplacedSkillTarball(t *testing.T) []byte {
