@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,22 +105,31 @@ func (f *CommandFactory) runArtifactCheckIn(cmd *cobra.Command, artifactID strin
 	if err != nil {
 		return fmt.Errorf("artifact %q declares ddx.authoring.export %q: %w", artifactID, export, err)
 	}
-	info, err := os.Stat(exportPath)
+	exportBytes, err := artifact.readExportBytes(exportPath)
 	if err != nil {
-		return fmt.Errorf("artifact %q declares ddx.authoring.export %q, but %s cannot be read: %w", artifactID, export, exportPath, err)
-	}
-	if info.IsDir() {
-		return fmt.Errorf("artifact %q declares ddx.authoring.export %q, but %s is a directory", artifactID, export, exportPath)
+		return fmt.Errorf("artifact %q declares ddx.authoring.export %q, but export cannot be read: %w", artifactID, export, err)
 	}
 
-	body, err := docconvert.Convert(exportPath, export)
+	tmpExport, err := os.CreateTemp("", "ddx-export-*"+filepath.Ext(export))
 	if err != nil {
 		return err
 	}
-	digest, err := fileSHA256(exportPath)
+	tmpPath := tmpExport.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
+	if _, err := tmpExport.Write(exportBytes); err != nil {
+		_ = tmpExport.Close()
+		return err
+	}
+	if err := tmpExport.Close(); err != nil {
+		return err
+	}
+
+	body, err := docconvert.Convert(tmpPath, export)
 	if err != nil {
 		return err
 	}
+	sum := sha256.Sum256(exportBytes)
+	digest := hex.EncodeToString(sum[:])
 
 	if err := docgraph.SetAuthoringFields(artifact.Frontmatter.Raw, map[string]string{
 		"state":         docgraph.AuthoringStateCheckedIn,
@@ -228,15 +239,30 @@ func (a *externalToolArtifact) resolve(relative string) (string, error) {
 	if filepath.IsAbs(relative) || filepath.IsAbs(filepath.FromSlash(relative)) {
 		return "", fmt.Errorf("must be a repository-relative path, not an absolute one")
 	}
-	resolved := filepath.Join(a.RootDir, filepath.FromSlash(relative))
-	within, err := filepath.Rel(a.RootDir, resolved)
+	root, err := filepath.EvalSymlinks(a.RootDir)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("repository root: %w", err)
 	}
-	if within == ".." || strings.HasPrefix(within, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("resolves outside the repository root %s", a.RootDir)
+	candidate := filepath.Join(root, filepath.FromSlash(relative))
+	if _, inside := containedRepositoryPath(root, candidate); !inside {
+		return "", fmt.Errorf("resolves outside the repository root %s", root)
+	}
+	resolved, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) || os.IsNotExist(err) {
+			return candidate, nil
+		}
+		return "", fmt.Errorf("export path: %w", err)
+	}
+	if _, inside := containedRepositoryPath(root, resolved); !inside {
+		return "", fmt.Errorf("resolves outside the repository root %s", root)
 	}
 	return resolved, nil
+}
+
+func containedRepositoryPath(root, target string) (string, bool) {
+	rel, err := filepath.Rel(root, target)
+	return rel, err == nil && filepath.IsLocal(rel)
 }
 
 // write re-encodes the frontmatter and writes it back with the given body.
@@ -309,18 +335,48 @@ func describeAuthoringTool(tool string) string {
 	return tool
 }
 
-func fileSHA256(path string) (string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
+const maxArtifactExportBytes = 32 << 20
 
-	hasher := sha256.New()
-	if _, err := io.Copy(hasher, file); err != nil {
-		return "", err
+// readExportBytes reads a path returned by resolve. Symlinks are already
+// followed there; os.Root would reject an absolute one even inside the root.
+func (a *externalToolArtifact) readExportBytes(resolved string) ([]byte, error) {
+	rootDir, err := filepath.EvalSymlinks(a.RootDir)
+	if err != nil {
+		return nil, err
 	}
-	return hex.EncodeToString(hasher.Sum(nil)), nil
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	rel, err := filepath.Rel(rootDir, resolved)
+	if err != nil {
+		return nil, err
+	}
+	info, err := root.Stat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("%s is a directory", resolved)
+	}
+	if info.Size() > maxArtifactExportBytes {
+		return nil, fmt.Errorf("%s exceeds %d byte export limit", resolved, maxArtifactExportBytes)
+	}
+	file, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxArtifactExportBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxArtifactExportBytes {
+		return nil, fmt.Errorf("%s exceeds %d byte export limit", resolved, maxArtifactExportBytes)
+	}
+	return data, nil
 }
 
 func writeJSON(out io.Writer, value any) error {
