@@ -60,6 +60,56 @@ func TestDDxRoot_BareInTreeUsesProjectDDx(t *testing.T) {
 	}
 }
 
+// A git remote URL must never be able to steer state outside
+// ${XDG_DATA_HOME}/ddx/projects. Remote paths containing traversal or
+// non-segment-safe components fall back to the local identity, and even a
+// hand-crafted identity cannot resolve outside the projects root.
+func TestDDxRoot_RemoteCannotEscapeProjectsRoot(t *testing.T) {
+	projectRoot := t.TempDir()
+	xdg := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", xdg)
+	projectsRoot := filepath.Join(xdg, "ddx", "projects")
+
+	initGitRepo(t, projectRoot)
+	runGit(t, projectRoot, "remote", "add", "origin",
+		"https://example.com/../../../../escaped-outside-projects")
+
+	got := Location(context.Background(), projectRoot)
+
+	rel, err := filepath.Rel(projectsRoot, got)
+	require.NoError(t, err)
+	require.NotEqual(t, "..", rel)
+	require.False(t, strings.HasPrefix(rel, ".."+string(filepath.Separator)),
+		"Location() = %q escapes projects root %q", got, projectsRoot)
+}
+
+func TestDDxRoot_RemoteURLParsingRejectsUnsafeSegments(t *testing.T) {
+	projectRoot := t.TempDir()
+
+	unsafeRemotes := []string{
+		"https://example.com/../../../escape",
+		"https://example.com/team/../../escape",
+		"git@example.com:../../../escape.git",
+		"git@github.com:org/./repo.git",
+		"https://example.com/",
+		"https://./repo",
+	}
+	for _, remote := range unsafeRemotes {
+		got := projectIdentityFromRemote(projectRoot, remote)
+		require.Equal(t, expectedLocalIdentity(projectRoot), got,
+			"remote %q must fall back to the local identity, got %q", remote, got)
+		rel, err := filepath.Rel("local", got)
+		require.NoError(t, err)
+		require.NotEqual(t, "..", rel)
+	}
+
+	// Legitimate remotes keep their conventional identity.
+	require.Equal(t, filepath.Join("github.com", "easel", "ddx"),
+		projectIdentityFromRemote(projectRoot, "https://github.com/easel/ddx.git"))
+	require.Equal(t, filepath.Join("github.com", "easel", "ddx"),
+		projectIdentityFromRemote(projectRoot, "git@github.com:easel/ddx.git"))
+}
+
 func TestDDxRoot_ConventionModeDoesNotCreateState(t *testing.T) {
 	projectRoot := t.TempDir()
 	initGitRepo(t, projectRoot)

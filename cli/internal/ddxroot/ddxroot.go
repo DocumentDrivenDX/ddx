@@ -85,9 +85,25 @@ func cachedConventionRoot(ctx context.Context, projectRoot string) string {
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 	if entry.root == "" {
-		entry.root = filepath.Join(base, projectIdentity(ctx, projectRoot))
+		identity := projectIdentity(ctx, projectRoot)
+		root := filepath.Join(base, identity)
+		// Defense in depth: even with remote parsing hardened, never let an
+		// identity resolve outside ${XDG_DATA_HOME}/ddx/projects.
+		if !isWithin(root, base) {
+			root = filepath.Join(base, localProjectIdentity(projectRoot))
+		}
+		entry.root = root
 	}
 	return entry.root
+}
+
+// isWithin reports whether path is dir itself or lives strictly under dir.
+func isWithin(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func projectsRoot() string {
@@ -144,10 +160,16 @@ func parseRemoteProject(remoteURL string) (string, bool) {
 		return "", false
 	}
 	if host, repoPath, ok := parseSCPLikeRemote(remoteURL); ok {
+		if !isValidHostSegment(host) {
+			return "", false
+		}
 		return filepath.Join(host, repoPath), true
 	}
 	u, err := url.Parse(remoteURL)
 	if err != nil || u.Host == "" {
+		return "", false
+	}
+	if !isValidHostSegment(u.Host) {
 		return "", false
 	}
 	repoPath := normalizeRepoPath(u.Path)
@@ -155,6 +177,16 @@ func parseRemoteProject(remoteURL string) (string, bool) {
 		return "", false
 	}
 	return filepath.Join(u.Host, repoPath), true
+}
+
+// isValidHostSegment rejects hosts that could redirect state outside the
+// projects root (empty, ".", "..", or hosts carrying path separators).
+func isValidHostSegment(host string) bool {
+	switch host {
+	case "", ".", "..":
+		return false
+	}
+	return !strings.ContainsAny(host, "/\\")
 }
 
 func parseSCPLikeRemote(remoteURL string) (host, repoPath string, ok bool) {
@@ -186,6 +218,14 @@ func normalizeRepoPath(raw string) string {
 	})
 	if len(parts) == 0 {
 		return ""
+	}
+	for _, part := range parts {
+		// A repository path must be plain name segments; traversal or
+		// self-referencing segments could steer state outside the projects
+		// root, so reject the whole remote instead of sanitizing it.
+		if part == "" || part == "." || part == ".." {
+			return ""
+		}
 	}
 	return filepath.Join(parts...)
 }

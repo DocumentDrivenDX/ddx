@@ -124,6 +124,18 @@ func (f *CommandFactory) newDocAuditCommand() *cobra.Command {
 	return cmd
 }
 
+// sanitizeRevision guards user-supplied git revisions against option
+// injection: any token beginning with "-" would be parsed by git as an
+// option rather than a revision, letting callers steer git behaviour (e.g.
+// redirect output with --output=<path>) through the doc history/diff/changed
+// commands. Reject such tokens before they reach the argv built for git.
+func sanitizeRevision(revision string) error {
+	if strings.HasPrefix(revision, "-") {
+		return fmt.Errorf("invalid revision %q: must not start with '-'", revision)
+	}
+	return nil
+}
+
 func (f *CommandFactory) docRoot() string {
 	root := os.Getenv("DDX_DOC_ROOT")
 	if root != "" {
@@ -626,7 +638,10 @@ func (f *CommandFactory) newDocHistoryCommand() *cobra.Command {
 
 			gitArgs := []string{"log", "--follow", "--format=%H\t%ai\t%an\t%s"}
 			if since != "" {
-				gitArgs = append(gitArgs, since+"..HEAD")
+				if err := sanitizeRevision(since); err != nil {
+					return err
+				}
+				gitArgs = append(gitArgs, "--end-of-options", since+"..HEAD")
 			}
 			gitArgs = append(gitArgs, "--", doc.Path)
 
@@ -715,9 +730,17 @@ func (f *CommandFactory) newDocDiffCommand() *cobra.Command {
 			case 1:
 				gitArgs = []string{"diff", "--", doc.Path}
 			case 2:
-				gitArgs = []string{"diff", args[1], "--", doc.Path}
+				if err := sanitizeRevision(args[1]); err != nil {
+					return err
+				}
+				gitArgs = []string{"diff", "--end-of-options", args[1], "--", doc.Path}
 			default:
-				gitArgs = []string{"diff", args[1], args[2], "--", doc.Path}
+				for _, ref := range args[1:] {
+					if err := sanitizeRevision(ref); err != nil {
+						return err
+					}
+				}
+				gitArgs = []string{"diff", "--end-of-options", args[1], args[2], "--", doc.Path}
 			}
 
 			gitCmd := internalgit.Command(cmd.Context(), f.docRoot(), gitArgs...)
@@ -753,7 +776,10 @@ func (f *CommandFactory) newDocChangedCommand() *cobra.Command {
 			}
 			asJSON, _ := cmd.Flags().GetBool("json")
 
-			out, gitErr := internalgit.Command(cmd.Context(), "", "diff", "--name-status", since, "HEAD").Output()
+			if err := sanitizeRevision(since); err != nil {
+				return err
+			}
+			out, gitErr := internalgit.Command(cmd.Context(), "", "diff", "--name-status", "--end-of-options", since, "HEAD").Output()
 			if gitErr != nil {
 				if exitErr, ok := gitErr.(*exec.ExitError); ok {
 					if strings.Contains(string(exitErr.Stderr), "not a git repository") {
