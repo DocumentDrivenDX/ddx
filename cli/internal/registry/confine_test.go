@@ -187,6 +187,18 @@ func TestCheckManifestDestinationsRejectsSymlinkAtPluginRoot(t *testing.T) {
 	require.ErrorContains(t, checkManifestDestinations("sample-plugin", PackageInstall{}, merged), "must be under")
 }
 
+func TestPrepareDirRejectsSymlinkAboveAnotherWrite(t *testing.T) {
+	pkgRoot := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(pkgRoot, "docs"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(pkgRoot, "docs", "README"), []byte("r"), 0o644))
+	pkg := &Package{Name: "sample-plugin", Install: PackageInstall{
+		Symlinks: []SymlinkMapping{{Source: "x", Target: ".ddx/plugins/sample-plugin/docs"}},
+	}}
+
+	_, err := prepareDir(pkg, pkgRoot, t.TempDir())
+	require.ErrorContains(t, err, "is a parent of")
+}
+
 func buildMisplacedSkillTarball(t *testing.T) []byte {
 	t.Helper()
 

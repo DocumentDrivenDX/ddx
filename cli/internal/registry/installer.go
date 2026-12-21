@@ -190,6 +190,17 @@ func prepareDir(pkg *Package, sourceDir, projectRoot string) (*Prepared, error) 
 			return nil, err
 		}
 	}
+	// The writer would find this only after writing part of the package.
+	for _, link := range p.Files {
+		if link.Link == "" {
+			continue
+		}
+		for _, f := range p.Files {
+			if f.Path != link.Path && pathContained(link.Path, f.Path) {
+				return nil, fmt.Errorf("symlink %s is a parent of another installed file %s", link.Path, f.Path)
+			}
+		}
+	}
 	return p, nil
 }
 
