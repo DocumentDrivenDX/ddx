@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -193,19 +194,27 @@ func ensureGraphRootContained(workingDir, root string) error {
 		return err
 	}
 	relRoot := filepath.Clean(filepath.FromSlash(root))
-	target := filepath.Join(projectRoot, relRoot)
-	if _, inside := graphContainedPath(projectRoot, target); !inside {
-		return fmt.Errorf("leaves the project")
+	target := relRoot
+	if !filepath.IsAbs(relRoot) {
+		target = filepath.Join(projectRoot, relRoot)
 	}
-	resolved, err := filepath.EvalSymlinks(target)
+	targetAbs, err := filepath.Abs(target)
+	if err != nil {
+		return err
+	}
+	resolved, err := filepath.EvalSymlinks(targetAbs)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) || os.IsNotExist(err) {
-			return nil
+			resolved = targetAbs
+		} else {
+			return fmt.Errorf("cannot resolve: %w", err)
 		}
-		return fmt.Errorf("cannot resolve: %w", err)
 	}
 	if _, inside := graphContainedPath(projectRoot, resolved); !inside {
-		return fmt.Errorf("leaves the project after resolving symlinks")
+		if filepath.IsAbs(relRoot) {
+			return fmt.Errorf("absolute graph root leaves the project")
+		}
+		return fmt.Errorf("leaves the project")
 	}
 	return nil
 }
@@ -258,7 +267,7 @@ func buildGraph(workingDir string, roots []string) (*Graph, error) {
 	pathToID := make(map[string]string)
 	issues := []GraphIssue{}
 	for _, filePath := range files {
-		doc, err := ParseDocument(filePath)
+		doc, err := ParseDocument(cleanRoot, filePath)
 		if err != nil {
 			if errors.Is(err, ErrNotDocGraphDocument) {
 				continue
@@ -516,7 +525,7 @@ func (g *Graph) applyConfig(configs []GraphConfig) {
 				})
 				continue
 			}
-			doc, err := ParseDocument(path)
+			doc, err := ParseDocument(g.RootDir, path)
 			if err != nil {
 				if errors.Is(err, ErrNotDocGraphDocument) {
 					g.Issues = append(g.Issues, GraphIssue{
@@ -702,13 +711,65 @@ func (g *Graph) absPath(docPath string) string {
 	return filepath.Join(g.RootDir, docPath)
 }
 
-func ParseDocument(path string) (*Document, error) {
-	content, err := os.ReadFile(path)
+const maxMarkdownReadBytes = 2 * 1024 * 1024
+
+func readFileConfined(projectRoot, filePath string) ([]byte, error) {
+	root, err := resolveProjectRoot(projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Clean(filePath))
+	if err != nil {
+		return nil, err
+	}
+	repoRel, inside := graphContainedPath(root, resolved)
+	if !inside {
+		return nil, fmt.Errorf("path %q leaves the project", filePath)
+	}
+	project, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = project.Close() }()
+	info, err := project.Lstat(repoRel)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("path %q is a symbolic link", filePath)
+	}
+	info, err = project.Stat(repoRel)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("path %q is not a regular file", filePath)
+	}
+	if info.Size() > maxMarkdownReadBytes {
+		return nil, fmt.Errorf("path %q exceeds read limit", filePath)
+	}
+	file, err := project.Open(repoRel)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxMarkdownReadBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxMarkdownReadBytes {
+		return nil, fmt.Errorf("path %q exceeds read limit", filePath)
+	}
+	return data, nil
+}
+
+func ParseDocument(projectRoot, filePath string) (*Document, error) {
+	content, err := readFileConfined(projectRoot, filePath)
 	if err != nil {
 		return nil, err
 	}
 
-	parsed, err := ParseContent(path, content)
+	parsed, err := ParseContent(filePath, content)
 	if err != nil {
 		return nil, err
 	}
@@ -724,8 +785,8 @@ func (d *Document) ContentHash() string { return d.contentHash }
 // HashDocumentFile parses the markdown file at path and returns the
 // deterministic document content hash, or an error if the file is not a doc
 // graph document. The hash matches Document.ContentHash() for the same file.
-func HashDocumentFile(path string) (string, error) {
-	doc, err := ParseDocument(path)
+func HashDocumentFile(projectRoot, path string) (string, error) {
+	doc, err := ParseDocument(projectRoot, path)
 	if err != nil {
 		return "", err
 	}
@@ -1067,6 +1128,9 @@ func (g *Graph) ResolvePathsToIDs(targets []string) ([]string, error) {
 			resolved = filepath.Join(g.RootDir, resolved)
 		}
 		resolved = filepath.Clean(resolved)
+		if _, err := os.Readlink(resolved); err == nil {
+			return nil, fmt.Errorf("target %q is a symbolic link", target)
+		}
 		lookupKey := relPath(g.RootDir, resolved)
 		if id, ok := g.PathToID[lookupKey]; ok {
 			if _, done := seen[id]; !done {

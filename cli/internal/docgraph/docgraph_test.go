@@ -729,6 +729,44 @@ func TestBuildGraph_ExcludesDDxPluginsTree(t *testing.T) {
 	}
 }
 
+func TestBuildGraph_doesNotLoadMarkdownViaSymlinkOutsideProject(t *testing.T) {
+	root := setupTestRepo(t, map[string]string{
+		"docs/feat.md": "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
+	})
+	outside := filepath.Join(root, "..", "outside-docs")
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "leak.md"),
+		[]byte("---\nddx:\n  id: LEAK\n---\n# Leak\n"), 0o644))
+	require.NoError(t, os.Symlink(filepath.Join(outside, "leak.md"), filepath.Join(root, "docs", "leak.md")))
+
+	graph, err := BuildGraph(root)
+	require.NoError(t, err)
+	require.Nil(t, graph.Documents["LEAK"])
+	require.NotNil(t, graph.Documents["FEAT-001"])
+}
+
+func TestBuildGraphWithConfig_rejectsAbsoluteRootOutsideProject(t *testing.T) {
+	root := setupTestRepo(t, map[string]string{
+		"docs/feat.md":          "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
+		".ddx/graphs/graph.yml": "roots:\n  - /etc\n",
+	})
+	_, err := BuildGraphWithConfig(root)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "absolute graph root leaves the project")
+}
+
+func TestEnsureGraphRootContained_acceptsAbsoluteRootInsideProject(t *testing.T) {
+	root := setupTestRepo(t, map[string]string{
+		"docs/feat.md": "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
+	})
+	projectRoot, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	absDocs, err := filepath.EvalSymlinks(filepath.Join(root, "docs"))
+	require.NoError(t, err)
+	require.NoError(t, ensureGraphRootContained(root, absDocs))
+	require.Contains(t, projectRoot, filepath.Base(filepath.Dir(absDocs)))
+}
+
 func TestBuildGraphWithConfig_rejectsRootOutsideProject(t *testing.T) {
 	root := setupTestRepo(t, map[string]string{
 		"docs/feat.md":          "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
