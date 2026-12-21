@@ -771,6 +771,18 @@ func TestBuildGraphWithConfig_loadsAbsoluteRootInsideProject(t *testing.T) {
 	require.Equal(t, filepath.Join("docs", "feat.md"), graph.Documents["FEAT-001"].Path)
 }
 
+func TestBuildGraphWithConfig_loadsRootAliasedFromOutsideProject(t *testing.T) {
+	root := setupTestRepo(t, map[string]string{
+		"docs/feat.md":          "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
+		".ddx/graphs/graph.yml": "roots:\n  - ../docs-alias\n",
+	})
+	require.NoError(t, os.Symlink(filepath.Join(root, "docs"), filepath.Join(root, "..", "docs-alias")))
+
+	graph, err := BuildGraphWithConfig(root)
+	require.NoError(t, err)
+	require.NotNil(t, graph.Documents["FEAT-001"])
+}
+
 func TestBuildGraphWithConfig_rejectsRootOutsideProject(t *testing.T) {
 	root := setupTestRepo(t, map[string]string{
 		"docs/feat.md":          "---\nddx:\n  id: FEAT-001\n---\n# Canonical\n",
