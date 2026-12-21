@@ -70,6 +70,27 @@ func TestArtifactAuthoringSubcommandsRegistered(t *testing.T) {
 	assert.Contains(t, out, "check-out")
 }
 
+func TestArtifactCheckInFromInProjectExport(t *testing.T) {
+	workingDir := t.TempDir()
+	export := "docs/assets/SD-004.pptx"
+	docPath := writeExternalToolArtifact(t, workingDir, "SD-004", export)
+	writeFixtureDeck(t, filepath.Join(workingDir, filepath.FromSlash(export)))
+
+	exportPath := filepath.Join(workingDir, filepath.FromSlash(export))
+	beforeExport, err := os.ReadFile(exportPath)
+	require.NoError(t, err)
+	sum := sha256.Sum256(beforeExport)
+
+	rootCmd := NewCommandFactory(workingDir).NewRootCommand()
+	_, err = executeCommand(rootCmd, "artifact", "check-in", "SD-004")
+	require.NoError(t, err)
+
+	updated, err := os.ReadFile(docPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(updated), "export_sha256: "+hex.EncodeToString(sum[:]))
+	assert.Contains(t, string(updated), "state: checked-in")
+}
+
 func TestArtifactCheckInLandsExportInBody(t *testing.T) {
 	workingDir := t.TempDir()
 	export := "docs/assets/SD-004.pptx"

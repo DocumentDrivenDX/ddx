@@ -101,26 +101,34 @@ func (f *CommandFactory) runArtifactCheckIn(cmd *cobra.Command, artifactID strin
 		return fmt.Errorf("artifact %q declares no ddx.authoring.export; add the repository-relative path of the file exported from %s before checking in",
 			artifactID, describeAuthoringTool(artifact.Authoring.Tool))
 	}
-	exportPath, err := artifact.resolve(export)
-	if err != nil {
+	if _, err := artifact.resolve(export); err != nil {
 		return fmt.Errorf("artifact %q declares ddx.authoring.export %q: %w", artifactID, export, err)
 	}
-	info, err := os.Stat(exportPath)
+	exportBytes, err := artifact.readExportBytes(export)
 	if err != nil {
-		return fmt.Errorf("artifact %q declares ddx.authoring.export %q, but %s cannot be read: %w", artifactID, export, exportPath, err)
-	}
-	if info.IsDir() {
-		return fmt.Errorf("artifact %q declares ddx.authoring.export %q, but %s is a directory", artifactID, export, exportPath)
+		return fmt.Errorf("artifact %q declares ddx.authoring.export %q, but export cannot be read: %w", artifactID, export, err)
 	}
 
-	body, err := docconvert.Convert(exportPath, export)
+	tmpExport, err := os.CreateTemp("", "ddx-export-*"+filepath.Ext(export))
 	if err != nil {
 		return err
 	}
-	digest, err := fileSHA256(exportPath)
+	tmpPath := tmpExport.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
+	if _, err := tmpExport.Write(exportBytes); err != nil {
+		_ = tmpExport.Close()
+		return err
+	}
+	if err := tmpExport.Close(); err != nil {
+		return err
+	}
+
+	body, err := docconvert.Convert(tmpPath, export)
 	if err != nil {
 		return err
 	}
+	sum := sha256.Sum256(exportBytes)
+	digest := hex.EncodeToString(sum[:])
 
 	if err := docgraph.SetAuthoringFields(artifact.Frontmatter.Raw, map[string]string{
 		"state":         docgraph.AuthoringStateCheckedIn,
@@ -326,18 +334,43 @@ func describeAuthoringTool(tool string) string {
 	return tool
 }
 
-func fileSHA256(path string) (string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
+const maxArtifactExportBytes = 32 << 20
 
-	hasher := sha256.New()
-	if _, err := io.Copy(hasher, file); err != nil {
-		return "", err
+func (a *externalToolArtifact) readExportBytes(export string) ([]byte, error) {
+	rootDir, err := filepath.EvalSymlinks(a.RootDir)
+	if err != nil {
+		return nil, err
 	}
-	return hex.EncodeToString(hasher.Sum(nil)), nil
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	rel := filepath.FromSlash(export)
+	info, err := root.Stat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("%s is a directory", export)
+	}
+	if info.Size() > maxArtifactExportBytes {
+		return nil, fmt.Errorf("%s exceeds %d byte export limit", export, maxArtifactExportBytes)
+	}
+	file, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxArtifactExportBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxArtifactExportBytes {
+		return nil, fmt.Errorf("%s exceeds %d byte export limit", export, maxArtifactExportBytes)
+	}
+	return data, nil
 }
 
 func writeJSON(out io.Writer, value any) error {
