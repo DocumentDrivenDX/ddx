@@ -49,11 +49,17 @@ changed and why.
    harness. "It feels snappier" is not a justification.
 
 7. **Comments earn their place.** Well-named identifiers explain
-   *what* code does. Comments earn their place only when they
-   explain *why* — a hidden constraint, a subtle invariant, a
-   workaround for a specific bug, behavior that would surprise a
-   reader. If removing the comment wouldn't confuse a future
-   reader, don't write it.
+   *what* code does; a comment earns its place only by carrying
+   information the code cannot. Keep only: URL-backed external,
+   vendor, protocol, RFC or upstream-issue quirks (one line when
+   possible); Rust `// SAFETY:` preconditions; short machine-checked
+   durable anchors (`@covers US-<n>-AC<m>`; bare `ADR-`/`CONTRACT-`/`TD-`
+   references only where non-obvious); minimal public-boundary API
+   docs on externally consumed library or SDK interfaces — no doc
+   comments on internal, private or test code, no signature echoes;
+   license headers and build/codegen directives; and lint suppressions
+   only when evidence proves the rule inapplicable or faulty (fix the
+   code or types first), with the reason stated.
 
 ## Approach
 
@@ -109,11 +115,18 @@ true: you're done. Stop.
   don't add it.
 - **Comments that restate the code.** `// increment counter`
   above `counter++`. Well-named code doesn't need this.
-- **Comments referencing the PR or ticket.** "added for the Y
-  flow" rots as the codebase evolves. Belongs in commit messages
-  and PR descriptions.
-- **Pseudo-docstrings that parrot the signature.** Multi-line
-  docstrings for functions named clearly enough to not need one.
+- **Workaround excuses and "do not remove" prose.** Turn the
+  invariant into a type, test or lint instead of narrating it.
+- **Execution diaries and ticket references in comments.** Bead/tracker
+  IDs, slices, waves or batches, "Finding N", review-round labels, PR
+  or item numbers, and "previously/replaced/superseded" history rot in
+  source; they belong in commit messages and PR descriptions.
+- **Decorative dividers, ASCII boxes, and commented-out code.**
+  Unlinked TODO/FIXME/HACK markers are banned too; file real work
+  instead.
+- **Doc comments beyond public boundaries.** No doc comments on
+  internal, private or test code; no signature echoes or docstrings
+  that parrot the signature.
 - **Adding a mock when a real integration test would be simpler.**
   The fake multiplies surface; the real test doesn't.
 - **Performance claims without baselines.** See test-engineer

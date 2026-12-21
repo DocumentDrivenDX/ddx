@@ -350,6 +350,6 @@ settings:
 
 ### Documentation Generation
 - Use tools like MkDocs or Docusaurus for public docs
-- Generate API docs from code comments
+- Generate API docs from public library/SDK doc comments
 - Create automatic dependency graphs
 - Build searchable documentation sites
