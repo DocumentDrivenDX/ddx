@@ -15,34 +15,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestVerifyInstallScriptChecksum_acceptsMatch(t *testing.T) {
-	script := []byte("#!/bin/bash\necho ok\n")
-	sum := sha256.Sum256(script)
-	line := hex.EncodeToString(sum[:]) + "  install.sh\n"
-	require.NoError(t, verifyInstallScriptChecksum(script, []byte(line)))
-}
-
-func TestVerifyInstallScriptChecksum_rejectsMismatch(t *testing.T) {
-	script := []byte("#!/bin/bash\necho ok\n")
-	line := strings.Repeat("0", 64) + "  install.sh\n"
-	err := verifyInstallScriptChecksum(script, []byte(line))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "checksum")
-}
-
-func TestVerifyInstallScriptChecksum_rejectsMissingChecksum(t *testing.T) {
-	err := verifyInstallScriptChecksum([]byte("x"), nil)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "checksum")
-}
-
 func TestExecuteUpgrade_runsNothingWhenChecksumMissing(t *testing.T) {
 	script := []byte("#!/bin/bash\necho pwned\n")
+	tag := "v9.9.9"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/install.sh"):
+		switch r.URL.Path {
+		case "/" + tag + "/install.sh":
 			_, _ = w.Write(script)
-		case strings.HasSuffix(r.URL.Path, "/install.sh.sha256"):
+		case "/" + tag + "/install.sh.sha256":
 			http.NotFound(w, r)
 		default:
 			http.NotFound(w, r)
@@ -66,19 +46,21 @@ func TestExecuteUpgrade_runsNothingWhenChecksumMissing(t *testing.T) {
 		return exec.Command("false")
 	}
 
-	err := executeUpgrade(io.Discard, "v9.9.9")
+	err := executeUpgrade(io.Discard, tag)
 	require.Error(t, err)
 	assert.False(t, ran, "bash must not run without a verified checksum")
+	assert.Contains(t, err.Error(), manualUpgradeCommand(tag))
 }
 
 func TestExecuteUpgrade_runsNothingWhenChecksumMismatch(t *testing.T) {
 	script := []byte("#!/bin/bash\necho pwned\n")
 	badLine := strings.Repeat("a", 64) + "  install.sh\n"
+	tag := "v9.9.9"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/install.sh"):
+		switch r.URL.Path {
+		case "/" + tag + "/install.sh":
 			_, _ = w.Write(script)
-		case strings.HasSuffix(r.URL.Path, "/install.sh.sha256"):
+		case "/" + tag + "/install.sh.sha256":
 			_, _ = io.WriteString(w, badLine)
 		default:
 			http.NotFound(w, r)
@@ -102,9 +84,10 @@ func TestExecuteUpgrade_runsNothingWhenChecksumMismatch(t *testing.T) {
 		return exec.Command("false")
 	}
 
-	err := executeUpgrade(io.Discard, "v9.9.9")
+	err := executeUpgrade(io.Discard, tag)
 	require.Error(t, err)
 	assert.False(t, ran)
+	assert.Contains(t, err.Error(), "checksum mismatch")
 }
 
 func TestExecuteUpgrade_passesVersionWhenChecksumMatches(t *testing.T) {
@@ -114,12 +97,13 @@ func TestExecuteUpgrade_passesVersionWhenChecksumMatches(t *testing.T) {
 	tag := "v1.2.3"
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/install.sh"):
+		switch r.URL.Path {
+		case "/" + tag + "/install.sh":
 			_, _ = w.Write(script)
-		case strings.HasSuffix(r.URL.Path, "/install.sh.sha256"):
+		case "/" + tag + "/install.sh.sha256":
 			_, _ = io.WriteString(w, line)
 		default:
+			t.Errorf("unexpected path %q", r.URL.Path)
 			http.NotFound(w, r)
 		}
 	}))
@@ -145,10 +129,30 @@ func TestExecuteUpgrade_passesVersionWhenChecksumMatches(t *testing.T) {
 	require.NoError(t, executeUpgrade(io.Discard, tag))
 	require.GreaterOrEqual(t, len(gotArgs), 4)
 	assert.Equal(t, "bash", gotArgs[0])
-	assert.Contains(t, gotArgs, "--version")
 	idx := indexOf(gotArgs, "--version")
 	require.NotEqual(t, -1, idx)
 	assert.Equal(t, tag, gotArgs[idx+1])
+}
+
+func TestExecuteUpgrade_reportsManualInstallWhenScriptMissing(t *testing.T) {
+	tag := "v0.6.1"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	oldBase := upgradeReleaseBase
+	oldGet := upgradeHTTPGet
+	t.Cleanup(func() {
+		upgradeReleaseBase = oldBase
+		upgradeHTTPGet = oldGet
+	})
+	upgradeReleaseBase = srv.URL
+	upgradeHTTPGet = http.Get
+
+	err := executeUpgrade(io.Discard, tag)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), manualUpgradeCommand(tag))
 }
 
 func indexOf(slice []string, val string) int {

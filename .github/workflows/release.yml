@@ -396,6 +396,8 @@ jobs:
         files: |
           artifacts/*
         draft: false
+        # Prereleases do not move /releases/latest; install.sh assets above ship on every tag so the
+        # next stable release enables verified `ddx upgrade` against /latest.
         prerelease: ${{ contains(needs.prepare.outputs.tag, '-') }}
         generate_release_notes: true
       env:

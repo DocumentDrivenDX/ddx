@@ -87,7 +87,7 @@ func (f *CommandFactory) runUpgrade(cmd *cobra.Command, args []string) error {
 
 	// Download and execute install script pinned to the release tag
 	if err := executeUpgrade(out, latestVersion); err != nil {
-		return fmt.Errorf("upgrade failed: %w", err)
+		return err
 	}
 
 	_, _ = fmt.Fprintln(out)
@@ -100,6 +100,15 @@ func (f *CommandFactory) runUpgrade(cmd *cobra.Command, args []string) error {
 
 func releaseAssetURL(base, tag, asset string) string {
 	return fmt.Sprintf("%s/%s/%s", strings.TrimRight(base, "/"), tag, asset)
+}
+
+func manualUpgradeCommand(tag string) string {
+	return fmt.Sprintf("curl -fsSL https://raw.githubusercontent.com/DocumentDrivenDX/ddx/main/install.sh | bash -s -- --version %s", tag)
+}
+
+func upgradeAssetUnavailable(tag, asset string, cause error) error {
+	return fmt.Errorf("%w\n\nRelease %s has no verified %s yet (install.sh and install.sh.sha256 ship with stable GitHub releases; prereleases do not change /releases/latest). Upgrade manually:\n  %s",
+		cause, tag, asset, manualUpgradeCommand(tag))
 }
 
 func downloadReleaseAsset(tag, asset string) ([]byte, error) {
@@ -144,11 +153,11 @@ func verifyInstallScriptChecksum(script, checksumFile []byte) error {
 func executeUpgrade(out io.Writer, tag string) error {
 	scriptContent, err := downloadReleaseAsset(tag, "install.sh")
 	if err != nil {
-		return err
+		return upgradeAssetUnavailable(tag, "install.sh", err)
 	}
 	checksumContent, err := downloadReleaseAsset(tag, "install.sh.sha256")
 	if err != nil {
-		return fmt.Errorf("install script checksum: %w", err)
+		return upgradeAssetUnavailable(tag, "install.sh.sha256", err)
 	}
 	if err := verifyInstallScriptChecksum(scriptContent, checksumContent); err != nil {
 		return err
