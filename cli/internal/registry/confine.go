@@ -28,18 +28,18 @@ func pathContained(root, target string) bool {
 // ensurePackagePath rejects paths that leave the package root, including after
 // symlink resolution.
 func ensurePackagePath(packageRoot, path string) error {
-	path = filepath.Clean(path)
-	if !pathContained(packageRoot, path) {
-		return fmt.Errorf("path %q escapes package root", path)
-	}
-	resolved, err := filepath.EvalSymlinks(path)
+	root := canonicalPackageRoot(packageRoot)
+	abs, err := filepath.Abs(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
 		return err
 	}
-	if !pathContained(packageRoot, resolved) {
+	resolved := abs
+	if r, err := filepath.EvalSymlinks(abs); err == nil {
+		resolved = filepath.Clean(r)
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if !pathContained(root, resolved) {
 		return fmt.Errorf("path %q resolves outside package root", path)
 	}
 	return nil
@@ -74,18 +74,7 @@ func preserveInstallTargets(caller, manifest PackageInstall) PackageInstall {
 		out.Root = &InstallMapping{Source: rootSrc, Target: rootTgt}
 	}
 
-	if len(manifest.Skills) > 0 {
-		out.Skills = make([]InstallMapping, len(manifest.Skills))
-		for i, m := range manifest.Skills {
-			target := m.Target
-			if i < len(caller.Skills) && caller.Skills[i].Target != "" {
-				target = caller.Skills[i].Target
-			}
-			out.Skills[i] = InstallMapping{Source: m.Source, Target: target}
-		}
-	} else {
-		out.Skills = caller.Skills
-	}
+	out.Skills = preserveSkillMappings(caller.Skills, manifest.Skills)
 
 	if manifest.Scripts != nil {
 		target := manifest.Scripts.Target
@@ -104,33 +93,121 @@ func preserveInstallTargets(caller, manifest PackageInstall) PackageInstall {
 	return out
 }
 
+func preserveSkillMappings(caller, manifest []InstallMapping) []InstallMapping {
+	if len(caller) == 0 {
+		return manifest
+	}
+	callerTargets := map[string]string{}
+	for _, c := range caller {
+		if surf := harnessSurface(c.Target); surf != "" {
+			callerTargets[surf] = c.Target
+		}
+	}
+
+	var out []InstallMapping
+	seen := map[string]bool{}
+	for _, m := range manifest {
+		surf := harnessSurface(m.Source)
+		if surf == "" {
+			surf = harnessSurface(m.Target)
+		}
+		target := m.Target
+		if surf != "" {
+			if callerTarget, ok := callerTargets[surf]; ok {
+				target = callerTarget
+				seen[surf] = true
+			} else {
+				continue
+			}
+		}
+		out = append(out, InstallMapping{Source: m.Source, Target: target})
+	}
+	for _, c := range caller {
+		surf := harnessSurface(c.Target)
+		if surf != "" && !seen[surf] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func harnessSurface(path string) string {
+	slash := filepath.ToSlash(path)
+	switch {
+	case strings.Contains(slash, ".agents/skills"):
+		return "agents"
+	case strings.Contains(slash, ".claude/skills"):
+		return "claude"
+	default:
+		return ""
+	}
+}
+
 func validateInstallTarget(pkgName, projectBase, target string) error {
 	slash := filepath.ToSlash(target)
 	if slash == ".." || strings.HasPrefix(slash, "../") || strings.Contains(slash, "/../") {
 		return fmt.Errorf("install target %q must not use ..", target)
 	}
 	if strings.HasPrefix(target, "~") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return err
-		}
-		allowed := filepath.Join(home, ".local", "bin", pkgName)
-		if filepath.Clean(ExpandHome(target)) != filepath.Clean(allowed) {
-			return fmt.Errorf("install target %q is not allowed", target)
-		}
-		return nil
+		return validateHomeExecutableTarget(pkgName, target)
 	}
 	expanded := ExpandHome(target)
 	if filepath.IsAbs(expanded) {
-		if projectBase != "" && pathContained(projectBase, expanded) {
-			return nil
-		}
 		if isAllowedAbsoluteHarnessTarget(expanded) {
 			return nil
 		}
 		return fmt.Errorf("install target %q must be relative to the install root", target)
 	}
 	return nil
+}
+
+func validateHomeExecutableTarget(pkgName, target string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	allowed := filepath.Join(home, ".local", "bin", pkgName)
+	if filepath.Clean(ExpandHome(target)) != filepath.Clean(allowed) {
+		return fmt.Errorf("install target %q is not allowed", target)
+	}
+	return nil
+}
+
+func validateSymlinkEndpoint(target string) error {
+	if strings.HasPrefix(target, "~") {
+		return fmt.Errorf("symlink endpoint %q must not use ~", target)
+	}
+	if filepath.IsAbs(ExpandHome(target)) {
+		return fmt.Errorf("symlink endpoint %q must be project-relative", target)
+	}
+	slash := filepath.ToSlash(target)
+	if slash == ".." || strings.HasPrefix(slash, "../") || strings.Contains(slash, "/../") {
+		return fmt.Errorf("symlink endpoint %q must not use ..", target)
+	}
+	return nil
+}
+
+// verifiedLocalBinDirectory returns $HOME/.local/bin after rejecting symlinked parents.
+func verifiedLocalBinDirectory() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	path := home
+	for _, part := range []string{".local", "bin"} {
+		path = filepath.Join(path, part)
+		info, err := os.Lstat(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("%s must not be a symlink", path)
+		}
+	}
+	return filepath.Join(home, ".local", "bin"), nil
 }
 
 func supplementSkillEntries(packageRoot, skillSrc string, entries []os.DirEntry) []os.DirEntry {
@@ -197,10 +274,10 @@ func ValidatePackageDestinations(pkg *Package, projectBase string) error {
 		}
 	}
 	for _, sym := range pkg.Install.Symlinks {
-		if err := validateInstallTarget(pkg.Name, projectBase, sym.Target); err != nil {
+		if err := validateSymlinkEndpoint(sym.Target); err != nil {
 			return err
 		}
-		if err := validateInstallTarget(pkg.Name, projectBase, sym.Source); err != nil {
+		if err := validateSymlinkEndpoint(sym.Source); err != nil {
 			return err
 		}
 	}

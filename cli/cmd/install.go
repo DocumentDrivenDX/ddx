@@ -502,8 +502,13 @@ func (f *CommandFactory) installLocal(name, localPath string, global bool, out, 
 		files = append(files, links...)
 	}
 	scripts := &registry.Prepared{Entry: registry.InstalledEntry{Name: pkg.Name}}
+	scripts.BindPackageRoot(absPath)
 	if pkg.Install.Scripts != nil {
-		if err := scripts.AddScript(absPath, *pkg.Install.Scripts); err != nil {
+		scriptBase := absPath
+		if pkg.Install.Root != nil && strings.TrimSpace(pkg.Install.Root.Source) != "" && pkg.Install.Root.Source != "." {
+			scriptBase = filepath.Join(absPath, filepath.FromSlash(pkg.Install.Root.Source))
+		}
+		if err := scripts.AddScript(scriptBase, *pkg.Install.Scripts); err != nil {
 			return fmt.Errorf("installing scripts: %w", err)
 		}
 		files = append(files, scripts.Files...)

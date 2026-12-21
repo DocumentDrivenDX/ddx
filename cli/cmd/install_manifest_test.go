@@ -14,6 +14,7 @@ import (
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 	internalgit "github.com/DocumentDrivenDX/ddx/internal/git"
 	"github.com/DocumentDrivenDX/ddx/internal/registry"
+	updatepkg "github.com/DocumentDrivenDX/ddx/internal/update"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -730,6 +731,111 @@ Sample body.
 
 	assertLocalSymlink(t, filepath.Join(workDir, ddxroot.DirName, "plugins", "sample-plugin"), localPlugin)
 	assertLocalSymlink(t, filepath.Join(workDir, ".agents", "skills", "sample-skill"), skillDir)
+}
+
+func TestPluginInstallPreservesBothSkillSurfacesWhenManifestShrinks(t *testing.T) {
+	workDir := t.TempDir()
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	require.NoError(t, os.MkdirAll(filepath.Join(workDir, ddxroot.DirName), 0o755))
+
+	tarball := mustBuildHelixShrinkSkillsTarball(t)
+
+	withStaticHTTPTransport(t, tarball, "application/gzip", "/archive/refs/tags/v0.3.2.tar.gz")
+	oldWd, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(workDir))
+	t.Cleanup(func() { _ = os.Chdir(oldWd) })
+
+	factory := NewCommandFactory(workDir)
+	factory.updateFetchLatestReleaseForRepo = func(string) (*updatepkg.GitHubRelease, error) {
+		return &updatepkg.GitHubRelease{TagName: "v0.3.2"}, nil
+	}
+	output, err := executeCommand(factory.NewRootCommand(), "plugin", "install", "helix", "--force")
+	require.NoError(t, err, output)
+
+	for _, rel := range []string{
+		filepath.Join(".agents", "skills", "helix-input", "SKILL.md"),
+		filepath.Join(".claude", "skills", "helix-input", "SKILL.md"),
+	} {
+		_, statErr := os.Stat(filepath.Join(workDir, rel))
+		require.NoError(t, statErr, rel)
+	}
+}
+
+func TestPluginInstallNestedRootScriptToExactLocalBin(t *testing.T) {
+	workDir := t.TempDir()
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	require.NoError(t, os.MkdirAll(filepath.Join(workDir, ddxroot.DirName), 0o755))
+
+	localPlugin := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(localPlugin, "package.yaml"), []byte(`name: sample-plugin
+version: local
+description: Local plugin
+type: plugin
+api_version: 1
+install:
+  root:
+    source: plugin/pkg
+    target: .ddx/plugins/sample-plugin
+  scripts:
+    source: tools/run
+    target: ~/.local/bin/sample-plugin
+`), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(localPlugin, "plugin", "pkg", "tools"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(localPlugin, "plugin", "pkg", "tools", "run"), []byte("#!/usr/bin/env bash\necho run\n"), 0o755))
+
+	factory := NewCommandFactory(workDir)
+	output, err := executeCommand(factory.NewRootCommand(), "plugin", "install", "sample-plugin", "--local", localPlugin, "--force")
+	require.NoError(t, err, output)
+
+	installed := filepath.Join(homeDir, ".local", "bin", "sample-plugin")
+	assert.FileExists(t, installed)
+	data, err := os.ReadFile(installed)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "echo run")
+}
+
+func mustBuildHelixShrinkSkillsTarball(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	rootName := "helix-0.3.2"
+	manifest := `name: helix
+version: 0.3.2
+description: HELIX fixture
+type: workflow
+source: https://github.com/DocumentDrivenDX/helix
+api_version: 1
+install:
+  root:
+    source: .
+    target: .ddx/plugins/helix
+  skills:
+    - source: skills/
+      target: .ddx/.agents/skills/
+`
+	writeDir := func(name string) {
+		if !strings.HasSuffix(name, "/") {
+			name += "/"
+		}
+		require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Typeflag: tar.TypeDir}))
+	}
+	writeFile := func(name, body string) {
+		require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg}))
+		_, err := tw.Write([]byte(body))
+		require.NoError(t, err)
+	}
+	writeDir(rootName)
+	writeFile(filepath.Join(rootName, "package.yaml"), manifest)
+	writeDir(filepath.Join(rootName, "skills"))
+	writeDir(filepath.Join(rootName, "skills", "helix-input"))
+	writeFile(filepath.Join(rootName, "skills", "helix-input", "SKILL.md"), "---\nname: helix-input\ndescription: test\n---\nbody\n")
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+	return buf.Bytes()
 }
 
 func TestInstallPackageRejectsDotDotRootTargetFromTarball(t *testing.T) {

@@ -96,7 +96,38 @@ install:
 	}
 	_, err := InstallPackageFromFS(pkg, os.DirFS(pkgRoot), projectRoot)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "escapes package root")
+	assert.Contains(t, err.Error(), "outside package root")
+}
+
+func TestInstallHelixRemoteTarballRestoresSkillMirrors(t *testing.T) {
+	projectRoot := t.TempDir()
+	payload := buildOutsideSymlinkTarball(t, "helix-1.0.0", "/absolute/outside/helix-skill")
+	server := newPackageArchiveServer(t, payload.Bytes())
+	defer server.Close()
+
+	entry, err := InstallPackage(&Package{
+		Name:    "helix",
+		Version: "1.0.0",
+		Type:    PackageTypePlugin,
+		Source:  server.URL,
+		Install: PackageInstall{
+			Root: &InstallMapping{Source: ".", Target: ".ddx/plugins/helix"},
+			Skills: []InstallMapping{
+				{Source: ".agents/skills/", Target: ".agents/skills/"},
+				{Source: ".claude/skills/", Target: ".claude/skills/"},
+			},
+		},
+	}, projectRoot)
+	require.NoError(t, err)
+
+	for _, rel := range []string{
+		filepath.Join(".agents", "skills", "helix-skill", "SKILL.md"),
+		filepath.Join(".claude", "skills", "helix-skill", "SKILL.md"),
+	} {
+		_, statErr := os.Stat(filepath.Join(projectRoot, rel))
+		require.NoError(t, statErr, rel)
+		assert.Contains(t, entry.Files, rel)
+	}
 }
 
 func TestInstallPackageFromFSRecoversAbsoluteSkillSymlink(t *testing.T) {

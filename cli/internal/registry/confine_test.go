@@ -12,6 +12,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestPreserveSkillMappingsKeepsCallerSurfaceWhenManifestHasFewer(t *testing.T) {
+	caller := []InstallMapping{
+		{Source: "skills/", Target: "/project/.agents/skills/"},
+		{Source: "skills/", Target: "/project/.claude/skills/"},
+	}
+	manifest := []InstallMapping{
+		{Source: "skills/", Target: ".ddx/.agents/skills/"},
+	}
+	merged := preserveSkillMappings(caller, manifest)
+	require.Len(t, merged, 2)
+	assert.Equal(t, "/project/.agents/skills/", merged[0].Target)
+	assert.Equal(t, "/project/.claude/skills/", merged[1].Target)
+}
+
 func TestPreserveInstallTargetsKeepsCallerSkillDirs(t *testing.T) {
 	caller := PackageInstall{
 		Root: &InstallMapping{Source: ".", Target: ".ddx/plugins/ddx"},
