@@ -2,6 +2,13 @@
 
 Read governing documents before editing. Use read-only review or planning unless the user authorizes implementation.
 
+## Comment and suppression contract
+
+- Comments are only for URL-backed external quirks, Rust `// SAFETY:` notes, non-obvious `@covers`/`ADR-`/`CONTRACT-`/`TD-` references, public API docs for externally consumed libraries, license headers, and build or codegen directives.
+- Every suppression must carry a reason.
+- No comments about history, bead IDs, review findings, section dividers, commented-out code, or unlinked TODOs.
+- Check added lines with `make check-comments` against the merge base.
+
 ## Merge Policy
 
 Branches containing execute-bead or work commits carry a
