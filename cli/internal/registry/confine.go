@@ -162,7 +162,7 @@ func checkManifestDestinations(name string, caller, merged PackageInstall) error
 		return fmt.Errorf("manifest root target %q must be under %s", merged.Root.Target, own)
 	}
 	for _, sym := range merged.Symlinks {
-		if !slices.Contains(caller.Symlinks, sym) && !pathContained(own, sym.Target) {
+		if !slices.Contains(caller.Symlinks, sym) && (!pathContained(own, sym.Target) || filepath.Clean(sym.Target) == filepath.Clean(own)) {
 			return fmt.Errorf("manifest symlink %q must be under %s", sym.Target, own)
 		}
 	}

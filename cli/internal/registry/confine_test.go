@@ -182,6 +182,11 @@ func TestPrepareDirRejectsManifestDestinationInAnotherPlugin(t *testing.T) {
 	}
 }
 
+func TestCheckManifestDestinationsRejectsSymlinkAtPluginRoot(t *testing.T) {
+	merged := PackageInstall{Symlinks: []SymlinkMapping{{Source: "x", Target: ".ddx/plugins/sample-plugin/"}}}
+	require.ErrorContains(t, checkManifestDestinations("sample-plugin", PackageInstall{}, merged), "must be under")
+}
+
 func buildMisplacedSkillTarball(t *testing.T) []byte {
 	t.Helper()
 
