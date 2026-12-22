@@ -5,8 +5,9 @@
 VERSION ?= $(shell git describe --tags --always --dirty)
 CLI_DIR = cli
 CLI_BINARY = $(CLI_DIR)/build/ddx
+BASE ?= origin/main
 
-.PHONY: all build clean test lint install help cli-build cli-clean cli-test cli-lint cli-skill-schema skill-schema
+.PHONY: all build clean test lint check-comments install help cli-build cli-clean cli-test cli-lint cli-skill-schema skill-schema
 
 # Default target - build CLI
 all: build
@@ -27,7 +28,10 @@ test: cli-test
 skill-schema: cli-skill-schema
 
 # Run linter
-lint: cli-lint
+lint: check-comments cli-lint
+
+check-comments:
+	uv run skills/helix/scripts/check-comments.py --base $(BASE)
 
 # Install locally
 install: build
