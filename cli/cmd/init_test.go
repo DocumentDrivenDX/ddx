@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DocumentDrivenDX/ddx/internal/config"
 	"github.com/DocumentDrivenDX/ddx/internal/ddxroot"
 	"github.com/DocumentDrivenDX/ddx/internal/registry"
 	"github.com/stretchr/testify/assert"
@@ -656,6 +657,27 @@ func TestInitGitignoreRules(t *testing.T) {
 	checkIgnoreDirtyRootGuard.Dir = te.Dir
 	err = checkIgnoreDirtyRootGuard.Run()
 	assert.NoError(t, err, ".ddx/dirty-root-guard.json must be ignored by git")
+}
+
+func TestInitCreatesRequiredDDxDirectoryStructure(t *testing.T) {
+	t.Setenv("DDX_DISABLE_UPDATE_CHECK", "1")
+	workDir := t.TempDir()
+
+	factory := NewCommandFactory(workDir)
+	rootCmd := factory.NewRootCommand()
+	output, err := executeCommand(rootCmd, "init", "--no-git")
+	require.NoError(t, err, output)
+
+	ddxDir := filepath.Join(workDir, ddxroot.DirName)
+	info, statErr := os.Stat(ddxDir)
+	require.NoError(t, statErr, "ddx init must create the .ddx directory")
+	assert.True(t, info.IsDir(), ".ddx must be a directory")
+	assert.FileExists(t, filepath.Join(ddxDir, "config.yaml"))
+	assert.FileExists(t, filepath.Join(ddxDir, "versions.yaml"))
+
+	cfg, loadErr := config.LoadWithWorkingDir(workDir)
+	require.NoError(t, loadErr, "commands after init must load project state without an initialization error")
+	assert.NotNil(t, cfg)
 }
 
 func TestInitGitignoreRunStateMigration(t *testing.T) {
