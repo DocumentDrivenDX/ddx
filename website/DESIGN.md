@@ -93,8 +93,6 @@ Feature maturity is communicated via the `maturity` shortcode
 (`layouts/shortcodes/maturity.html`). Usage in content:
 
 ```markdown
-### Bead Tracker {{</* maturity "stable" */>}}
-### MCP Server {{</* maturity "beta" */>}}
 ### Remote Execution {{</* maturity "planned" */>}}
 ```
 
